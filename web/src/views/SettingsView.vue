@@ -28,7 +28,7 @@
                 <span class="hint" style="flex: 1; line-height: 2.2">
                   <template v-if="isPlatform">
                     平台账号可把多个 EVE 角色绑定到名下，登录后即拥有这些角色权限的<b style="color:#e8a23d">并集</b>；
-                    角色本身仍可独立 SSO 登录。
+                    SSO 登录默认仅拥有该角色自身权限；验证平台账号密码后才切换到平台账号并拥有名下角色并集。
                   </template>
                   <template v-else>
                     当前为 EVE 角色身份（只拥有该角色自身权限），此处仅用于该角色的重新授权/升级军团授权。
@@ -108,6 +108,27 @@
         </div>
 
         <div class="panel">
+          <div class="panel-title">平台账号密码</div>
+          <div class="hint" style="margin-bottom: 8px">
+            SSO 自动创建的账号默认没有密码，设置后即可用用户名密码登录；已有密码则填写当前密码后修改。
+          </div>
+          <el-form label-width="100px" style="max-width: 460px">
+            <el-form-item label="当前密码">
+              <el-input v-model="pwdForm.currentPassword" type="password" show-password placeholder="首次设置可留空" />
+            </el-form-item>
+            <el-form-item label="新密码">
+              <el-input v-model="pwdForm.newPassword" type="password" show-password placeholder="至少 8 位" />
+            </el-form-item>
+            <el-form-item label="确认密码">
+              <el-input v-model="pwdForm.confirm" type="password" show-password />
+            </el-form-item>
+            <el-form-item>
+              <el-button type="primary" :loading="savingPwd" @click="savePassword">保存密码</el-button>
+            </el-form-item>
+          </el-form>
+        </div>
+
+        <div class="panel">
           <div class="panel-title">演示数据管理</div>
           <div class="hint" style="margin-bottom: 8px">
             绑定真实角色后，各页面数据来自真实 ESI；未绑定时可先导入演示数据体验完整功能。
@@ -170,7 +191,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { authApi, esiApi, configApi } from '../api';
 import { fmtDateTime } from '../utils/format';
@@ -187,12 +208,15 @@ const binding = ref(false);
 const ssoConfigured = ref(false);
 const bindUrl = ref('');
 const accounts = ref<any[]>([]);
+const pwdForm = reactive({ currentPassword: '', newPassword: '', confirm: '' });
+const savingPwd = ref(false);
 const serverStatus = ref<any>(null);
 const cfg = ref<any>({});
 
 const roleDesc = [
   { role: 'super_admin', desc: '全部权限，含组织管理、数据导入' },
   { role: 'admin', desc: '组织/成员/税务管理，数据同步' },
+  { role: 'officer', desc: '审核、审批、资产登记等业务操作' },
   { role: 'member', desc: '查看仪表盘、成员、资产、税收' },
   { role: 'viewer', desc: '只读浏览' },
 ];
@@ -254,6 +278,27 @@ async function doBind() {
     loadAccounts();
   } finally {
     binding.value = false;
+  }
+}
+
+async function savePassword() {
+  if (pwdForm.newPassword.length < 8) {
+    ElMessage.warning('新密码至少 8 位');
+    return;
+  }
+  if (pwdForm.newPassword !== pwdForm.confirm) {
+    ElMessage.warning('两次输入的密码不一致');
+    return;
+  }
+  savingPwd.value = true;
+  try {
+    await authApi.setPassword(pwdForm.currentPassword || undefined, pwdForm.newPassword);
+    pwdForm.currentPassword = '';
+    pwdForm.newPassword = '';
+    pwdForm.confirm = '';
+    ElMessage.success('密码已保存');
+  } finally {
+    savingPwd.value = false;
   }
 }
 

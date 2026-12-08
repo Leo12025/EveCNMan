@@ -1,7 +1,7 @@
 import { Column, CreateDateColumn, Entity, OneToMany, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 import { EveAccount } from './eve-account.entity';
 
-export type UserRole = 'super_admin' | 'admin' | 'member' | 'viewer';
+export type UserRole = 'super_admin' | 'admin' | 'officer' | 'member' | 'viewer';
 
 /** 身份主体类型：platform=平台账号（密码登录，聚合名下角色）；eve=EVE SSO 角色独立会话 */
 export type UserKind = 'platform' | 'eve';

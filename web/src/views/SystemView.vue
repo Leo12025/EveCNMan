@@ -25,6 +25,10 @@
             <div v-for="b in backups" :key="b.name" class="backup-item">
               <span>{{ b.name }}</span>
               <span class="muted">{{ (b.size / 1024).toFixed(1) }} KB · {{ new Date(b.createdAt).toLocaleString() }}</span>
+              <div class="backup-actions">
+                <el-button size="small" @click="downloadBackup(b.name)">下载</el-button>
+                <el-button type="danger" size="small" @click="restoreBackup(b.name)">恢复</el-button>
+              </div>
             </div>
           </div>
         </div>
@@ -67,6 +71,24 @@ async function doBackup() {
   }
 }
 
+async function downloadBackup(name: string) {
+  const blob: any = await systemApi.downloadBackup(name);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+async function restoreBackup(name: string) {
+  await ElMessageBox.confirm(`确认从 ${name} 恢复数据库？当前库会先自动备份，恢复后需重启后端服务。`, '恢复备份', {
+    type: 'warning',
+  });
+  const res = await systemApi.restoreBackup(name);
+  ElMessage.success(`恢复完成（${(res.size / 1024).toFixed(1)} KB），请立即重启后端服务`);
+}
+
 async function encryptLegacy() {
   await ElMessageBox.confirm('确认将历史明文 Token 迁移为 AES 加密存储？请先确认已配置 TOKEN_ENC_KEY。', 'Token 迁移');
   migrateResult.value = await systemApi.encryptLegacyTokens();
@@ -81,7 +103,8 @@ async function encryptLegacy() {
 .sec-desc { font-size: 13px; color: #7d89a8; line-height: 1.7; }
 .sec-result { font-size: 13px; color: #46a758; }
 .backup-list { margin-top: 16px; display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; }
-.backup-item { display: flex; justify-content: space-between; font-size: 12px; color: #c6cfe8; background: #0f1630; padding: 8px 12px; border-radius: 6px; }
+.backup-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 12px; color: #c6cfe8; background: #0f1630; padding: 8px 12px; border-radius: 6px; }
+.backup-actions { display: flex; gap: 6px; }
 .muted { color: #5b6780; }
 code { background: #0f1630; padding: 1px 6px; border-radius: 4px; color: #4f7cff; }
 </style>

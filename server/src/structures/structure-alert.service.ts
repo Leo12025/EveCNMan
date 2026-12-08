@@ -28,7 +28,7 @@ export class StructureAlertService {
           const severity = s.fuelExpiresHours <= 6 ? 'critical' : 'warning';
           const a = await this.alerts.save(
             this.alerts.create({
-              structureId: Number(s.id),
+              structureId: String(s.id),
               orgId,
               type: 'fuel-low',
               message: `结构 ${s.typeName || s.id}（${s.systemName || ''}）燃料仅剩 ${s.fuelExpiresHours} 小时，请及时补给`,
@@ -51,7 +51,7 @@ export class StructureAlertService {
           if (!exists) {
             const a = await this.alerts.save(
               this.alerts.create({
-                structureId: Number(s.id),
+                structureId: String(s.id),
                 orgId,
                 type: 'vulnerable',
                 message: `结构 ${s.typeName || s.id}（${s.systemName || ''}）将于 ${start.toLocaleString()} 进入易损窗口`,
@@ -78,7 +78,7 @@ export class StructureAlertService {
   ) {
     const a = await this.alerts.save(
       this.alerts.create({
-        structureId: Number(structureId),
+        structureId: String(structureId),
         orgId: orgId ?? 0,
         type: type as StructureAlertType,
         title,

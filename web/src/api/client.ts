@@ -6,6 +6,13 @@ const http = axios.create({
   timeout: 30000,
 });
 
+let unauthorizedHandler: (() => void) | null = null;
+
+/** 由 main.ts 注入，避免 api 与 store 之间产生循环依赖 */
+export function setUnauthorizedHandler(handler: () => void) {
+  unauthorizedHandler = handler;
+}
+
 http.interceptors.request.use((config) => {
   const token = localStorage.getItem('eveman_token');
   if (token) config.headers.Authorization = `Bearer ${token}`;
@@ -18,7 +25,8 @@ http.interceptors.response.use(
     const status = error?.response?.status;
     const msg = error?.response?.data?.message;
     if (status === 401) {
-      localStorage.removeItem('eveman_token');
+      if (unauthorizedHandler) unauthorizedHandler();
+      else localStorage.removeItem('eveman_token');
       if (location.hash !== '#/login') location.hash = '#/login';
       ElMessage.error('登录已过期，请重新登录');
     } else {

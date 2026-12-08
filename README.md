@@ -41,6 +41,7 @@ eveMan/
 cd server
 npm install
 cp .env.example .env      # Windows: copy .env.example .env
+# 本地体验演示登录需先把 ALLOW_MOCK_LOGIN 改为 true
 npm run start:dev
 ```
 
@@ -54,12 +55,26 @@ npm run dev
 
 打开 <http://localhost:5173>
 
+## 用户体系
+
+平台账号与 EVE 角色身份是两种会话，权限边界不同：
+
+1. **注册平台账号**：登录页「注册平台账号」，用户名 + 密码，默认角色 `member`；`eve:` / `eve_` 为系统保留前缀。
+2. **SSO 登录**：默认签发 **EVE 角色身份会话**，固定 `member`，只能看到当前角色的数据。首次授权且角色尚未绑定平台账号时，会自动创建 `eve_<角色ID>` 平台账号并完成绑定，但不自动切换过去。
+3. **切换到平台账号**：在角色身份会话下输入平台账号密码，验证通过后才切换为平台账号会话，获得名下所有角色的数据并集以及平台角色权限。登录页 SSO 流程中直接填写平台账号密码，也可一步完成关联/切换。
+4. **关联已有平台账号**：两种方式都支持——平台账号登录后到「系统设置」绑定角色；或 SSO 登录时填写平台账号密码完成关联。
+5. **平台账号登录**：用户名 + 密码登录后自动聚合名下所有 EVE 角色的数据权限；管理权限仍由平台角色（`viewer/member/officer/admin/super_admin`）决定，不继承 EVE 身份角色。
+6. **自助改密**：SSO 自动创建的账号默认无密码，可在角色身份会话下「系统设置 → 平台账号密码」设置；已有账号凭当前密码修改。
+
+历史角色归属与平台绑定关系保留；停用账号的旧 token 立即失效。
+
 ## 演示模式（无需 SSO）
 
-未配置 `EVE_SSO_CLIENT_ID` 时后端处于**演示模式**：
+演示登录仅在本地开发可用：`NODE_ENV != production` 且 `ALLOW_MOCK_LOGIN=true`。生产环境无论配置如何都会强制关闭，登录页也不再显示该入口。
 
-1. 登录页点击 **演示登录** 进入后台；
-2. 进入 **系统设置 → 导入演示数据**，生成 2 个联盟 + 4 个军团 + 286 名成员的完整演示数据（含资产、税收）。
+1. 本地 `server/.env` 设置 `ALLOW_MOCK_LOGIN=true` 后重启后端；
+2. 登录页点击 **演示登录** 进入后台（演示账号固定为普通成员，不再按用户名提权）；
+3. 进入 **系统设置 → 导入演示数据**，生成 2 个联盟 + 4 个军团 + 随机数量成员的演示数据（含资产、税收）。
 
 ## 接入真实国服 SSO / ESI
 
@@ -90,6 +105,27 @@ JWT_SECRET=换成随机长字符串
 
 > 军团级数据（成员/资产/钱包/军税）需要该军团具备 CEO/Director 角色的成员完成 SSO 授权（对应 scope）。授权 scope 组合见 `server/src/esi/esi.sync.service.ts` 的 `ESI_SCOPES`。
 
+## 公网部署清单
+
+生产环境 `server/.env` 至少配置：
+
+```env
+NODE_ENV=production
+JWT_SECRET=<openssl rand -base64 48>
+TOKEN_ENC_KEY=<openssl rand -base64 32>
+ALLOW_MOCK_LOGIN=false
+FRONTEND_URL=https://你的域名
+CORS_ORIGINS=https://你的域名
+DB_SYNCHRONIZE=false
+DB_MIGRATIONS_RUN=true
+```
+
+- 后端在密钥缺失或仍为占位值时会拒绝启动；演示登录无论配置如何均关闭。
+- 生产默认执行未应用的 TypeORM migration；`DB_SYNCHRONIZE` 保持 `false`，无需临时自动建表。
+- 数据库变更流程：在 `server/` 下执行 `npm run migration:generate -- src/database/migrations/<变更名>`，检查生成文件后部署，启动时自动执行；也可用 `npm run migration:show` / `npm run migration:run` 人工管理。
+- 初始 migration 对已存在的 `synchronize` 库是幂等的，并会把 `structure_alerts.structureId` 从 integer 转为文本。
+- JWT 仅通过 `Authorization` 头传递；SSO 回调 token 放在前端 hash 中，不进入服务端日志。
+
 ## 安全合规
 
 ### Token AES 加密存储
@@ -100,7 +136,7 @@ ESI OAuth token（`access_token` / `refresh_token`）**不落明文**：
 - `EveAccount` 实体通过 `BeforeInsert / BeforeUpdate` 钩子自动加密、`AfterLoad` 自动解密，业务代码无感知；
 - 历史明文 token 提供一键迁移：**系统设置 → 数据备份 → 迁移加密历史 Token**（接口 `POST /system/encrypt-legacy-tokens`），迁移后 `tokenEncrypted` 标记置位。
 
-生产环境务必配置加密密钥（`server/.env`）：
+生产环境必须配置加密密钥，否则后端拒绝启动（`server/.env`）：
 
 ```env
 # 32 字节 base64，可用 openssl rand -base64 32 生成
@@ -118,8 +154,10 @@ APP_SECRET=
 ### 数据备份
 
 - 手动备份：**系统设置 → 数据备份 → 立即备份**，生成 gzip 压缩备份文件（接口 `POST /system/backup`）；
-- 备份列表：支持查看历史备份与恢复（`GET /system/backups`）；
-- 备份文件存放于 `server/backups/` 目录。
+- 备份列表：`GET /system/backups` 可查看历史备份文件；
+- 下载：`GET /system/backups/<文件名>/download`（前端按钮已接入）；
+- 恢复：`POST /system/backups/<文件名>/restore`，仅管理员可用；恢复前会自动备份当前库，并校验文件名、gzip 格式与 SQLite 文件头。**恢复后必须重启后端**，让所有数据库连接指向新文件；
+- 备份文件默认存放于 `server/backups/`，可通过 `BACKUP_DIR` 修改；下载/恢复接口只允许访问备份目录内由本系统生成的 `.db.gz` 文件名。
 
 ## 已实现的完整 ESI 能力
 
@@ -135,7 +173,7 @@ APP_SECRET=
 
 ## 已实现功能
 
-- ✅ EVE 国服 SSO 登录 + JWT + 分级权限（super_admin/admin/member/viewer）
+- ✅ 平台账号自助注册/改密 + EVE 国服 SSO 登录 + JWT + 分级权限（super_admin/admin/officer/member/viewer）
 - ✅ 多联盟、多军团混编：联盟下辖军团、独立军团、跨组织成员
 - ✅ ESI 同步引擎：角色/军团数据管线，真实 ESI 与 Mock 演示双通道
 - ✅ 组织架构树（联盟 → 军团 → 成员）与组织 CRUD
@@ -144,8 +182,8 @@ APP_SECRET=
 - ✅ 军税财务：月度汇总、税单明细、成员排行、税收趋势、手动录入
 - ✅ 仪表盘：核心指标、税收趋势图、SP 分布饼图、贡献/SP 排行榜
 - ✅ 同步日志、演示数据一键导入
-- ✅ 安全合规：ESI token AES-256-GCM 加密落库、敏感操作二次确认、数据库手动备份/恢复
+- ✅ 安全合规：ESI token AES-256-GCM 加密落库、敏感操作二次确认、数据库备份/下载/恢复、TypeORM migration
 
 ## 后续可扩展
 
-SRP 报销、市场挂单、制造工业、结构监控、舰队集结、招新审核、外交管理、zKillboard 集成、QQ/微信机器人通知等（见功能清单规划）。
+PostgreSQL 迁移、统一 DTO 契约与更完整的自动化测试等。

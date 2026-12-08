@@ -23,8 +23,8 @@ export class AssetsController {
 
   /** 蓝图库 */
   @Get('blueprints')
-  blueprints(@Query('ownerType') ownerType?: string, @Query('ownerId') ownerId?: string, @Query('search') search?: string) {
-    return this.svc.blueprints({ ownerType, ownerId: ownerId ? +ownerId : undefined, search });
+  blueprints(@Query('ownerType') ownerType?: string, @Query('ownerId') ownerId?: string, @Query('search') search?: string, @Query('page') page = '1', @Query('pageSize') pageSize = '20') {
+    return this.svc.blueprints({ ownerType, ownerId: ownerId ? +ownerId : undefined, search, page: +page, pageSize: +pageSize });
   }
 
   // ---------- 变动流水 ----------

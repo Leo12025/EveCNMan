@@ -60,7 +60,7 @@
       <el-tab-pane label="分红计算" name="payouts">
         <div class="toolbar">
           <div class="toolbar-left">
-            <el-select v-model="payoutOrgId" placeholder="选择军团" size="small" style="width: 200px">
+            <el-select v-model="payoutOrgId" placeholder="选择军团" size="small" style="width: 200px" @change="loadPayouts">
               <el-option v-for="o in orgOptions" :key="o.id" :label="o.name" :value="o.id" />
             </el-select>
             <el-date-picker v-model="payoutPeriod" type="month" placeholder="周期" size="small" style="width: 140px" />
@@ -81,7 +81,7 @@
               <template #default="{ row }">{{ basisLabel(row.basis) }}</template>
             </el-table-column>
             <el-table-column label="人数" width="70">
-              <template #default="{ row }">{{ JSON.parse(row.detail).length }}</template>
+              <template #default="{ row }">{{ payoutDetail(row).length }}</template>
             </el-table-column>
             <el-table-column label="状态" width="90">
               <template #default="{ row }">
@@ -90,9 +90,9 @@
             </el-table-column>
             <el-table-column label="明细" min-width="200">
               <template #default="{ row }">
-                <div class="payout-detail" v-if="JSON.parse(row.detail).length">
-                  <span v-for="d in JSON.parse(row.detail).slice(0, 3)" :key="d.characterId" class="payout-item">{{ d.characterName }} {{ fmtIsk(d.amount) }}</span>
-                  <span v-if="JSON.parse(row.detail).length > 3" class="muted">等 {{ JSON.parse(row.detail).length }} 人</span>
+                <div class="payout-detail" v-if="payoutDetail(row).length">
+                  <span v-for="d in payoutDetail(row).slice(0, 3)" :key="d.characterId" class="payout-item">{{ d.characterName }} {{ fmtIsk(d.amount) }}</span>
+                  <span v-if="payoutDetail(row).length > 3" class="muted">等 {{ payoutDetail(row).length }} 人</span>
                 </div>
               </template>
             </el-table-column>
@@ -156,10 +156,11 @@
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { financeApi, orgApi } from '../api';
-import { fmtIsk } from '../utils/format';
+import { fmtIsk, parseJson } from '../utils/format';
 import { useUserStore } from '../stores/user';
 
 const store = useUserStore();
+const payoutDetail = (row: any): any[] => parseJson<any[]>(row?.detail, []);
 const tab = ref('expenses');
 const items = ref<any[]>([]);
 const total = ref(0);

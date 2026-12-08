@@ -84,8 +84,8 @@
           </el-table-column>
           <el-table-column label="军团职位" min-width="150">
             <template #default="{ row }">
-              <el-tag v-for="r in row.roles.slice(0, 3)" :key="r" size="small" class="role-tag" :type="r === 'Director' || r === 'CEO' ? 'warning' : 'info'">{{ r }}</el-tag>
-              <span v-if="!row.roles.length" class="muted">普通成员</span>
+              <el-tag v-for="r in (row.roles || []).slice(0, 3)" :key="r" size="small" class="role-tag" :type="r === 'Director' || r === 'CEO' ? 'warning' : 'info'">{{ r }}</el-tag>
+              <span v-if="!(row.roles || []).length" class="muted">普通成员</span>
             </template>
           </el-table-column>
           <el-table-column label="标记" min-width="130">

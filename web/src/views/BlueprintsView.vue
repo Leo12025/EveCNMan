@@ -65,9 +65,14 @@ onMounted(async () => {
 async function load() {
   loading.value = true;
   try {
-    const res = await assetApi.blueprints({ ownerId: query.ownerId, search: query.search || undefined });
-    items.value = res;
-    total.value = res.length;
+    const res = await assetApi.blueprints({
+      ownerId: query.ownerId,
+      search: query.search || undefined,
+      page: query.page,
+      pageSize: query.pageSize,
+    });
+    items.value = res.items || [];
+    total.value = res.total || 0;
   } finally {
     loading.value = false;
   }

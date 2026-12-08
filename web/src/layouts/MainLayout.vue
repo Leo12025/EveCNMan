@@ -21,7 +21,8 @@
       <header class="header">
         <div class="header-title">{{ route.meta.title || 'eveMan' }}</div>
         <div class="header-right">
-          <el-tag v-if="!isAdmin" size="small" type="info">只读</el-tag>
+          <el-tag v-if="store.user?.kind === 'eve'" size="small" type="warning" effect="plain">角色身份</el-tag>
+          <el-tag v-else-if="!store.isOfficer" size="small" type="info">只读</el-tag>
           <el-tag v-else size="small" type="success">{{ roleLabel }}</el-tag>
           <el-tag v-if="store.user?.kind === 'platform'" size="small" type="warning" effect="plain">平台账号</el-tag>
           <el-dropdown @command="onCommand">
@@ -32,9 +33,7 @@
             </span>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item v-if="hasPlatformBinding" command="switch-platform">
-                  切换到平台账号
-                </el-dropdown-item>
+                <el-dropdown-item v-if="isEveSession" command="switch-platform">切换到平台账号</el-dropdown-item>
                 <el-dropdown-item command="logout">退出登录</el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -48,9 +47,8 @@
 
     <el-dialog v-model="switchVisible" title="切换到平台账号" width="380px">
       <p class="switch-tip">
-        当前为 EVE 角色「{{ displayName }}」，已绑定平台账号
-        <b>{{ boundPlatformUsername }}</b>。<br />
-        输入该平台账号密码即可切换到平台角色（拥有名下所有角色的并集权限）。
+        当前为 EVE 角色「{{ displayName }}」，仅拥有该角色的数据权限。<br />
+        输入归属平台账号密码后，将获得名下所有角色的权限并集。
       </p>
       <el-input
         v-model="platformPassword"
@@ -112,19 +110,15 @@ const displayName = computed(() => {
   return name.replace(/^eve:/, '');
 });
 const initial = computed(() => displayName.value.slice(0, 1).toUpperCase() || 'U');
-const roleLabel = computed(() => (store.user?.role === 'super_admin' ? '超管' : '管理员'));
-const isAdmin = computed(() => store.isAdmin);
+const roleLabel = computed(() => {
+  const role = store.user?.role;
+  if (role === 'super_admin') return '超管';
+  if (role === 'admin') return '管理员';
+  if (role === 'officer') return '安全员';
+  return '成员';
+});
 
-/** 当前为 EVE 角色身份且已绑定平台账号时，提供「切换到平台账号」入口 */
-const hasPlatformBinding = computed(() =>
-  store.user?.kind === 'eve' &&
-  Array.isArray(store.user.eveAccounts) &&
-  store.user.eveAccounts.some((a) => a.platformBound),
-);
-const boundPlatformUsername = computed(
-  () => store.user?.eveAccounts?.find((a) => a.platformBound)?.platformUsername ?? '',
-);
-
+const isEveSession = computed(() => store.user?.kind === 'eve');
 const switchVisible = ref(false);
 const platformPassword = ref('');
 const switching = ref(false);
@@ -143,7 +137,7 @@ async function confirmSwitch() {
     platformPassword.value = '';
     ElMessage.success('已切换到平台账号');
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || '切换失败');
+    ElMessage.error(e?.message || '切换失败');
   } finally {
     switching.value = false;
   }

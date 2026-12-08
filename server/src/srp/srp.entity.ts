@@ -26,8 +26,9 @@ export class SrpClaim {
   @Column({ type: 'bigint' })
   killmailId: number;
 
-  @Column({ type: 'integer' })
-  killmailHash: number;
+  /** zKillboard / ESI killmail hash（40 位十六进制字符串） */
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  killmailHash: string | null;
 
   /** 船只类型 */
   @Column({ type: 'integer', nullable: true })
