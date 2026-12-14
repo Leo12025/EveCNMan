@@ -173,6 +173,10 @@
           </el-table>
         </div>
       </el-tab-pane>
+
+      <el-tab-pane label="操作中心" name="operations">
+        <EsiOperationCenter />
+      </el-tab-pane>
     </el-tabs>
 
     <el-drawer v-model="rawVisible" :title="String(showRaw?.title || '原始数据')" size="46%">
@@ -184,6 +188,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { Refresh } from '@element-plus/icons-vue';
+import EsiOperationCenter from '../components/EsiOperationCenter.vue';
 import { esiExtraApi, esiApi } from '../api';
 import { ElMessage } from 'element-plus';
 import { fmtNumber } from '../utils/format';
