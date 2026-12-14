@@ -47,6 +47,18 @@ export class VisitorAlert {
   @Column({ type: 'varchar', length: 16, nullable: true })
   relation: 'blue' | 'neutral' | 'red' | null;
 
+  /** 判定来源：rule-character / rule-alliance / rule-corporation / member / diplomacy / default */
+  @Column({ type: 'varchar', length: 24, nullable: true })
+  matchSource: string | null;
+
+  /** 判定理由（可读文本） */
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  reason: string | null;
+
+  /** 是否触发提示（放行=false） */
+  @Column({ default: true })
+  shouldAlert: boolean;
+
   @Column({ type: 'text', nullable: true })
   note: string | null;
 

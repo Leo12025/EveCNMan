@@ -226,6 +226,10 @@ export const visitorApi = {
   submit: (data: { name: string; note?: string }) => client.post('/visitor-alerts/submit', data),
   list: (limit = 50) => client.get('/visitor-alerts', { params: { limit } }),
   updateStatus: (id: number, status: string) => client.put(`/visitor-alerts/${id}/status`, { status }),
+  rules: () => client.get('/visitor-alerts/rules'),
+  createRule: (data: any) => client.post('/visitor-alerts/rules', data),
+  updateRule: (id: number, data: any) => client.put(`/visitor-alerts/rules/${id}`, data),
+  deleteRule: (id: number) => client.delete(`/visitor-alerts/rules/${id}`),
 };
 
 export const universeApi = {
