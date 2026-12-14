@@ -28,6 +28,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'fleets', name: 'fleets', component: () => import('../views/FleetsView.vue'), meta: { title: '舰队作战' } },
       { path: 'diplomacy', name: 'diplomacy', component: () => import('../views/DiplomacyView.vue'), meta: { title: '外交关系' } },
       { path: 'notify', name: 'notify', component: () => import('../views/NotifyView.vue'), meta: { title: '通知中心' } },
+      { path: 'intel', name: 'intel', component: () => import('../views/IntelView.vue'), meta: { title: '情报中心' } },
       { path: 'characters/:id', name: 'character-detail', component: () => import('../views/CharacterDetailView.vue'), meta: { title: '角色详情' } },
       { path: 'users', name: 'users', component: () => import('../views/UsersView.vue'), meta: { title: '用户管理', roles: ['super_admin'] } },
       { path: 'system', name: 'system', component: () => import('../views/SystemView.vue'), meta: { title: '系统设置', roles: ['super_admin'] } },

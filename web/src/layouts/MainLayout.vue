@@ -112,6 +112,7 @@ import {
   Box,
   Briefcase,
   Collection,
+  Compass,
   Connection,
   Document,
   Expand,
@@ -191,6 +192,7 @@ const allGroups: MenuGroup[] = [
       { path: '/fleets', title: '舰队作战', icon: Aim, roles: ['super_admin', 'admin', 'member', 'viewer'] },
       { path: '/diplomacy', title: '外交关系', icon: Connection, roles: ['super_admin', 'admin', 'member', 'viewer'] },
       { path: '/notify', title: '通知中心', icon: Bell, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+      { path: '/intel', title: '情报中心', icon: Compass, roles: ['super_admin', 'admin', 'member', 'viewer'] },
     ],
   },
   {

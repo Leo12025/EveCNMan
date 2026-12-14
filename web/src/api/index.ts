@@ -206,8 +206,21 @@ export const esiApi = {
   seedDemo: () => client.post('/esi/seed-demo'),
   clearDemo: () => client.post('/esi/clear-demo'),
   status: () => client.get('/esi/status'),
+  syncPublic: () => client.post('/esi/sync-public'),
   health: () => client.get('/esi/health'),
   logs: () => client.get('/esi/logs'),
+};
+
+export const esiExtraApi = {
+  domains: () => client.get('/esi-extra/domains'),
+  records: (params: any = {}) => client.get('/esi-extra/records', { params }),
+  stats: () => client.get('/esi-extra/stats'),
+  memberProfiles: (orgId?: number) => client.get('/esi-extra/insights/member-profiles', { params: orgId ? { orgId } : undefined }),
+  financeAudit: (orgId?: number) => client.get('/esi-extra/insights/finance-audit', { params: orgId ? { orgId } : undefined }),
+  assetValuation: () => client.get('/esi-extra/insights/asset-valuation'),
+  killboard: () => client.get('/esi-extra/insights/killboard'),
+  backgroundCheck: (characterId: number) => client.get('/esi-extra/insights/background-check', { params: { characterId } }),
+  coalition: () => client.get('/esi-extra/insights/coalition'),
 };
 
 export const walletApi = {
