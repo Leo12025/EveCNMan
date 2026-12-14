@@ -187,9 +187,8 @@ export function mockSystemCosmic(systemIds: number[]): Record<number, { constell
 }
 
 /**
- * 联盟建筑（演示数据）。对齐 esi-alliances.read_structures.v1 返回字段：
- * 仅含 structure_id / type_id / system_id / profile_id / reinforcing_time / vulnerable_*，
- * 不含 state/fuel/services（ESI 联盟端点不提供）。
+ * 联盟建筑（仅演示数据）。ESI 没有联盟建筑端点，真实联盟建筑来自下辖军团建筑并标记 allianceId。
+ * 这里保留少量 reinforcing_time / vulnerable_* 字段用于演示联盟维度的展示。
  */
 export function mockAllianceStructures(allianceId: number): Array<Record<string, unknown>> {
   const seed = allianceId % 997;

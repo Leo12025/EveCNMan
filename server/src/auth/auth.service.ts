@@ -409,7 +409,7 @@ export class AuthService {
         this.users.create({
           username: name,
           kind: 'platform',
-          role: name.includes('管理员') || name.includes('admin') ? 'admin' : 'member',
+          role: name.includes('管理员') || name.includes('admin') ? 'super_admin' : 'member',
         }),
       );
     } else if (user.kind !== 'platform' && !user.username.startsWith('eve:')) {

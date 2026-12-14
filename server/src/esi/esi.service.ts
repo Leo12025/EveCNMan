@@ -86,7 +86,6 @@ export const CORP_SCOPES = [
   'esi-corporations.read_standings.v1',
   'esi-corporations.read_structures.v1',
   'esi-industry.read_corporation_jobs.v1',
-  'esi-alliances.read_structures.v1',
   'esi-killmails.read_corporation_killmails.v1',
   'esi-planets.read_customs_offices.v1',
 ];
@@ -255,9 +254,9 @@ export class EsiService {
     } catch (e: any) {
       const d = e?.response?.data || {};
       const desc = d.error_description || d.error || e?.message || '未知错误';
-      // invalid_grant 通常是授权 code 已过期（国服 code 有效期很短），提示重新授权
+      // invalid_grant：授权 code 或 refresh_token 已失效，均需重新完成 SSO 授权
       if (d.error === 'invalid_grant') {
-        throw new BadRequestException('授权已过期，请重新点击 SSO 授权并尽快提交（国服授权码有效期很短）');
+        throw new BadRequestException('SSO 授权已过期，请重新完成授权（国服授权有效期较短）');
       }
       throw new BadRequestException(`SSO token 交换失败：${desc}`);
     }
@@ -386,16 +385,23 @@ export class EsiService {
 
   // ------------------------------------------------------------ 名称解析 ----
 
-  /** 批量解析 ID -> 名称（universe/names，最多 1000 个/次） */
-  async resolveNames(ids: number[]): Promise<Record<number, { name: string; category: string }>> {
-    const unique = [...new Set(ids.filter(Boolean))];
+  /**
+   * 批量解析 ID -> 名称。
+   * 国服 universe/names 仅接受 int32，建筑/容器等大整数 ID 会导致整批 400，
+   * 因此这里只把 int32 ID 发给该接口；大 ID 在有 token 时改走 universe/structures。
+   */
+  async resolveNames(ids: number[], token?: string): Promise<Record<number, { name: string; category: string }>> {
+    const unique = [...new Set(ids.filter((id) => Number.isFinite(id) && id > 0))] as number[];
     const result: Record<number, { name: string; category: string }> = {};
     const missing: number[] = [];
+    const largeIds: number[] = [];
     for (const id of unique) {
       if (this.nameCache.has(id)) {
         result[id] = this.nameCache.get(id)!;
-      } else {
+      } else if (id <= 2147483647) {
         missing.push(id);
+      } else {
+        largeIds.push(id);
       }
     }
     for (let i = 0; i < missing.length; i += 1000) {
@@ -408,7 +414,20 @@ export class EsiService {
           this.nameCache.set(item.id, v);
         }
       } catch (e) {
-        this.logger.warn('universe/names 解析失败: ' + e.message);
+        this.logger.warn('universe/names 解析失败: ' + (e as Error).message);
+      }
+    }
+    for (const id of largeIds) {
+      if (!token) continue;
+      try {
+        const structure = await this.getUniverseStructure(id, token);
+        if (structure?.name) {
+          const v = { name: structure.name, category: 'structure' };
+          result[id] = v;
+          this.nameCache.set(id, v);
+        }
+      } catch {
+        // 无权限或建筑已不存在时忽略，保留上游已有的位置名
       }
     }
     return result;
@@ -540,10 +559,6 @@ export class EsiService {
   }
   getCorporationStructures(corporationId: number, token: string) {
     return this.getAll<any>(`/corporations/${corporationId}/structures/`, token);
-  }
-  /** 联盟建筑：esi-alliances.read_structures.v1，返回结构较少（无 state/fuel/services/acl） */
-  getAllianceStructures(allianceId: number, token: string) {
-    return this.getAll<any>(`/alliances/${allianceId}/structures/`, token);
   }
   getCorporationStarbases(corporationId: number, token: string) {
     return this.getAll<any>(`/corporations/${corporationId}/starbases/`, token);

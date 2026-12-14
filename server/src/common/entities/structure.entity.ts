@@ -1,8 +1,8 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryColumn, UpdateDateColumn } from 'typeorm';
 
 /** 军团建筑 / 联盟建筑（Upwell 结构 + 前哨 + POCO 等）。
- *  军团建筑来自 esi-corporations.read_structures.v1，联盟建筑来自 esi-alliances.read_structures.v1。
- *  二者通过 corporationId / allianceId 区分：联盟建筑仅 allianceId 有值、corporationId 为 null。 */
+ *  真实数据来自 esi-corporations.read_structures.v1；ESI 没有联盟建筑端点。
+ *  联盟维度通过联盟下辖军团的建筑并按 allianceId 标记实现，同一条记录可同时有 corporationId 与 allianceId。 */
 @Entity('structures')
 @Index(['corporationId'])
 @Index(['allianceId'])
@@ -69,7 +69,7 @@ export class Structure {
   @Column({ type: 'varchar', nullable: true })
   nextVulnerableEnd: string | null;
 
-  /** 加固时间（ISO，来自 esi-alliances.read_structures.v1 的 reinforcing_time） */
+  /** 加固时间（ISO，演示联盟数据中的 reinforcing_time；真实军团端点不返回该字段） */
   @Column({ type: 'varchar', nullable: true })
   reinforcingTime: string | null;
 

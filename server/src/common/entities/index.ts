@@ -26,6 +26,7 @@ import { Diplomacy } from '../../diplomacy/diplomacy.entity';
 import { Transfer } from '../../diplomacy/transfer.entity';
 import { Notification } from '../../notify/notification.entity';
 import { NotifyConfig } from '../../notify/notify-config.entity';
+import { Structure } from './structure.entity';
 import { StructureAlert } from '../../structures/structure-alert.entity';
 
 export { User } from './user.entity';
@@ -56,6 +57,7 @@ export { Diplomacy } from '../../diplomacy/diplomacy.entity';
 export { Transfer } from '../../diplomacy/transfer.entity';
 export { Notification } from '../../notify/notification.entity';
 export { NotifyConfig } from '../../notify/notify-config.entity';
+export { Structure } from './structure.entity';
 export { StructureAlert } from '../../structures/structure-alert.entity';
 
 export default [
@@ -87,5 +89,6 @@ export default [
   Transfer,
   Notification,
   NotifyConfig,
+  Structure,
   StructureAlert,
 ];

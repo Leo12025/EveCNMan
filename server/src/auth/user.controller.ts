@@ -8,6 +8,7 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
 import { hashPassword } from './password.util';
+import { AuthService } from './auth.service';
 
 const ALLOWED_ROLES = ['super_admin', 'admin', 'member', 'viewer'];
 
@@ -17,23 +18,33 @@ export class UserController {
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(EveAccount) private readonly accounts: Repository<EveAccount>,
+    private readonly auth: AuthService,
   ) {}
 
-  /** 用户列表（仅超管/管理员）；EVE 角色身份附带对应角色名 */
+  /** 用户列表（仅超管/管理员）；EVE 角色身份附带角色名及其归属平台账号 */
   @Get()
   @Roles('super_admin', 'admin')
   async list() {
     const users = await this.users.find({ order: { id: 'ASC' } });
     const ids = users.map((u) => u.id);
-    const nameById: Record<number, string> = {};
+    const bindingById: Record<number, { characterName: string | null; platformUserId: number | null; platformUsername: string | null }> = {};
     if (ids.length) {
-      const rows: { userId: number; characterName: string }[] = await this.accounts
+      const rows = await this.accounts
         .createQueryBuilder('a')
         .select('a.userId', 'userId')
         .addSelect('a.characterName', 'characterName')
+        .addSelect('a.platformUserId', 'platformUserId')
+        .leftJoin(User, 'p', 'p.id = a.platformUserId')
+        .addSelect('p.username', 'platformUsername')
         .where('a.userId IN (:...ids)', { ids })
         .getRawMany();
-      for (const r of rows) nameById[Number(r.userId)] = r.characterName;
+      for (const r of rows) {
+        bindingById[Number(r.userId)] = {
+          characterName: r.characterName ?? null,
+          platformUserId: r.platformUserId != null ? Number(r.platformUserId) : null,
+          platformUsername: r.platformUsername ?? null,
+        };
+      }
     }
     return users.map((u) => ({
       id: u.id,
@@ -43,7 +54,10 @@ export class UserController {
       isActive: u.isActive,
       createdAt: u.createdAt,
       /** EVE 角色身份对应的角色名（kind=eve 时有值；平台账号为 null） */
-      characterName: u.kind === 'eve' ? (nameById[u.id] ?? null) : null,
+      characterName: u.kind === 'eve' ? (bindingById[u.id]?.characterName ?? null) : null,
+      /** EVE 角色归属的平台账号，未绑定时为 null */
+      platformUserId: u.kind === 'eve' ? (bindingById[u.id]?.platformUserId ?? null) : null,
+      platformUsername: u.kind === 'eve' ? (bindingById[u.id]?.platformUsername ?? null) : null,
     }));
   }
 
@@ -100,6 +114,18 @@ export class UserController {
     user.role = body.role as UserRole;
     await this.users.save(user);
     return { id: user.id, username: user.username, role: user.role };
+  }
+
+  /** 超管以指定用户/角色身份登录（签发该身份的 JWT，用于排障和权限验证） */
+  @Post(':id/login-as')
+  @Roles('super_admin')
+  async loginAs(@Param('id') id: string, @CurrentUser() me: AuthUser) {
+    const uid = Number(id);
+    if (uid === me.sub) return { error: '当前已是该身份，请直接使用现有会话' };
+    const user = await this.users.findOne({ where: { id: uid } });
+    if (!user) return { error: '用户不存在' };
+    if (!user.isActive) return { error: '该用户已禁用' };
+    return { token: this.auth.sign(user), user: await this.auth.me(uid) };
   }
 
   /**

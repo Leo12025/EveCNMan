@@ -116,13 +116,16 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { memberApi, orgApi } from '../api';
 import { fmtNumber, fmtDate } from '../utils/format';
+import { useUserStore } from '../stores/user';
 
 const router = useRouter();
+const store = useUserStore();
+const isAdmin = computed(() => ['super_admin', 'admin', 'officer'].includes(store.user?.role || ''));
 const items = ref<any[]>([]);
 const total = ref(0);
 const loading = ref(false);
@@ -136,9 +139,9 @@ const saving = ref(false);
 const tierStats = ref<Record<string, number>>({});
 
 onMounted(async () => {
-  orgOptions.value = (await orgApi.list({ managedOnly: true, type: 'corporation' })).filter((o: any) => o.type === 'corporation');
-  load();
-  loadTiers();
+  const orgs = isAdmin.value ? await orgApi.list({ managedOnly: true, type: 'corporation' }) : await orgApi.my();
+  orgOptions.value = (orgs || []).filter((o: any) => o.type === 'corporation');
+  await Promise.all([load(), loadTiers()]);
 });
 
 async function load() {

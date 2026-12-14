@@ -24,6 +24,7 @@ export const userApi = {
   create: (data: { username: string; password: string; role?: string }) => client.post('/users', data),
   resetPassword: (id: number, password: string) => client.put(`/users/${id}/password`, { password }),
   setRole: (id: number, role: string) => client.put(`/users/${id}/role`, { role }),
+  loginAs: (id: number) => client.post(`/users/${id}/login-as`),
   remove: (id: number) => client.delete(`/users/${id}`),
 };
 

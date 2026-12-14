@@ -40,20 +40,20 @@ export class StructuresService {
     private readonly alertSvc: StructureAlertService,
   ) {}
 
-  /** 保存某军团的全部建筑（upsert + 权限变更检测） */
-  async saveStructures(corporationId: number, raw: any[]): Promise<number> {
-    return this.upsertStructures({ corporationId }, raw);
+  /** 保存某军团的全部建筑；传入 allianceId 时同时标记所属联盟（upsert + 权限变更检测） */
+  async saveStructures(corporationId: number, raw: any[], allianceId?: number): Promise<number> {
+    return this.upsertStructures({ corporationId, allianceId }, raw);
   }
 
-  /** 保存某联盟的全部建筑（upsert，无权限 ACL） */
+  /** 仅演示数据使用：ESI 没有联盟建筑端点，真实联盟建筑来自下辖军团 */
   async saveAllianceStructures(allianceId: number, raw: any[]): Promise<number> {
     return this.upsertStructures({ allianceId }, raw);
   }
 
   /**
-   * 统一 upsert：按归属（军团/联盟）写入建筑并删除已下线项。
-   * 军团端点字段较全（state/fuel/services/acl），联盟端点仅有
-   * reinforcing_time / vulnerable_*，其余字段留空（ESI 不提供）。
+   * 统一 upsert：按归属写入建筑并删除已下线项。
+   * 真实数据来自军团建筑端点（字段含 state/fuel/services/acl）；
+   * 演示联盟数据仅含 reinforcing_time / vulnerable_*，其余字段留空。
    */
   private async upsertStructures(owner: StructureFilter, raw: any[]): Promise<number> {
     if (!raw?.length) return 0;

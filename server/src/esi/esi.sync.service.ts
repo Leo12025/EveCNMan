@@ -45,7 +45,6 @@ export const ESI_SCOPES = {
   CORP_INDUSTRY: 'esi-industry.read_corporation_jobs.v1',
   CORP_CONTACTS: 'esi-corporations.read_contacts.v1',
   ALLIANCE_CONTACTS: 'esi-alliances.read_contacts.v1',
-  ALLIANCE_STRUCTURES: 'esi-alliances.read_structures.v1',
 };
 
 /** 网易 ESI 的军团描述偶以 Python repr 文本（如 u'...\u8fd9...'）存储，这里还原成可读文本 */
@@ -348,21 +347,35 @@ export class EsiSyncService {
     return (account.scopes || '').split(/\s+/).filter(Boolean).includes(scope);
   }
 
-  /** 确保 token 可用：401 自动刷新后重试一次 */
-  private async withToken<T>(account: EveAccount, fn: (token: string) => Promise<T>): Promise<T> {
+  /**
+   * 确保 token 可用：鉴权失效自动刷新后重试一次。
+   * 国服 ESI 在 access_token 过期时可能返回 404 而非 401，
+   * 因此建筑等需授权端点显式把 404 也视为刷新信号。
+   */
+  private async withToken<T>(
+    account: EveAccount,
+    fn: (token: string) => Promise<T>,
+    opts: { refreshOnNotFound?: boolean } = {},
+  ): Promise<T> {
     if (!account.accessToken) throw new Error('无 access_token');
+    const needRefresh = (e: any) => {
+      const status = e?.response?.status;
+      return status === 401 || status === 403 || (opts.refreshOnNotFound && status === 404);
+    };
     try {
       return await fn(account.accessToken);
     } catch (e: any) {
-      if (e?.response?.status === 401 && account.refreshToken) {
+      if (!account.refreshToken || !needRefresh(e)) throw e;
+      try {
         const pair = await this.esi.refreshAccessToken(account.refreshToken);
         account.accessToken = pair.accessToken;
         account.tokenExpiresAt = new Date(Date.now() + pair.expiresIn * 1000);
         if (pair.refreshToken) account.refreshToken = pair.refreshToken;
         await this.accounts.save(account);
         return await fn(account.accessToken);
+      } catch (refreshError: any) {
+        throw new Error(`SSO 授权已失效，请重新完成授权：${refreshError?.message || refreshError}`);
       }
-      throw e;
     }
   }
 
@@ -812,7 +825,7 @@ export class EsiSyncService {
     if (scopes.includes(ESI_SCOPES.CHAR_ASSETS)) {
       try {
         const list = await this.withToken(account, (t) => this.esi.getCharacterAssets(cid, t));
-        counts.assets = await this.saveAssets('character', cid, list);
+        counts.assets = await this.saveAssets('character', cid, list, account.accessToken);
       } catch (e: any) {
         // 国服 ESI 当前未开放资产路由（HTTP 404），静默跳过，数据源恢复后自动继续
         if (e?.response?.status !== 404) this.logger.warn(`角色 ${cid} 资产失败: ${e.message}`);
@@ -823,7 +836,7 @@ export class EsiSyncService {
     if (scopes.includes(ESI_SCOPES.CHAR_BLUEPRINTS)) {
       try {
         const bps = await this.withToken(account, (t) => this.esi.getCharacterBlueprints(cid, t));
-        counts.blueprints = await this.saveAssets('character', cid, (bps || []).map((b) => ({ item_id: b.item_id, type_id: b.type_id, quantity: b.quantity, location_id: b.location_id, is_blueprint_copy: b.is_blueprint_copy })));
+        counts.blueprints = await this.saveAssets('character', cid, (bps || []).map((b) => ({ item_id: b.item_id, type_id: b.type_id, quantity: b.quantity, location_id: b.location_id, is_blueprint_copy: b.is_blueprint_copy })), account.accessToken);
       } catch (e) {
         this.logger.warn(`角色 ${cid} 蓝图失败: ${e.message}`);
       }
@@ -848,8 +861,9 @@ export class EsiSyncService {
     if (scopes.includes(ESI_SCOPES.CHAR_CORP_ROLES)) {
       try {
         misc.roles = await this.withToken(account, (t) => this.esi.getCharacterCorporationRoles(cid, t));
-      } catch (e) {
-        this.logger.warn(`角色 ${cid} 军团职位失败: ${e.message}`);
+      } catch (e: any) {
+        // 实测国服 ESI 该路由返回 404（与资产接口同样未开放），静默跳过
+        if (e?.response?.status !== 404) this.logger.warn(`角色 ${cid} 军团职位失败: ${e.message}`);
       }
     }
     if (scopes.includes(ESI_SCOPES.CHAR_INDUSTRY)) {
@@ -880,7 +894,7 @@ export class EsiSyncService {
     orgId: number,
     forceMock = false,
     actor?: { sub: number; role: string },
-  ): Promise<{ ok: boolean; message: string; counts: Record<string, number> }> {
+  ): Promise<{ ok: boolean; message: string; counts: Record<string, number>; warnings?: string[] }> {
     const start = Date.now();
     const org = await this.orgs.findOne({ where: { id: orgId } });
     if (!org) return { ok: false, message: '组织不存在', counts: {} };
@@ -897,24 +911,27 @@ export class EsiSyncService {
     const useMock = forceMock || !(await this.hasRealAccounts());
     try {
       const counts: Record<string, number> = {};
+      const warnings: string[] = [];
       if (org.type === OrgType.ALLIANCE) {
-        Object.assign(counts, await this.runAllianceSync(org, useMock));
+        Object.assign(counts, await this.runAllianceSync(org, useMock, warnings));
       } else if (useMock) {
         await this.syncOrgFromMock(org, counts);
       } else {
         const director = await this.findDirector(org);
         if (director?.accessToken) {
-          await this.syncOrgFromEsi(org, director, counts);
+          await this.syncOrgFromEsi(org, director, counts, warnings);
         } else {
           counts.members = await this.syncPublicCorporation(org);
         }
       }
       const source = org.type === OrgType.ALLIANCE ? 'alliance' : 'corporation';
-      await this.log(source, orgId, 'success', org.type === OrgType.ALLIANCE ? '联盟信息同步完成' : '组织数据同步完成', Date.now() - start);
-      return { ok: true, message: '同步完成', counts };
+      const baseMessage = org.type === OrgType.ALLIANCE ? '联盟信息同步完成' : '组织数据同步完成';
+      const message = warnings.length ? `${baseMessage}（部分数据未同步：${warnings.join('；')}）` : baseMessage;
+      await this.log(source, orgId, warnings.length ? 'partial' : 'success', message, Date.now() - start);
+      return { ok: true, message: warnings.length ? message : '同步完成', counts, warnings };
     } catch (e: any) {
       await this.log(org.type === OrgType.ALLIANCE ? 'alliance' : 'corporation', orgId, 'failed', e?.message || '同步失败', Date.now() - start);
-      return { ok: false, message: e?.message || '同步失败', counts: {} };
+      return { ok: false, message: e?.message || '同步失败', counts: {}, warnings: [] };
     }
   }
 
@@ -949,19 +966,17 @@ export class EsiSyncService {
     return null;
   }
 
-  /** 选取可作为联盟建筑拉取代理的账号（需具备 esi-alliances.read_structures.v1） */
-  private async findAllianceDirector(org: Organization): Promise<EveAccount | null> {
-    const members = await this.memberships.find({ where: { orgId: org.id, isActive: true } });
+  /** 选取可作为军团建筑拉取代理的账号（需具备 esi-corporations.read_structures.v1） */
+  private async findStructuresDirector(orgId: number): Promise<EveAccount | null> {
+    const members = await this.memberships.find({ where: { orgId, isActive: true } });
     for (const m of members.slice(0, 100)) {
       const account = await this.accounts.findOne({ where: { characterId: m.characterId } });
-      if (account?.accessToken && (account.scopes || '').split(/\s+/).includes(ESI_SCOPES.ALLIANCE_STRUCTURES)) {
-        return account;
-      }
+      if (account?.accessToken && this.hasScope(account, ESI_SCOPES.CORP_STRUCTURES)) return account;
     }
     return null;
   }
 
-  private async syncOrgFromEsi(org: Organization, director: EveAccount, counts: Record<string, number>) {
+  private async syncOrgFromEsi(org: Organization, director: EveAccount, counts: Record<string, number>, warnings: string[]) {
     const scopes = (director.scopes || '').split(/\s+/).filter(Boolean);
     const id = org.id;
 
@@ -984,7 +999,7 @@ export class EsiSyncService {
       try {
         const tracking = await this.withToken(director, (t) => this.esi.getCorporationMemberTracking(id, t));
         const systemIds = (tracking || []).map((t: any) => t.location_id).filter(Boolean);
-        const names = await this.esi.resolveNames(systemIds);
+        const names = await this.withToken(director, (t) => this.esi.resolveNames(systemIds, t));
         for (const tr of tracking || []) {
           const m = await this.memberships.findOne({ where: { characterId: tr.character_id, orgId: id } });
           if (m) {
@@ -1031,7 +1046,7 @@ export class EsiSyncService {
     if (scopes.includes(ESI_SCOPES.CORP_ASSETS)) {
       try {
         const list = await this.withToken(director, (t) => this.esi.getCorporationAssets(id, t));
-        counts.assets = await this.saveAssets('corporation', id, list);
+        counts.assets = await this.saveAssets('corporation', id, list, director.accessToken);
       } catch (e: any) {
         // 国服 ESI 当前未开放资产路由（HTTP 404），静默跳过，数据源恢复后自动继续
         if (e?.response?.status !== 404) this.logger.warn(`军团 ${id} 资产失败: ${e.message}`);
@@ -1042,7 +1057,7 @@ export class EsiSyncService {
     if (scopes.includes(ESI_SCOPES.CORP_BLUEPRINTS)) {
       try {
         const bps = await this.withToken(director, (t) => this.esi.getCorporationBlueprints(id, t));
-        counts.blueprints = await this.saveAssets('corporation', id, (bps || []).map((b: any) => ({ item_id: b.item_id, type_id: b.type_id, quantity: b.quantity, location_id: b.location_id, is_blueprint_copy: b.is_blueprint_copy })));
+        counts.blueprints = await this.saveAssets('corporation', id, (bps || []).map((b: any) => ({ item_id: b.item_id, type_id: b.type_id, quantity: b.quantity, location_id: b.location_id, is_blueprint_copy: b.is_blueprint_copy })), director.accessToken);
       } catch (e) {
         this.logger.warn(`军团 ${id} 蓝图失败: ${e.message}`);
       }
@@ -1052,13 +1067,19 @@ export class EsiSyncService {
     const corpExtra: Record<string, any> = {};
     if (scopes.includes(ESI_SCOPES.CORP_STRUCTURES)) {
       try {
-        const raw = await this.withToken(director, (t) => this.esi.getCorporationStructures(id, t));
+        const raw = await this.withToken(director, (t) => this.esi.getCorporationStructures(id, t), { refreshOnNotFound: true });
         counts.structures = await this.structures.saveStructures(id, raw || []);
         await this.structures.resolveNames({ corporationId: id }, (ids) => this.esi.resolveNames(ids));
         await this.structures.enrichLocations({ corporationId: id }, (sids) => this.resolveSystemCosmic(sids));
-      } catch (e) {
-        this.logger.warn(`军团 ${id} 结构失败: ${e.message}`);
+      } catch (e: any) {
+        const message = `建筑同步失败：${e?.message || e}`;
+        this.logger.warn(`军团 ${id} ${message}`);
+        warnings.push(message);
       }
+    } else {
+      const message = `建筑未同步：角色缺少 ${ESI_SCOPES.CORP_STRUCTURES} 授权（游戏内建筑管理权不等于 SSO scope）`;
+      this.logger.warn(`军团 ${id} ${message}`);
+      warnings.push(message);
     }
     if (scopes.includes(ESI_SCOPES.CORP_DIVISIONS)) {
       try {
@@ -1128,17 +1149,20 @@ export class EsiSyncService {
   }
 
   /** 联盟同步：成员军团列表 + 公开信息（含执行军团标记） */
-  async syncAlliance(orgId: number): Promise<{ ok: boolean; message: string; counts: Record<string, number> }> {
+  async syncAlliance(orgId: number): Promise<{ ok: boolean; message: string; counts: Record<string, number>; warnings?: string[] }> {
     const start = Date.now();
     const org = await this.orgs.findOne({ where: { id: orgId } });
-    if (!org || org.type !== OrgType.ALLIANCE) return { ok: false, message: '组织不存在或不是联盟', counts: {} };
+    if (!org || org.type !== OrgType.ALLIANCE) return { ok: false, message: '组织不存在或不是联盟', counts: {}, warnings: [] };
     try {
-      const counts = await this.runAllianceSync(org, false);
-      await this.log('alliance', orgId, 'success', `联盟信息同步完成（${counts.corps ?? 0} 个军团）`, Date.now() - start);
-      return { ok: true, message: '同步完成', counts };
+      const warnings: string[] = [];
+      const counts = await this.runAllianceSync(org, false, warnings);
+      const baseMessage = `联盟信息同步完成（${counts.corps ?? 0} 个军团）`;
+      const message = warnings.length ? `${baseMessage}（部分数据未同步：${warnings.join('；')}）` : baseMessage;
+      await this.log('alliance', orgId, warnings.length ? 'partial' : 'success', message, Date.now() - start);
+      return { ok: true, message: warnings.length ? message : '同步完成', counts, warnings };
     } catch (e: any) {
       await this.log('alliance', orgId, 'failed', e?.message || '同步失败', Date.now() - start);
-      return { ok: false, message: e?.message || '同步失败', counts: {} };
+      return { ok: false, message: e?.message || '同步失败', counts: {}, warnings: [] };
     }
   }
 
@@ -1146,7 +1170,7 @@ export class EsiSyncService {
    * 联盟同步主体：回填联盟公开元数据（名称/Ticker/执行军团/成立日期），
    * 并登记联盟下属军团。useMock=true 时走演示数据。
    */
-  private async runAllianceSync(org: Organization, useMock: boolean): Promise<Record<string, number>> {
+  private async runAllianceSync(org: Organization, useMock: boolean, warnings: string[] = []): Promise<Record<string, number>> {
     const counts: Record<string, number> = {};
     if (useMock) {
       await this.syncAllianceFromMock(org, counts);
@@ -1220,17 +1244,29 @@ export class EsiSyncService {
         }
       }
     }
-    // 3) 联盟建筑：需具备 esi-alliances.read_structures.v1 的成员账号；无则跳过（不影响其余同步）
-    try {
-      const director = await this.findAllianceDirector(org);
-      if (director?.accessToken) {
-        const raw = await this.withToken(director, (t) => this.esi.getAllianceStructures(org.id, t));
-        counts.structures = await this.structures.saveAllianceStructures(org.id, raw || []);
-        await this.structures.resolveNames({ allianceId: org.id }, (ids) => this.esi.resolveNames(ids));
-        await this.structures.enrichLocations({ allianceId: org.id }, (sids) => this.resolveSystemCosmic(sids));
+    // 3) 联盟建筑：ESI 没有联盟建筑端点，按下辖军团逐个用军团建筑 scope 拉取，并同时标记联盟归属
+    const allianceCorps = await this.orgs.find({ where: { allianceId: org.id, type: OrgType.CORPORATION } });
+    let syncedCorps = 0;
+    counts.structures = 0;
+    for (const corp of allianceCorps) {
+      const director = await this.findStructuresDirector(corp.id);
+      if (!director?.accessToken) continue;
+      try {
+        const raw = await this.withToken(director, (t) => this.esi.getCorporationStructures(corp.id, t), { refreshOnNotFound: true });
+        counts.structures += await this.structures.saveStructures(corp.id, raw || [], org.id);
+        await this.structures.resolveNames({ corporationId: corp.id }, (ids) => this.esi.resolveNames(ids));
+        await this.structures.enrichLocations({ corporationId: corp.id }, (sids) => this.resolveSystemCosmic(sids));
+        syncedCorps++;
+      } catch (e: any) {
+        const message = `军团 ${corp.id} 建筑同步失败：${e?.message || e}`;
+        this.logger.warn(`联盟 ${org.id} ${message}`);
+        warnings.push(message);
       }
-    } catch (e) {
-      this.logger.warn(`联盟 ${org.id} 结构失败: ${e.message}`);
+    }
+    if (!syncedCorps) {
+      const message = `建筑未同步：联盟下辖军团无具备 ${ESI_SCOPES.CORP_STRUCTURES} 授权的活跃角色`;
+      this.logger.warn(`联盟 ${org.id} ${message}`);
+      warnings.push(message);
     }
     // 4) CEO/创建人/联盟创建者角色名（universe/names 一次批量解析后写回）
     await this.resolveLeaderNames(leaderRows);
@@ -1305,14 +1341,14 @@ export class EsiSyncService {
   }
 
   /** 资产/蓝图落库：全量覆盖（先清后插） */
-  private async saveAssets(ownerType: 'character' | 'corporation', ownerId: number, list: any[]): Promise<number> {
+  private async saveAssets(ownerType: 'character' | 'corporation', ownerId: number, list: any[], token?: string): Promise<number> {
     await this.assets.delete({ ownerType, ownerId });
     if (!list || !list.length) return 0;
 
     const typeIds = [...new Set(list.map((a) => a.type_id).filter(Boolean))];
-    const names = await this.esi.resolveNames(typeIds);
+    const names = await this.esi.resolveNames(typeIds, token);
     const locationIds = [...new Set(list.map((a) => a.location_id).filter(Boolean))];
-    const locNames = await this.esi.resolveNames(locationIds);
+    const locNames = await this.esi.resolveNames(locationIds, token);
 
     for (const a of list) {
       const typeName = names[a.type_id]?.name || `#${a.type_id}`;

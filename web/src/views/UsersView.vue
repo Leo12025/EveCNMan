@@ -33,6 +33,15 @@
               <span v-else>{{ row.username }}</span>
             </template>
           </el-table-column>
+          <el-table-column label="绑定平台账号" min-width="180">
+            <template #default="{ row }">
+              <template v-if="row.kind === 'eve'">
+                <el-tag v-if="row.platformUsername" size="small" type="success" effect="plain">{{ row.platformUsername }}</el-tag>
+                <span v-else class="not-bound">未绑定</span>
+              </template>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
           <el-table-column label="角色" width="200">
             <template #default="{ row }">
               <el-select v-model="row.role" size="small" style="width: 150px" @change="(r: string) => setRole(row, r)">
@@ -43,8 +52,11 @@
           <el-table-column label="创建时间" width="180">
             <template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="230" align="center">
+          <el-table-column label="操作" width="330" align="center">
             <template #default="{ row }">
+              <el-button size="small" type="primary" plain :disabled="row.id === meId" @click="loginAs(row)">
+                {{ row.kind === 'eve' ? '以角色登录' : '登录此账号' }}
+              </el-button>
               <template v-if="row.kind === 'platform'">
                 <el-button size="small" @click="openReset(row)">重置密码</el-button>
               </template>
@@ -88,12 +100,14 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { userApi } from '../api';
 import { fmtDateTime } from '../utils/format';
 import { useUserStore } from '../stores/user';
 
 const store = useUserStore();
+const router = useRouter();
 /** 是否超管（响应式：刷新后 /auth/me 加载完成会自动变为 true 并加载列表） */
 const isSuperAdmin = computed(() => store.user?.role === 'super_admin');
 const meId = computed(() => store.user?.id);
@@ -186,6 +200,24 @@ function displayName(row: any) {
   return row.username;
 }
 
+async function loginAs(row: any) {
+  try {
+    await ElMessageBox.confirm(`确认以 ${displayName(row)} 身份登录？当前会话会被替换。`, '切换身份', { type: 'warning' });
+  } catch {
+    return;
+  }
+  try {
+    const res: any = await userApi.loginAs(row.id);
+    if (res.error) return ElMessage.error(res.error);
+    store.setToken(res.token);
+    await store.fetchMe();
+    ElMessage.success(`已切换到 ${displayName(row)}`);
+    router.push('/dashboard');
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.error || e?.message || '切换失败');
+  }
+}
+
 async function remove(row: any) {
   await ElMessageBox.confirm(`确认删除用户 ${displayName(row)}？`, '提示', { type: 'warning' });
   try {
@@ -240,6 +272,13 @@ async function remove(row: any) {
 }
 .eve-cell .char-sub {
   font-size: 11px;
+  color: #5d6b8f;
+}
+.not-bound {
+  color: #e8a23d;
+  font-size: 12px;
+}
+.muted {
   color: #5d6b8f;
 }
 .dark-table {

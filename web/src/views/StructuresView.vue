@@ -19,9 +19,13 @@
       </div>
       <div class="toolbar-right">
         <el-tag size="small" type="info">共 {{ total }} 个建筑</el-tag>
+        <el-button size="small" @click="refreshAll" :loading="loading">刷新列表</el-button>
         <el-button size="small" @click="loadStats" :loading="statsLoading">刷新统计</el-button>
+        <el-button size="small" type="primary" plain @click="syncStructures" :loading="syncing">同步建筑</el-button>
       </div>
     </div>
+
+    <el-alert v-if="loadError" class="load-error" type="warning" show-icon closable :title="loadError" @close="loadError = ''" />
 
     <el-row :gutter="16" class="stat-row" v-if="stats">
       <el-col :span="6"><div class="stat-card"><div class="stat-label">建筑总数</div><div class="stat-value">{{ stats.total }}</div></div></el-col>
@@ -30,7 +34,7 @@
       <el-col :span="6"><div class="stat-card"><div class="stat-label">锚定中/解锚</div><div class="stat-value warn">{{ (stats.byState.anchoring || 0) + (stats.byState.unanchoring || 0) }}</div></div></el-col>
     </el-row>
 
-    <el-table :data="items" style="width: 100%" :class="'dark-table'" v-loading="loading" height="calc(100vh - 320px)">
+    <el-table :data="items" style="width: 100%" :class="'dark-table'" v-loading="loading" height="calc(100vh - 320px)" empty-text="暂无建筑数据，请先同步建筑或检查 SSO 授权">
       <el-table-column prop="id" label="建筑 ID" width="160" />
       <el-table-column label="类型" min-width="180">
         <template #default="{ row }">{{ row.typeName || ('type ' + row.typeId) }}</template>
@@ -89,7 +93,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { structureApi, orgApi } from '../api';
+import { structureApi, orgApi, esiApi } from '../api';
 import { fmtDateTime } from '../utils/format';
 
 const items = ref<any[]>([]);
@@ -99,6 +103,8 @@ const corpOptions = ref<any[]>([]);
 const allianceOptions = ref<any[]>([]);
 const stats = ref<any>(null);
 const statsLoading = ref(false);
+const syncing = ref(false);
+const loadError = ref('');
 const states = ['online', 'shield_vulnerable', 'armor_vulnerable', 'hull_vulnerable', 'anchoring', 'unanchoring', 'anchor_vulnerable', 'fitting_invulnerable'];
 
 const query = reactive({
@@ -116,15 +122,18 @@ const noteForm = reactive({ id: '', note: '' });
 const saving = ref(false);
 
 onMounted(async () => {
-  const [corps, alliances] = await Promise.all([
+  const [corps, alliances] = await Promise.allSettled([
     orgApi.list({ managedOnly: true, type: 'corporation' }),
     orgApi.list({ managedOnly: true, type: 'alliance' }),
   ]);
-  corpOptions.value = (corps || []).filter((o: any) => o.type === 'corporation');
-  allianceOptions.value = (alliances || []).filter((o: any) => o.type === 'alliance');
-  load();
-  loadStats();
+  if (corps.status === 'fulfilled') corpOptions.value = (corps.value || []).filter((o: any) => o.type === 'corporation');
+  if (alliances.status === 'fulfilled') allianceOptions.value = (alliances.value || []).filter((o: any) => o.type === 'alliance');
+  await refreshAll();
 });
+
+async function refreshAll() {
+  await Promise.all([load(), loadStats()]);
+}
 
 async function load() {
   loading.value = true;
@@ -137,8 +146,13 @@ async function load() {
       page: query.page,
       pageSize: query.pageSize,
     });
-    items.value = res.items;
-    total.value = res.total;
+    items.value = res.items || [];
+    total.value = res.total || 0;
+    loadError.value = '';
+  } catch {
+    items.value = [];
+    total.value = 0;
+    loadError.value = '建筑列表读取失败，请检查网络、登录状态或重新同步建筑数据';
   } finally {
     loading.value = false;
   }
@@ -151,8 +165,35 @@ async function loadStats() {
       query.ownerType === 'corporation' ? query.corporationId : undefined,
       query.ownerType === 'alliance' ? query.allianceId : undefined,
     );
+  } catch {
+    stats.value = null;
   } finally {
     statsLoading.value = false;
+  }
+}
+
+async function syncStructures() {
+  const orgId = query.ownerType === 'corporation' ? query.corporationId : query.allianceId;
+  if (!orgId) {
+    ElMessage.warning('请先选择具体的军团或联盟');
+    return;
+  }
+  syncing.value = true;
+  try {
+    const res: any = query.ownerType === 'corporation' ? await esiApi.syncOrg(orgId) : await esiApi.syncAlliance(orgId);
+    if (res?.warnings?.length) {
+      const message = res.message || '部分数据未同步，请检查角色授权';
+      loadError.value = message;
+      ElMessage.warning(message);
+    } else {
+      loadError.value = '';
+      ElMessage.success('同步完成');
+    }
+    await refreshAll();
+  } catch {
+    loadError.value = '同步失败，请检查角色授权是否有效（授权过期需重新 SSO 授权）';
+  } finally {
+    syncing.value = false;
   }
 }
 
@@ -215,6 +256,9 @@ async function saveNote() {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+.load-error {
+  margin-bottom: 16px;
 }
 .stat-row {
   margin-bottom: 16px;

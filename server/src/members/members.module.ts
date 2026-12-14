@@ -11,9 +11,10 @@ import { Organization } from '../common/entities/organization.entity';
 import { Recruit } from './recruit.entity';
 import { RecruitGate } from './recruit-gate.entity';
 import { CharacterSnapshot } from '../common/entities/character-snapshot.entity';
+import { EsiModule } from '../esi/esi.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Membership, EveAccount, Organization, Recruit, RecruitGate, CharacterSnapshot])],
+  imports: [EsiModule, TypeOrmModule.forFeature([Membership, EveAccount, Organization, Recruit, RecruitGate, CharacterSnapshot])],
   controllers: [MembersController, RecruitController],
   providers: [MembersService, RecruitService, MembersScheduler],
   exports: [MembersService, RecruitService],
