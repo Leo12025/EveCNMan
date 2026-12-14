@@ -1,15 +1,15 @@
-import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { createGzip } from 'zlib';
-import { promisify } from 'util';
-import { writeFile, copyFile, mkdir, readdir } from 'fs/promises';
-import { join, basename } from 'path';
-import { gzipSync } from 'zlib';
 import { ConfigService } from '@nestjs/config';
+import { gzipSync, gunzipSync } from 'zlib';
+import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'fs/promises';
+import { basename, dirname, join, resolve } from 'path';
 import { EveAccount } from '../common/entities/eve-account.entity';
 
-const gzip = promisify(createGzip);
+const BACKUP_NAME_RE = /^eveman-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.db\.gz$/;
+const MAX_COMPRESSED_BYTES = 512 * 1024 * 1024;
+const SQLITE_HEADER = 'SQLite format 3\0';
 
 @Injectable()
 export class SystemService implements OnModuleInit, OnModuleDestroy {
@@ -34,39 +34,57 @@ export class SystemService implements OnModuleInit, OnModuleDestroy {
     if (this.backupTimer) clearInterval(this.backupTimer);
   }
 
-  /** 数据备份：将数据库文件 gzip 复制到 backup 目录，并扫描未加密 token */
+  private backupDir(): string {
+    return resolve(process.cwd(), this.config.get<string>('BACKUP_DIR', 'backups'));
+  }
+
+  private dbPath(): string {
+    return resolve(process.cwd(), this.config.get<string>('DB_PATH', 'eveman.db'));
+  }
+
+  /** 只允许本系统生成的 eveman-<时间戳>.db.gz，且必须位于备份目录内 */
+  private resolveBackup(name: string): { name: string; path: string } {
+    if (!BACKUP_NAME_RE.test(name) || basename(name) !== name) {
+      throw new BadRequestException('备份文件名无效');
+    }
+    const dir = this.backupDir();
+    const filePath = resolve(dir, name);
+    if (dirname(filePath) !== dir) throw new BadRequestException('备份文件名无效');
+    return { name, path: filePath };
+  }
+
+  /** 数据备份：将数据库文件 gzip 复制到 backup 目录 */
   async backup() {
-    const dbPath = this.config.get<string>('DB_PATH', 'eveman.db');
-    const dir = join(process.cwd(), 'backups');
+    const dir = this.backupDir();
     await mkdir(dir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const dest = join(dir, `eveman-${stamp}.db.gz`);
-    const raw = require('fs').readFileSync(dbPath);
-    const packed = gzipSync(raw);
-    await writeFile(dest, packed);
-    return { ok: true, file: basename(dest), size: packed.length };
+    const name = `eveman-${stamp}.db.gz`;
+    const packed = gzipSync(await readFile(this.dbPath()));
+    await writeFile(join(dir, name), packed);
+    return { ok: true, file: name, size: packed.length };
   }
 
   /** 定时自动备份：保留最近 retain 份，超出自动清理 */
   async backupWithRetention(retain = 14) {
     const created = await this.backup();
-    const dir = join(process.cwd(), 'backups');
+    const dir = this.backupDir();
     let files: string[] = [];
     try {
-      files = (await readdir(dir)).filter((f) => f.endsWith('.db.gz'));
+      files = (await readdir(dir)).filter((f) => BACKUP_NAME_RE.test(f));
     } catch {
       return created;
     }
-    files.sort((a, b) => {
-      const ta = require('fs').statSync(join(dir, a)).mtime.getTime();
-      const tb = require('fs').statSync(join(dir, b)).mtime.getTime();
-      return tb - ta; // 新 -> 旧
-    });
-    const toDelete = files.slice(retain);
+    const stats = await Promise.all(
+      files.map(async (name) => ({ name, mtime: (await stat(join(dir, name))).mtime.getTime() })),
+    );
+    stats.sort((a, b) => b.mtime - a.mtime);
+    const toDelete = stats.slice(Math.max(1, retain));
     for (const f of toDelete) {
-      try { require('fs').unlinkSync(join(dir, f)); } catch {}
+      try {
+        await unlink(join(dir, f.name));
+      } catch {}
     }
-    this.logger.log(`自动备份完成，保留 ${files.length - toDelete.length} 份（清理 ${toDelete.length} 份）`);
+    this.logger.log(`自动备份完成，保留 ${stats.length - toDelete.length} 份（清理 ${toDelete.length} 份）`);
     return created;
   }
 
@@ -85,20 +103,63 @@ export class SystemService implements OnModuleInit, OnModuleDestroy {
   }
 
   async listBackups() {
-    const dir = join(process.cwd(), 'backups');
+    const dir = this.backupDir();
     try {
       const files = await readdir(dir);
       const stats = await Promise.all(
         files
-          .filter((f) => f.endsWith('.db.gz'))
-          .map(async (f) => {
-            const s = require('fs').statSync(join(dir, f));
-            return { name: f, size: s.size, createdAt: s.mtime };
+          .filter((f) => BACKUP_NAME_RE.test(f))
+          .map(async (name) => {
+            const s = await stat(join(dir, name));
+            return { name, size: s.size, createdAt: s.mtime };
           }),
       );
       return stats.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     } catch {
       return [];
     }
+  }
+
+  /** 获取可下载的备份文件元信息（已校验文件名与路径） */
+  async getBackupFile(name: string) {
+    const file = this.resolveBackup(name);
+    const s = await stat(file.path).catch(() => {
+      throw new NotFoundException('备份文件不存在');
+    });
+    return { ...file, size: s.size, createdAt: s.mtime };
+  }
+
+  /**
+   * 从既有备份恢复数据库：先为当前库做安全备份，再校验 gzip/SQLite 头后原子替换。
+   * 替换完成后需重启后端，让所有 TypeORM 连接指向新文件。
+   */
+  async restoreBackup(name: string) {
+    const file = this.resolveBackup(name);
+    await this.backup();
+    const compressed = await readFile(file.path);
+    if (compressed.length > MAX_COMPRESSED_BYTES) {
+      throw new BadRequestException('备份文件过大，拒绝恢复');
+    }
+    let restored: Buffer;
+    try {
+      restored = gunzipSync(compressed);
+    } catch {
+      throw new BadRequestException('备份文件不是有效的 gzip 文件');
+    }
+    if (restored.subarray(0, SQLITE_HEADER.length).toString('latin1') !== SQLITE_HEADER) {
+      throw new BadRequestException('备份内容不是有效的 SQLite 数据库');
+    }
+
+    const dbPath = this.dbPath();
+    await mkdir(dirname(dbPath), { recursive: true });
+    const tempPath = join(dirname(dbPath), `${basename(dbPath)}.restore-${Date.now()}.tmp`);
+    await writeFile(tempPath, restored);
+    try {
+      await rename(tempPath, dbPath);
+    } catch (e) {
+      await unlink(tempPath).catch(() => {});
+      throw e;
+    }
+    return { ok: true, file: file.name, size: restored.length, restartRequired: true };
   }
 }

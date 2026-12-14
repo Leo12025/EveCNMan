@@ -6,8 +6,8 @@ const ROLE_LEVEL: Record<string, number> = {
   viewer: 1,
   member: 2,
   officer: 3,
-  admin: 3,
-  super_admin: 4,
+  admin: 4,
+  super_admin: 5,
 };
 
 /** 基于最低权限等级的角色守卫（viewer < member < admin < super_admin） */
@@ -27,7 +27,8 @@ export class RolesGuard implements CanActivate {
     if (!user) throw new ForbiddenException('未登录');
 
     const userLevel = ROLE_LEVEL[user.role] ?? 0;
-    const requiredLevel = Math.max(...required.map((r) => ROLE_LEVEL[r] ?? 0));
+    // 列出多个角色时表示「任意一个即可」，因此取最低等级门槛
+    const requiredLevel = Math.min(...required.map((r) => ROLE_LEVEL[r] ?? 0));
     if (userLevel < requiredLevel) {
       throw new ForbiddenException('权限不足');
     }

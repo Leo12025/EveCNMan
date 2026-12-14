@@ -15,6 +15,9 @@
         <button class="mode-tab" :class="{ active: mode === 'password' }" type="button" @click="mode = 'password'">
           平台账号登录
         </button>
+        <button class="mode-tab" :class="{ active: mode === 'register' }" type="button" @click="mode = 'register'">
+          注册平台账号
+        </button>
       </div>
 
       <!-- EVE SSO 登录：会话为该角色自身，仅拥有该角色权限 -->
@@ -49,10 +52,23 @@
           </el-button>
           <div v-if="!ssoWindowClosed" class="sso-hint">※ 授权窗口未关闭时，可切回该窗口复制 URL</div>
         </div>
+
+        <div v-if="ssoOpened" class="link-existing">
+          <div class="link-title">已有平台账号？填写用户名密码后可直接进入平台账号（未绑定则自动绑定）</div>
+          <el-input v-model="ssoAccount.username" placeholder="平台账号用户名（可选）" size="large" class="field" />
+          <el-input
+            v-model="ssoAccount.password"
+            type="password"
+            placeholder="平台账号密码（可选）"
+            size="large"
+            class="field"
+            show-password
+          />
+        </div>
       </template>
 
       <!-- 平台账号登录：拥有名下所有 EVE 角色权限的并集 -->
-      <template v-else>
+      <template v-else-if="mode === 'password'">
         <div class="login-note">
           平台账号由管理员创建（用户名 + 密码）。登录后你将以<b style="color:#7ee2a8">平台账号</b>身份操作，拥有<b style="color:#e8a23d">名下所有 EVE 角色</b>的权限并集。
         </div>
@@ -79,16 +95,56 @@
         </el-button>
       </template>
 
-      <el-divider>
-        <span class="divider-text">或使用演示模式</span>
-      </el-divider>
+      <!-- 注册平台账号 -->
+      <template v-else>
+        <div class="login-note">
+          注册后即为平台账号，可绑定多个 EVE 角色；默认角色为普通成员，管理权限由超管授予。
+        </div>
+        <el-input
+          v-model="registration.username"
+          placeholder="用户名（3-64 字符）"
+          size="large"
+          class="field"
+          autocomplete="username"
+          @keyup.enter="registerPlatform"
+        />
+        <el-input
+          v-model="registration.password"
+          type="password"
+          placeholder="密码（至少 8 位）"
+          size="large"
+          class="field"
+          show-password
+          autocomplete="new-password"
+          @keyup.enter="registerPlatform"
+        />
+        <el-input
+          v-model="registration.confirm"
+          type="password"
+          placeholder="确认密码"
+          size="large"
+          class="field"
+          show-password
+          autocomplete="new-password"
+          @keyup.enter="registerPlatform"
+        />
+        <el-button class="sso-btn" type="primary" size="large" :loading="loading" @click="registerPlatform">
+          注册并登录
+        </el-button>
+      </template>
 
-      <el-input v-model="mockName" placeholder="输入昵称（如：演示管理员）" size="large" class="mock-input" />
-      <el-button class="mock-btn" size="large" :loading="loading" @click="mockLogin">演示登录</el-button>
+      <template v-if="allowMock">
+        <el-divider>
+          <span class="divider-text">或使用演示模式</span>
+        </el-divider>
+
+        <el-input v-model="mockName" placeholder="输入昵称（如：演示管理员）" size="large" class="mock-input" />
+        <el-button class="mock-btn" size="large" :loading="loading" @click="mockLogin">演示登录</el-button>
+      </template>
 
       <div class="tip">
-        <p>两种登录方式：<b>平台账号</b>（管理员创建，聚合名下多个 EVE 角色权限）与 <b>EVE 角色</b>（SSO 直登，只拥有该角色权限）。</p>
-        <p>演示模式：无需真实 SSO 即可体验完整功能，数据为虚构示例。</p>
+        <p>三种方式：<b>平台账号注册/登录</b>（可绑定多个 EVE 角色并聚合权限）、<b>EVE SSO</b>（首次自动创建平台账号）、<b>演示登录</b>（仅本地）。</p>
+        <p v-if="allowMock">演示模式：无需真实 SSO 即可体验完整功能，数据为虚构示例。</p>
         <p>军团数据：登录后在「系统设置」对角色发起「军团授权」二次授权（需角色具备相应军团职位）。</p>
       </div>
     </div>
@@ -96,23 +152,39 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue';
+import { onMounted, onUnmounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { authApi } from '../api';
+import { authApi, configApi } from '../api';
 import { useUserStore } from '../stores/user';
 
 const router = useRouter();
 const store = useUserStore();
 const loading = ref(false);
-const mode = ref<'sso' | 'password'>('sso');
+const mode = ref<'sso' | 'password' | 'register'>('sso');
 const account = reactive({ username: '', password: '' });
+const ssoAccount = reactive({ username: '', password: '' });
+const registration = reactive({ username: '', password: '', confirm: '' });
 const mockName = ref('演示管理员');
+const allowMock = ref(false);
 const ssoUrl = ref('');
 const ssoOpened = ref(false);
 let ssoWindow: Window | null = null;
 let ssoWindowClosed = ref(false);
 let winCheckTimer: number | null = null;
+
+onMounted(async () => {
+  try {
+    const cfg: any = await configApi.get();
+    allowMock.value = Boolean(cfg.allowMock);
+  } catch {
+    allowMock.value = false;
+  }
+});
+
+onUnmounted(() => {
+  if (winCheckTimer) window.clearInterval(winCheckTimer);
+});
 
 /** 弹窗打开授权页（先同步开窗避免被浏览器拦截） */
 async function openSsoWindow() {
@@ -148,9 +220,17 @@ async function completeSsoLogin() {
     ElMessage.warning('请先粘贴授权完成后浏览器地址栏的完整 URL');
     return;
   }
+  if (Boolean(ssoAccount.username.trim()) !== Boolean(ssoAccount.password)) {
+    ElMessage.warning('关联已有平台账号需同时填写用户名和密码');
+    return;
+  }
   loading.value = true;
   try {
-    const { token } = await authApi.ssoLogin(raw);
+    const { token } = await authApi.ssoLogin(
+      raw,
+      ssoAccount.username.trim() || undefined,
+      ssoAccount.password || undefined,
+    );
     store.setToken(token);
     await store.fetchMe();
     ElMessage.success('SSO 登录成功');
@@ -181,6 +261,35 @@ async function platformLogin() {
     router.push('/dashboard');
   } catch (e: any) {
     ElMessage.error(e?.message || '登录失败，请检查用户名与密码');
+  } finally {
+    loading.value = false;
+  }
+}
+
+/** 注册平台账号并直接登录 */
+async function registerPlatform() {
+  const name = registration.username.trim();
+  if (name.length < 3) {
+    ElMessage.warning('用户名至少 3 个字符');
+    return;
+  }
+  if (registration.password.length < 8) {
+    ElMessage.warning('密码至少 8 位');
+    return;
+  }
+  if (registration.password !== registration.confirm) {
+    ElMessage.warning('两次输入的密码不一致');
+    return;
+  }
+  loading.value = true;
+  try {
+    const { token } = await authApi.register(name, registration.password);
+    store.setToken(token);
+    await store.fetchMe();
+    ElMessage.success('注册成功，已自动登录');
+    router.push('/dashboard');
+  } catch (e: any) {
+    ElMessage.error(e?.message || '注册失败');
   } finally {
     loading.value = false;
   }

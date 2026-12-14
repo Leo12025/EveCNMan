@@ -1,8 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Notification, NotifyChannel } from './notification.entity';
 import { NotifyConfig } from './notify-config.entity';
+import { isSafeWebhookUrl } from './webhook-url.util';
 
 @Injectable()
 export class NotifyService {
@@ -48,6 +49,10 @@ export class NotifyService {
     let sent = false;
     for (const cfg of matched) {
       try {
+        if (!isSafeWebhookUrl(cfg.url)) {
+          this.logger.warn(`webhook ${cfg.name} URL 不安全，已跳过`);
+          continue;
+        }
         const payload = this.buildPayload(cfg.type, note, meta);
         const res = await fetch(cfg.url, {
           method: 'POST',
@@ -90,6 +95,9 @@ export class NotifyService {
   }
 
   upsertConfig(body: any) {
+    if (body?.url !== undefined && !isSafeWebhookUrl(body.url)) {
+      throw new BadRequestException('Webhook URL 必须是公网 http/https 地址，且不能指向内网');
+    }
     if (body.id) return this.configs.save({ ...body });
     return this.configs.save(this.configs.create(body));
   }

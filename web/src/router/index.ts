@@ -43,7 +43,7 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   const store = useUserStore();
-  const token = store.token || localStorage.getItem('eveman_token');
+  const token = localStorage.getItem('eveman_token');
   const publicRoute = to.name === 'login' || to.name === 'callback';
 
   if (!token) return publicRoute ? true : { name: 'login' };

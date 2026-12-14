@@ -31,11 +31,11 @@
         <el-table-column label="门槛校验" width="200">
           <template #default="{ row }">
             <template v-if="row.gateResult">
-              <el-tag size="small" :type="JSON.parse(row.gateResult).passed ? 'success' : 'danger'">
-                {{ JSON.parse(row.gateResult).passed ? '达标' : '未达标' }}
+              <el-tag size="small" :type="gateResult(row).passed ? 'success' : 'danger'">
+                {{ gateResult(row).passed ? '达标' : '未达标' }}
               </el-tag>
-              <div class="gate-detail" v-if="!JSON.parse(row.gateResult).passed">
-                SP {{ JSON.parse(row.gateResult).sp.toLocaleString() }}/{{ JSON.parse(row.gateResult).minSp.toLocaleString() }}
+              <div class="gate-detail" v-if="!gateResult(row).passed">
+                SP {{ gateResult(row).sp.toLocaleString() }}/{{ gateResult(row).minSp.toLocaleString() }}
               </div>
             </template>
             <span v-else class="muted">未校验</span>
@@ -111,6 +111,15 @@ import { onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { recruitApi, orgApi } from '../api';
 import { useUserStore } from '../stores/user';
+import { parseJson } from '../utils/format';
+
+interface GateResult {
+  passed: boolean;
+  sp: number;
+  minSp: number;
+}
+
+const gateResult = (row: any): GateResult => parseJson<GateResult>(row?.gateResult, { passed: false, sp: 0, minSp: 0 });
 
 const store = useUserStore();
 const items = ref<any[]>([]);

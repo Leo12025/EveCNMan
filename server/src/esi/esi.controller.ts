@@ -32,7 +32,8 @@ export class EsiController {
 
   /** 角色完整数据视图（钱包/技能/位置/资产等） */
   @Get('characters/:id/data')
-  characterData(@Param('id') id: string) {
+  async characterData(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    await this.sync.assertOwnedAccount(Number(id), user.sub);
     return this.sync.characterData(Number(id));
   }
 
@@ -44,7 +45,8 @@ export class EsiController {
 
   /** 角色快照名称/分类回填（对照表：技能分类、物品/建筑/军团名称），存量快照一键补全 */
   @Post('characters/:id/names/refresh')
-  refreshCharacterNames(@Param('id') id: string) {
+  async refreshCharacterNames(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    await this.sync.assertOwnedAccount(Number(id), user.sub);
     return this.sync.refreshSnapshotNames(Number(id));
   }
 

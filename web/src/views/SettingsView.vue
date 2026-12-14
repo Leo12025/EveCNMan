@@ -96,6 +96,27 @@
             <el-button type="primary" size="small" @click="activeTab = 'bind'">去绑定角色</el-button>
           </el-empty>
         </div>
+
+        <div v-if="isPlatform" class="panel">
+          <div class="panel-title">平台账号密码</div>
+          <div class="hint" style="margin-bottom: 10px">
+            SSO 自动创建的账号默认没有密码，设置后即可用用户名密码登录；已有密码则填写当前密码后修改。
+          </div>
+          <el-form label-width="100px" style="max-width: 460px">
+            <el-form-item label="当前密码">
+              <el-input v-model="pwdForm.currentPassword" type="password" show-password placeholder="首次设置可留空" />
+            </el-form-item>
+            <el-form-item label="新密码">
+              <el-input v-model="pwdForm.newPassword" type="password" show-password placeholder="至少 8 位" />
+            </el-form-item>
+            <el-form-item label="确认密码">
+              <el-input v-model="pwdForm.confirm" type="password" show-password />
+            </el-form-item>
+            <el-form-item>
+              <el-button type="primary" :loading="savingPwd" @click="savePassword">保存密码</el-button>
+            </el-form-item>
+          </el-form>
+        </div>
       </el-tab-pane>
 
       <!-- ============ 绑定与授权 ============ -->
@@ -250,6 +271,8 @@ const bindUrl = ref('');
 const accounts = ref<any[]>([]);
 const serverStatus = ref<any>(null);
 const cfg = ref<any>({});
+const savingPwd = ref(false);
+const pwdForm = ref({ currentPassword: '', newPassword: '', confirm: '' });
 
 /** 身份主体：平台账号=true（密码登录，名下多角色并集）；EVE 角色身份=false */
 const isPlatform = computed(() => store.user?.kind === 'platform');
@@ -380,6 +403,25 @@ async function doBind() {
     activeTab.value = 'roles';
   } finally {
     binding.value = false;
+  }
+}
+
+async function savePassword() {
+  if (pwdForm.value.newPassword.length < 8) {
+    ElMessage.warning('新密码至少 8 位');
+    return;
+  }
+  if (pwdForm.value.newPassword !== pwdForm.value.confirm) {
+    ElMessage.warning('两次输入的密码不一致');
+    return;
+  }
+  savingPwd.value = true;
+  try {
+    await authApi.setPassword(pwdForm.value.currentPassword || undefined, pwdForm.value.newPassword);
+    pwdForm.value = { currentPassword: '', newPassword: '', confirm: '' };
+    ElMessage.success('密码已保存');
+  } finally {
+    savingPwd.value = false;
   }
 }
 

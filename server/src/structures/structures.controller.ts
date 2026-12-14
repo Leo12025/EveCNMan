@@ -1,6 +1,12 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Roles } from '../common/decorators/roles.decorator';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
 import { StructuresService } from './structures.service';
+import { UpdateNoteDto } from './dto/update-note.dto';
 
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('viewer')
 @Controller('structures')
 export class StructuresController {
   constructor(private readonly service: StructuresService) {}
@@ -37,7 +43,8 @@ export class StructuresController {
   }
 
   @Post(':id/note')
-  updateNote(@Param('id') id: string, @Body() body: { note: string }) {
+  @Roles('officer', 'admin')
+  updateNote(@Param('id') id: string, @Body() body: UpdateNoteDto) {
     return this.service.updateNote(id, body.note ?? '');
   }
 }

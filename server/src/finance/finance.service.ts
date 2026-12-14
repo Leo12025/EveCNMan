@@ -71,6 +71,16 @@ export class FinanceService {
     } else if (basis === 'sp') {
       const totalSp = members.reduce((s, m) => s + (m.sp || 0), 0) || 1;
       detail = members.map((m) => ({ characterId: m.characterId, characterName: m.characterName, amount: Math.round(((m.sp || 0) / totalSp) * pool), weight: (m.sp || 0) / totalSp }));
+    } else if (basis === 'activity') {
+      const weights: Record<string, number> = { core: 5, active: 4, casual: 2, idle: 1, left: 0 };
+      const weighted = members.map((m) => ({ member: m, weight: weights[m.activityTier] ?? 1 }));
+      const totalWeight = weighted.reduce((s, x) => s + x.weight, 0) || 1;
+      detail = weighted.map(({ member: m, weight: w }) => ({
+        characterId: m.characterId,
+        characterName: m.characterName,
+        amount: Math.round((w / totalWeight) * pool),
+        weight: w / totalWeight,
+      }));
     }
     const payout = await this.payouts.save(this.payouts.create({ orgId, orgType: 'corporation', period, pool, basis, detail: JSON.stringify(detail), status: 'draft' }));
     return payout;

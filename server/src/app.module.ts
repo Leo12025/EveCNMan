@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { join } from 'path';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -27,19 +30,33 @@ import entities from './common/entities';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
     ScheduleModule.forRoot(),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        // 默认使用 SQLite，开箱即用。生产环境可将此处切换为 postgres：
-        // type: 'postgres', host, port, username, password, database 等，
-        // 并安装 @nestjs/typeorm 对应的 pg 驱动，关闭 synchronize 启用迁移。
-        type: 'better-sqlite3' as const,
-        database: config.get<string>('DB_PATH', 'eveman.db') as string,
-        entities,
-        synchronize: true, // 开发期自动建表，生产请关闭并启用 migration
-        autoLoadEntities: true,
-      }),
+      useFactory: (config: ConfigService) => {
+        // 开发期默认自动建表；生产必须显式设置 DB_SYNCHRONIZE=true 才会启用
+        const synchronize =
+          process.env.NODE_ENV === 'production'
+            ? config.get<string>('DB_SYNCHRONIZE') === 'true'
+            : config.get<string>('DB_SYNCHRONIZE') !== 'false';
+        return {
+          // 默认使用 SQLite，开箱即用。生产环境可将此处切换为 postgres：
+          // type: 'postgres', host, port, username, password, database 等，
+          // 并安装 @nestjs/typeorm 对应的 pg 驱动，关闭 synchronize 启用迁移。
+          type: 'better-sqlite3' as const,
+          database: config.get<string>('DB_PATH', 'eveman.db') as string,
+          entities,
+          synchronize,
+          migrations: [join(__dirname, 'database/migrations/*{.ts,.js}')],
+          // 生产默认自动执行未应用的 migration；DB_SYNCHRONIZE=true 时不重复建表
+          migrationsRun:
+            process.env.NODE_ENV === 'production' &&
+            !synchronize &&
+            config.get<string>('DB_MIGRATIONS_RUN') !== 'false',
+          autoLoadEntities: true,
+        };
+      },
     }),
     CommonModule,
     AuthModule,
@@ -62,5 +79,6 @@ import entities from './common/entities';
     NotifyModule,
   ],
   controllers: [AppController],
+  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}

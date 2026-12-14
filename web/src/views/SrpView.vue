@@ -58,7 +58,7 @@
       <el-tab-pane label="报销规则" name="rules">
         <div class="toolbar">
           <div class="toolbar-left">
-            <el-select v-model="ruleOrgId" placeholder="选择军团" size="small" style="width: 200px">
+            <el-select v-model="ruleOrgId" placeholder="选择军团" size="small" style="width: 200px" @change="loadRules">
               <el-option v-for="o in orgOptions" :key="o.id" :label="o.name" :value="o.id" />
             </el-select>
           </div>
@@ -129,7 +129,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="Killmail ID" required><el-input v-model="importForm.killmailId" placeholder="zKillboard 击杀 ID" /></el-form-item>
-        <el-form-item label="Hash"><el-input v-model="importForm.hash" placeholder="可选" /></el-form-item>
+        <el-form-item label="Hash" required><el-input v-model="importForm.hash" placeholder="zKillboard 链接中的 40 位 HASH" /></el-form-item>
         <el-form-item label="申请人角色 ID"><el-input-number v-model="importForm.characterId" :min="0" style="width: 100%" /></el-form-item>
       </el-form>
       <template #footer>
@@ -223,7 +223,7 @@ function statusType(s: string) {
 }
 
 async function doImport() {
-  if (!importForm.orgId || !importForm.killmailId) return ElMessage.warning('请填写军团与 Killmail ID');
+  if (!importForm.orgId || !importForm.killmailId || !importForm.hash) return ElMessage.warning('请填写军团、Killmail ID 与 Hash');
   importing.value = true;
   try {
     const c = await srpApi.import({ orgId: importForm.orgId, orgType: 'corporation', killmailId: Number(importForm.killmailId), hash: importForm.hash || undefined, characterId: importForm.characterId || undefined });

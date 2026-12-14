@@ -25,6 +25,10 @@
             <div v-for="b in backups" :key="b.name" class="backup-item">
               <span>{{ b.name }}</span>
               <span class="muted">{{ (b.size / 1024).toFixed(1) }} KB · {{ new Date(b.createdAt).toLocaleString() }}</span>
+              <span class="backup-actions">
+                <el-button size="small" @click="downloadBackup(b.name)">下载</el-button>
+                <el-button type="danger" size="small" @click="restoreBackup(b.name)">恢复</el-button>
+              </span>
             </div>
           </div>
         </div>
@@ -157,6 +161,34 @@ async function doBackup() {
   }
 }
 
+async function downloadBackup(name: string) {
+  try {
+    const blob: any = await systemApi.downloadBackup(name);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch {
+    ElMessage.error('下载失败');
+  }
+}
+
+async function restoreBackup(name: string) {
+  try {
+    await ElMessageBox.confirm(
+      `确认从 ${name} 恢复数据库？当前库会先自动备份，恢复后需重启后端服务。`,
+      '恢复备份',
+      { type: 'warning' },
+    );
+    const res = await systemApi.restoreBackup(name);
+    ElMessage.success(`恢复完成（${(res.size / 1024).toFixed(1)} KB），请立即重启后端服务`);
+  } catch (e: any) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(e?.response?.data?.message || '恢复失败');
+  }
+}
+
 async function encryptLegacy() {
   try {
     const r = await systemApi.encryptLegacyTokens();
@@ -260,11 +292,17 @@ async function clearDemo() {
 }
 .backup-item {
   display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 12px;
   font-size: 12px;
   color: #9aa5c1;
-  padding: 6px 0;
+  padding: 8px 0;
   border-bottom: 1px solid #1e2942;
+}
+.backup-actions {
+  display: flex;
+  gap: 6px;
 }
 .dark-table {
   --el-table-bg-color: transparent;

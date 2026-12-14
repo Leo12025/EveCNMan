@@ -8,8 +8,9 @@ export class StructureAlert {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @Column({ type: 'integer' })
-  structureId: number;
+  /** EVE 结构 ID 可能超过 JS 安全整数范围，按字符串保存 */
+  @Column({ type: 'varchar', length: 64 })
+  structureId: string;
 
   @Column({ type: 'integer' })
   orgId: number;

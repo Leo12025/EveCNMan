@@ -9,12 +9,13 @@ import { JwtStrategy } from './jwt.strategy';
 import { User } from '../common/entities/user.entity';
 import { EveAccount } from '../common/entities/eve-account.entity';
 import { EsiModule } from '../esi/esi.module';
+import { requireSecret } from '../common/env.util';
 
 @Module({
   imports: [
     PassportModule,
     JwtModule.register({
-      secret: process.env.JWT_SECRET || 'please-change-me-to-a-random-string',
+      secret: requireSecret('JWT_SECRET', 'eveman-local-dev-jwt-secret'),
       signOptions: { expiresIn: '7d' },
     }),
     TypeOrmModule.forFeature([User, EveAccount]),

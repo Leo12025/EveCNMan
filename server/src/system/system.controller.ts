@@ -1,4 +1,6 @@
-import { Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Post, Res, StreamableFile, UseGuards } from '@nestjs/common';
+import { createReadStream } from 'fs';
+import { Response } from 'express';
 import { SystemService } from './system.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -22,6 +24,26 @@ export class SystemController {
   @Get('backups')
   list() {
     return this.system.listBackups();
+  }
+
+  /** 超级管理员：下载指定备份（文件名严格校验） */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
+  @Get('backups/:name/download')
+  async download(@Param('name') name: string, @Res({ passthrough: true }) res: Response) {
+    const file = await this.system.getBackupFile(name);
+    res.setHeader('Content-Type', 'application/gzip');
+    res.setHeader('Content-Disposition', `attachment; filename="${file.name}"`);
+    res.setHeader('Content-Length', String(file.size));
+    return new StreamableFile(createReadStream(file.path));
+  }
+
+  /** 超级管理员：从指定备份恢复数据库（恢复后需重启后端） */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
+  @Post('backups/:name/restore')
+  restore(@Param('name') name: string) {
+    return this.system.restoreBackup(name);
   }
 
   /** 超级管理员：将历史明文 token 加密（库升级迁移） */

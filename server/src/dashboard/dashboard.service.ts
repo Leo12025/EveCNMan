@@ -170,7 +170,9 @@ export class DashboardService {
   async exportCsv(type: 'members' | 'assets' | 'taxes' | 'rankings', query: { orgId?: number }) {
     const esc = (v: any) => {
       if (v == null) return '';
-      const s = String(v);
+      const raw = String(v);
+      // 防止 Excel/Sheets 将单元格内容当作公式执行
+      const s = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
     const toCsv = (headers: string[], rows: any[][]) =>

@@ -9,8 +9,9 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
 import { hashPassword } from './password.util';
 import { AuthService } from './auth.service';
+import { isReservedUsername } from './account.util';
 
-const ALLOWED_ROLES = ['super_admin', 'admin', 'member', 'viewer'];
+const ALLOWED_ROLES = ['super_admin', 'admin', 'officer', 'member', 'viewer'];
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('users')
@@ -67,8 +68,8 @@ export class UserController {
   async create(@Body() body: { username?: string; password?: string; role?: string }) {
     const username = (body.username || '').trim();
     if (!username) throw new BadRequestException('请输入用户名');
-    if (/^eve:/i.test(username)) {
-      throw new BadRequestException('用户名不能以 eve: 开头（保留给 EVE 角色身份使用）');
+    if (isReservedUsername(username)) {
+      throw new BadRequestException('用户名不能以 eve: 或 eve_ 开头（系统保留前缀）');
     }
     const password = body.password || '';
     if (password.length < 6) throw new BadRequestException('密码至少 6 位');

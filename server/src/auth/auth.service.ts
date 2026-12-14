@@ -6,11 +6,15 @@ import { User } from '../common/entities/user.entity';
 import { EveAccount } from '../common/entities/eve-account.entity';
 import { EsiService, type TokenPair, type VerifyInfo, type AuthScope } from '../esi/esi.service';
 import { EsiSyncService } from '../esi/esi.sync.service';
-import { verifyPassword } from './password.util';
+import { hashPassword, verifyPassword } from './password.util';
+import { isReservedUsername, normalizeUsername, platformUsernameForCharacter, roleForSession } from './account.util';
+import { randomBytes } from 'crypto';
 
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
+  /** SSO state 短时存储：10 分钟有效，进程重启即失效 */
+  private readonly ssoStates = new Map<string, number>();
   constructor(
     private readonly esi: EsiService,
     private readonly jwt: JwtService,
@@ -24,6 +28,7 @@ export class AuthService {
   }
 
   get allowMock(): boolean {
+    if (process.env.NODE_ENV === 'production') return false;
     return process.env.ALLOW_MOCK_LOGIN !== 'false';
   }
 
@@ -50,10 +55,23 @@ export class AuthService {
     return !process.env.EVE_SSO_CLIENT_ID;
   }
 
-  /** 生成 EVE 国服 SSO 授权地址（personal=个人授权，corp=军团授权；scopes 为自定义勾选清单） */
-  buildAuthorizeUrl(state: string, kind: AuthScope = 'personal', scopes?: string[]) {
-    if (scopes?.length) return this.esi.buildAuthorizeUrlWithScopes(state, scopes);
-    return this.esi.buildAuthorizeUrl(state, kind);
+  /** 生成带一次性 state 的 SSO 授权地址（state 10 分钟有效；scopes 为自定义勾选清单） */
+  async buildAuthorizeUrl(kind: AuthScope = 'personal', scopes?: string[]) {
+    const state = randomBytes(16).toString('hex');
+    const now = Date.now();
+    for (const [key, exp] of this.ssoStates) if (exp < now) this.ssoStates.delete(key);
+    this.ssoStates.set(state, now + 10 * 60_000);
+    const url = scopes?.length
+      ? await this.esi.buildAuthorizeUrlWithScopes(state, scopes)
+      : await this.esi.buildAuthorizeUrl(state, kind);
+    return { url, state };
+  }
+
+  /** 校验 SSO 回调 state，防止登录 CSRF */
+  verifySsoState(state?: string) {
+    if (!state) throw new BadRequestException('授权回调缺少 state，请重新打开授权页面');
+    const exp = this.ssoStates.get(state);
+    if (!exp || exp < Date.now()) throw new BadRequestException('授权 state 已失效，请重新打开授权页面');
   }
 
   /** scope 注册表 / 模板 / 分类（前端权限勾选界面） */
@@ -76,16 +94,18 @@ export class AuthService {
     return `https://images.evepc.163.com/Character/${characterId}_128.jpg`;
   }
 
-  /** 解析 oauth2-redirect 回调 URL 中的 code（用户粘贴授权后地址） */
-  extractCodeFromUrl(rawUrl: string): string {
+  /** 解析 oauth2-redirect 回调 URL 中的 code，并校验 state */
+  async extractCodeFromUrl(rawUrl: string): Promise<string> {
+    let u: URL;
     try {
-      const u = new URL(rawUrl.trim());
-      const code = u.searchParams.get('code');
-      if (!code) throw new Error('no code');
-      return code;
+      u = new URL(rawUrl.trim());
     } catch {
-      throw new BadRequestException('未能在地址中找到 code 参数，请确认粘贴的是授权完成后浏览器地址栏的完整 URL');
+      throw new BadRequestException('请粘贴完整的授权回调 URL');
     }
+    const code = u.searchParams.get('code');
+    if (!code) throw new BadRequestException('未能在地址中找到 code 参数，请确认粘贴的是授权完成后浏览器地址栏的完整 URL');
+    this.verifySsoState(u.searchParams.get('state') || undefined);
+    return code;
   }
 
   /**
@@ -100,6 +120,20 @@ export class AuthService {
       relations: ['platformUser'],
       order: { id: 'ASC' },
     });
+  }
+
+  /** SSO 验密关联：校验用户名密码并确认是启用的平台账号 */
+  private async findPlatformForCredentials(username: string, password: string): Promise<User> {
+    const user = await this.users
+      .createQueryBuilder('u')
+      .addSelect('u.passwordHash')
+      .where('u.username = :username', { username: normalizeUsername(username) })
+      .getOne();
+    if (!user || user.kind !== 'platform' || !verifyPassword(password || '', user.passwordHash)) {
+      throw new UnauthorizedException('平台账号或密码错误');
+    }
+    if (!user.isActive) throw new UnauthorizedException('账号已停用，请联系管理员');
+    return user;
   }
 
   /** 把 EveAccount 序列化为前端视图（含平台绑定信息，供判断是否可切换平台） */
@@ -188,11 +222,17 @@ export class AuthService {
   }
 
   /**
-   * EVE SSO 授权回调核心（登录 / 绑定 / 重新授权共用）。
-   * 无论该角色是否已归属某个平台账号，其会话身份恒为该角色自身的独立身份
-   * （users.username = eve:<角色ID>，kind=eve），只拥有该角色的权限。
+   * EVE SSO 授权核心：平台账号是唯一登录主体。
+   * - 角色已绑定平台账号：直接签发该平台账号 token；
+   * - 提供平台账号密码：把角色关联到该账号后签发其 token；
+   * - 均未命中：自动创建 eve_<角色ID> 平台账号并绑定。
+   * eve:<角色ID> 身份仍保留为 eve_accounts.user 的内部身份，不再用于登录。
    */
-  async loginWithCharacter(verify: VerifyInfo, tokens: TokenPair) {
+  async loginWithCharacter(
+    verify: VerifyInfo,
+    tokens: TokenPair,
+    credentials?: { username: string; password: string },
+  ) {
     let account = await this.accounts.findOne({
       where: { characterId: verify.CharacterID },
       relations: ['user', 'platformUser'],
@@ -202,18 +242,38 @@ export class AuthService {
     let identity: User | null = null;
 
     if (account?.user && account.user.kind !== 'platform') {
-      // 已有独立身份（新模型 eve:<id>，或旧模型单角色用户）
       identity = account.user;
     } else if (account?.user?.kind === 'platform') {
-      // 旧数据兼容：账号直接挂在平台账号下 → 拆出独立身份，平台归属改记 platformUser，二者并存
+      // 旧数据兼容：角色直接挂在平台账号下，平台归属改记 platformUser
       platformOwner = account.user;
     }
-
     if (!identity) identity = await this.ensureIdentityUser(verify.CharacterID);
+
+    if (credentials?.username && credentials?.password) {
+      const claimed = await this.findPlatformForCredentials(credentials.username, credentials.password);
+      if (platformOwner && platformOwner.id !== claimed.id) {
+        throw new BadRequestException(`角色「${verify.CharacterName}」已绑定到其他平台账号，请先解绑后再关联`);
+      }
+      platformOwner = claimed;
+    }
+
+    if (!platformOwner) {
+      const generated = platformUsernameForCharacter(verify.CharacterID);
+      let candidate = await this.users.findOne({ where: { username: generated } });
+      if (candidate && candidate.kind !== 'platform') candidate = null;
+      if (!candidate) {
+        candidate = await this.users.save(
+          this.users.create({ username: generated, kind: 'platform', role: 'member', isActive: true }),
+        );
+      }
+      platformOwner = candidate;
+    }
+    if (platformOwner.kind !== 'platform') throw new BadRequestException('角色归属账号异常');
+    if (!platformOwner.isActive) throw new UnauthorizedException('平台账号已停用，请联系管理员');
 
     if (account) {
       account = await this.fillAccountTokens(account, verify, tokens);
-      if (account.user?.id !== identity.id || account.platformUser?.id !== platformOwner?.id) {
+      if (account.user?.id !== identity.id || account.platformUser?.id !== platformOwner.id) {
         account = await this.accounts.save(this.accounts.merge(account, { user: identity, platformUser: platformOwner }));
       }
     } else {
@@ -221,8 +281,8 @@ export class AuthService {
     }
 
     this.fireEnsureAccountOrgs(account);
-
-    return this.sign(identity);
+    // 未提供平台密码时只签角色身份会话；验密通过才签平台账号会话
+    return this.sign(credentials ? platformOwner : identity);
   }
 
   /**
@@ -244,7 +304,7 @@ export class AuthService {
 
   async bindCharacterToUser(userId: number, rawUrl: string) {
     if (!this.esi.enabled) throw new BadRequestException('未配置 EVE_SSO_CLIENT_ID，无法绑定角色');
-    const code = this.extractCodeFromUrl(rawUrl);
+    const code = await this.extractCodeFromUrl(rawUrl);
     const tokens = await this.esi.exchangeCode(code);
     const verify = await this.esi.verify(tokens.accessToken);
 
@@ -293,15 +353,27 @@ export class AuthService {
   }
 
   /**
-   * 未登录 SSO 登录：弹窗授权完成后，用户粘贴回调 URL 到登录页即可完成登录。
-   * 按角色 upsert 用户与账号，返回平台 JWT。
+   * 未登录 SSO 登录：粘贴回调 URL 完成登录。
+   * 可选 username/password 用于把角色关联到已有平台账号；不提供则自动建 eve_<角色ID> 账号。
    */
-  async ssoLogin(rawUrl: string): Promise<{ token: string; user: any }> {
+  async ssoLogin(
+    rawUrl: string,
+    credentials?: { username?: string; password?: string },
+  ): Promise<{ token: string; user: any }> {
     if (!this.esi.enabled) throw new BadRequestException('未配置 EVE_SSO_CLIENT_ID，无法使用 SSO 登录');
-    const code = this.extractCodeFromUrl(rawUrl);
+    if (Boolean(credentials?.username) !== Boolean(credentials?.password)) {
+      throw new BadRequestException('关联已有平台账号需同时提供用户名和密码');
+    }
+    const code = await this.extractCodeFromUrl(rawUrl);
     const tokens = await this.esi.exchangeCode(code);
     const verify = await this.esi.verify(tokens.accessToken);
-    const token = await this.loginWithCharacter(verify, tokens);
+    const token = await this.loginWithCharacter(
+      verify,
+      tokens,
+      credentials?.username && credentials?.password
+        ? { username: credentials.username, password: credentials.password }
+        : undefined,
+    );
     const payload = this.jwt.decode(token) as { sub: number };
     return { token, user: await this.me(payload.sub) };
   }
@@ -346,6 +418,56 @@ export class AuthService {
   async accountsOf(userId: number) {
     const accounts = await this.scopeAccounts(userId);
     return accounts.map((a) => this.toAccountView(a));
+  }
+
+  /** 公开注册平台账号：默认 member，保留前缀不可占用 */
+  async register(username: string, password: string): Promise<{ token: string; user: any }> {
+    const name = normalizeUsername(username);
+    if (name.length < 3 || name.length > 64) throw new BadRequestException('用户名长度需为 3-64 个字符');
+    if (isReservedUsername(name)) throw new BadRequestException('用户名前缀 eve: / eve_ 为系统保留');
+    if (String(password || '').length < 8) throw new BadRequestException('密码至少 8 位');
+    if (await this.users.findOne({ where: { username: name } })) {
+      throw new BadRequestException(`用户名「${name}」已存在`);
+    }
+    const user = await this.users.save(
+      this.users.create({ username: name, kind: 'platform', role: 'member', passwordHash: hashPassword(password) }),
+    );
+    const token = this.sign(user);
+    return { token, user: await this.me(user.id) };
+  }
+
+  /** 自助设置/修改密码：平台账号直接改；EVE 角色身份会话改其归属平台账号 */
+  async setPassword(userId: number, currentPassword: string | undefined, newPassword: string) {
+    if (String(newPassword || '').length < 8) throw new BadRequestException('新密码至少 8 位');
+    const sessionUser = await this.users.findOne({ where: { id: userId } });
+    if (!sessionUser) throw new UnauthorizedException('用户不存在');
+
+    let targetId = userId;
+    if (sessionUser.kind === 'eve') {
+      const account = await this.accounts.findOne({
+        where: { user: { id: userId } },
+        relations: ['platformUser'],
+      });
+      if (!account?.platformUser || account.platformUser.kind !== 'platform') {
+        throw new BadRequestException('当前角色未绑定平台账号，无法设置平台密码');
+      }
+      targetId = account.platformUser.id;
+    } else if (sessionUser.kind !== 'platform') {
+      throw new BadRequestException('当前身份无法设置密码');
+    }
+
+    const target = await this.users
+      .createQueryBuilder('u')
+      .addSelect('u.passwordHash')
+      .where('u.id = :id', { id: targetId })
+      .getOne();
+    if (!target) throw new BadRequestException('平台账号不存在');
+    if (target.passwordHash && !verifyPassword(currentPassword || '', target.passwordHash)) {
+      throw new UnauthorizedException('当前密码错误');
+    }
+    target.passwordHash = hashPassword(newPassword);
+    await this.users.save(target);
+    return { ok: true, platformUsername: target.username };
   }
 
   /** 平台账号登录（用户名 + 密码） */
@@ -395,8 +517,9 @@ export class AuthService {
       .where('u.id = :id', { id: platform.id })
       .getOne();
     if (!platformWithSecret?.passwordHash) {
-      throw new BadRequestException('该平台账号未设置密码，无法切换（请先到用户管理为该平台账号设置密码）');
+      throw new BadRequestException('该平台账号尚未设置密码，无法切换（请先在「平台账号密码」中设置）');
     }
+    if (!platformWithSecret.isActive) throw new UnauthorizedException('平台账号已停用，无法切换');
     if (!verifyPassword(password || '', platformWithSecret.passwordHash)) {
       throw new UnauthorizedException('平台账号密码错误，切换失败');
     }
@@ -408,14 +531,15 @@ export class AuthService {
   /** 演示登录（未配置 SSO 时用于本地体验）；演示账号为平台账号，可聚合多个角色 */
   async mockLogin(username: string): Promise<{ token: string; user: any }> {
     if (!this.allowMock) throw new BadRequestException('演示登录已关闭');
-    const name = (username || '演示管理员').trim() || '演示管理员';
+    // 演示账号永远只是普通成员，禁止通过用户名（admin/管理员）提权
+    const name = String(username || '演示管理员').trim().slice(0, 64) || '演示管理员';
     let user = await this.users.findOne({ where: { username: name } });
     if (!user) {
       user = await this.users.save(
         this.users.create({
           username: name,
           kind: 'platform',
-          role: name.includes('管理员') || name.includes('admin') ? 'super_admin' : 'member',
+          role: 'member',
         }),
       );
     } else if (user.kind !== 'platform' && !user.username.startsWith('eve:')) {
@@ -428,7 +552,12 @@ export class AuthService {
   }
 
   sign(user: User): string {
-    return this.jwt.sign({ sub: user.id, username: user.username, role: user.role });
+    return this.jwt.sign({
+      sub: user.id,
+      username: user.username,
+      role: roleForSession(user.kind, user.role),
+      kind: user.kind,
+    });
   }
 
   /** 当前用户信息：平台账号返回名下聚合角色并集，EVE 角色身份返回自身角色 */

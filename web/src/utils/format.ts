@@ -28,3 +28,13 @@ export function fmtDateTime(d: string | Date | null | undefined): string {
   if (isNaN(date.getTime())) return '-';
   return date.toLocaleString('zh-CN', { hour12: false });
 }
+
+/** 安全解析后端 JSON 字符串字段，脏数据返回兜底值而不中断渲染 */
+export function parseJson<T>(value: unknown, fallback: T): T {
+  if (typeof value !== 'string' || !value.trim()) return fallback;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+}

@@ -2,6 +2,8 @@ import client from './client';
 
 export const authApi = {
   me: () => client.get('/auth/me'),
+  /** 公开注册平台账号 */
+  register: (username: string, password: string) => client.post('/auth/register', { username, password }),
   /** 平台账号登录（用户名 + 密码） */
   login: (username: string, password: string) => client.post('/auth/login', { username, password }),
   /** scope: personal 个人授权（默认）/ corp 军团授权；scopes 为自定义勾选清单 */
@@ -9,19 +11,23 @@ export const authApi = {
     client.get('/auth/authorize-url', {
       params: {
         scope: opts?.scope || 'personal',
-        ...(opts?.state ? { state: opts.state } : {}),
         ...(opts?.scopes?.length ? { scopes: opts.scopes.join(',') } : {}),
       },
     }),
   /** scope 注册表 / 默认模板 / 分类说明 */
   scopes: () => client.get('/auth/scopes'),
   mockLogin: (username: string) => client.post('/auth/mock-login', { username }),
-  ssoLogin: (url: string) => client.post('/auth/sso-login', { url }),
+  /** SSO 登录；传用户名密码时把角色关联到已有平台账号 */
+  ssoLogin: (url: string, username?: string, password?: string) =>
+    client.post('/auth/sso-login', { url, username, password }),
   bindCode: (url: string) => client.post('/auth/bind-code', { url }),
   unbind: (id: number) => client.delete(`/auth/accounts/${id}`),
   refresh: (id: number) => client.post(`/auth/accounts/${id}/refresh`),
   accounts: () => client.get('/auth/accounts'),
-  /** EVE 角色身份切换到归属的平台账号（验证平台密码） */
+  /** 平台账号自助设置/修改密码 */
+  setPassword: (currentPassword: string | undefined, newPassword: string) =>
+    client.post('/auth/set-password', { currentPassword, newPassword }),
+  /** EVE 角色身份验证平台密码后切换到平台账号 */
   switchToPlatform: (password: string) => client.post('/auth/switch-to-platform', { password }),
 };
 
@@ -169,6 +175,9 @@ export const notifyApi = {
 export const systemApi = {
   backup: () => client.post('/system/backup'),
   backups: () => client.get('/system/backups'),
+  downloadBackup: (name: string) =>
+    client.get(`/system/backups/${encodeURIComponent(name)}/download`, { responseType: 'blob' }),
+  restoreBackup: (name: string) => client.post(`/system/backups/${encodeURIComponent(name)}/restore`),
   encryptLegacyTokens: () => client.post('/system/encrypt-legacy-tokens'),
 };
 

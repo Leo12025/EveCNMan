@@ -72,7 +72,8 @@ export class MarketService {
     });
     // 3 小时内已有缓存则直接返回
     if (cached && now - Number(cached.generatedAt) < 3 * 3600_000) {
-      return this.fetchSeries(regionId, typeId);
+      const rows = await this.fetchSeries(regionId, typeId);
+      return rows.filter((r: any) => r.date && new Date(r.date).getTime() >= since);
     }
     let raw: any[] = [];
     try {

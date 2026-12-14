@@ -25,7 +25,7 @@ onMounted(async () => {
       router.replace('/dashboard');
       return;
     } catch {
-      // fallthrough
+      store.logout();
     }
   }
   router.replace('/login?error=invalid');

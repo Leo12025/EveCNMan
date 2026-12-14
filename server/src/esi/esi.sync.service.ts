@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { DataSource, In, Repository } from 'typeorm';
 import { EveAccount } from '../common/entities/eve-account.entity';
 import { Organization, OrgType } from '../common/entities/organization.entity';
 import { Membership } from '../common/entities/membership.entity';
@@ -10,6 +10,23 @@ import { SyncLog } from '../common/entities/sync-log.entity';
 import { WalletJournal } from '../common/entities/wallet-journal.entity';
 import { WalletBalance } from '../common/entities/wallet-balance.entity';
 import { CharacterSnapshot } from '../common/entities/character-snapshot.entity';
+import { Structure } from '../common/entities/structure.entity';
+import { StructureAlert } from '../structures/structure-alert.entity';
+import { AssetLog } from '../assets/asset-log.entity';
+import { MaterialNeed } from '../assets/material-need.entity';
+import { SrpClaim } from '../srp/srp.entity';
+import { SrpRule } from '../srp/srp-rule.entity';
+import { Fleet } from '../fleet/fleet.entity';
+import { FleetSignup } from '../fleet/fleet-signup.entity';
+import { Expense } from '../finance/expense.entity';
+import { Payout } from '../finance/payout.entity';
+import { Diplomacy } from '../diplomacy/diplomacy.entity';
+import { Transfer } from '../diplomacy/transfer.entity';
+import { IndustryJob } from '../industry/job.entity';
+import { MiningLedger } from '../industry/mining-ledger.entity';
+import { MarketOrder } from '../market/order.entity';
+import { Recruit } from '../members/recruit.entity';
+import { RecruitGate } from '../members/recruit-gate.entity';
 import { MembersService } from '../members/members.service';
 import { EsiService } from './esi.service';
 import { StructuresService } from '../structures/structures.service';
@@ -337,7 +354,19 @@ export class EsiSyncService {
     @InjectRepository(CharacterSnapshot) private readonly snapshots: Repository<CharacterSnapshot>,
     private readonly structures: StructuresService,
     private readonly notify: NotifyService,
+    private readonly dataSource: DataSource,
   ) {}
+
+  /** 校验当前用户是否可按角色身份或平台归属访问该 EVE 账号 */
+  async assertOwnedAccount(accountId: number, userId: number): Promise<void> {
+    const account = await this.accounts.findOne({
+      where: { id: accountId },
+      relations: ['user', 'platformUser'],
+    });
+    if (!account || (account.user?.id !== userId && account.platformUser?.id !== userId)) {
+      throw new ForbiddenException('账号不存在或无权访问');
+    }
+  }
 
   private async log(source: string, entityId: number, status: 'success' | 'failed' | 'partial', message: string, durationMs?: number) {
     await this.logs.save(this.logs.create({ source, entityId, status, message, durationMs }));
@@ -1598,9 +1627,28 @@ export class EsiSyncService {
     return { orgs: orgCount, members: memberCount };
   }
 
+  /** 按实体元数据删除匹配记录，避免把表名/列名写死在清理逻辑中 */
+  private async deleteWhere(target: Function, conditions: Record<string, unknown[]>): Promise<number> {
+    const entries = Object.entries(conditions).filter(([, values]) => values.length > 0);
+    if (!entries.length) return 0;
+    const metadata = this.dataSource.getMetadata(target as any);
+    const escape = (name: string) => this.dataSource.driver.escape(name);
+    const clauses = entries.map(([property, values]) => {
+      const column = metadata.findColumnWithPropertyName(property);
+      if (!column) throw new Error(`${metadata.tableName}.${property} 列不存在`);
+      return `${escape(column.databaseName)} IN (${values.map(() => '?').join(', ')})`;
+    });
+    const result = await this.dataSource.query(
+      `DELETE FROM ${escape(metadata.tableName)} WHERE ${clauses.join(' AND ')}`,
+      entries.flatMap(([, values]) => values),
+    );
+    const row = Array.isArray(result) ? result[0] : result;
+    return Number(row?.changes ?? 0);
+  }
+
   /**
-   * 清空演示数据：仅删除演示组织（ALLIANCES/CORPS 固定 ID）及其关联的
-   * 成员、税单、钱包余额、资产、快照与同步日志。不影响真实同步的组织和已绑定账号。
+   * 清空演示数据：删除演示组织及其派生的全部关联记录（结构、告警、SRP、舰队、财务、
+   * 外交、工业、市场、资产、钱包、快照、日志等）。不影响真实组织与已绑定账号。
    */
   async clearDemoData(): Promise<{
     deletedOrgs: number;
@@ -1609,27 +1657,90 @@ export class EsiSyncService {
     deletedBalances: number;
     deletedAssets: number;
     deletedLogs: number;
+    related: Record<string, number>;
   }> {
     const demoOrgIds = [...new Set([...ALLIANCES.map((a) => a.id), ...CORPS.map((c) => c.id)])];
     const existing = await this.orgs.find({ where: { id: In(demoOrgIds) } });
     const ids = existing.map((o) => o.id);
     if (ids.length === 0) {
-      return { deletedOrgs: 0, deletedMembers: 0, deletedTaxes: 0, deletedBalances: 0, deletedAssets: 0, deletedLogs: 0 };
+      return {
+        deletedOrgs: 0,
+        deletedMembers: 0,
+        deletedTaxes: 0,
+        deletedBalances: 0,
+        deletedAssets: 0,
+        deletedLogs: 0,
+        related: {},
+      };
     }
+
+    const demoMembers = await this.memberships.find({ where: { orgId: In(ids) } });
+    const characterIds = [...new Set(demoMembers.map((m) => m.characterId).filter(Boolean))];
+    const demoFleetIds = (await this.dataSource.getRepository(Fleet).find({ where: { orgId: In(ids) } })).map((f) => f.id);
+    const related: Record<string, number> = {};
+    const add = (key: string, count: number) => {
+      if (count > 0) related[key] = (related[key] || 0) + count;
+    };
+
+    // 先清理依赖组织/角色的子表，最后删组织本体
+    add('fleetSignups', await this.deleteWhere(FleetSignup, { fleetId: demoFleetIds }));
+    add('fleetSignups', await this.deleteWhere(FleetSignup, { characterId: characterIds }));
+    add('fleets', await this.deleteWhere(Fleet, { orgId: ids }));
+    add('structures', await this.deleteWhere(Structure, { corporationId: ids }));
+    add('structures', await this.deleteWhere(Structure, { allianceId: ids }));
+    add('structureAlerts', await this.deleteWhere(StructureAlert, { orgId: ids }));
+    add('srpClaims', await this.deleteWhere(SrpClaim, { orgId: ids }));
+    add('srpClaims', await this.deleteWhere(SrpClaim, { characterId: characterIds }));
+    add('srpRules', await this.deleteWhere(SrpRule, { orgId: ids }));
+    add('expenses', await this.deleteWhere(Expense, { orgId: ids }));
+    add('payouts', await this.deleteWhere(Payout, { orgId: ids }));
+    add('diplomacy', await this.deleteWhere(Diplomacy, { orgId: ids }));
+    add('diplomacy', await this.deleteWhere(Diplomacy, { targetId: ids }));
+    add('transfers', await this.deleteWhere(Transfer, { fromOrgId: ids }));
+    add('transfers', await this.deleteWhere(Transfer, { toOrgId: ids }));
+    add('transfers', await this.deleteWhere(Transfer, { characterId: characterIds }));
+    add('industryJobs', await this.deleteWhere(IndustryJob, { orgId: ids }));
+    add('industryJobs', await this.deleteWhere(IndustryJob, { creatorId: characterIds }));
+    add('miningLedgers', await this.deleteWhere(MiningLedger, { orgId: ids }));
+    add('miningLedgers', await this.deleteWhere(MiningLedger, { characterId: characterIds }));
+    add('marketOrders', await this.deleteWhere(MarketOrder, { orgId: ids }));
+    add('recruits', await this.deleteWhere(Recruit, { orgId: ids }));
+    add('recruitGates', await this.deleteWhere(RecruitGate, { orgId: ids }));
+    add('assetLogs', await this.deleteWhere(AssetLog, { orgId: ids }));
+    add('materialNeeds', await this.deleteWhere(MaterialNeed, { orgId: ids }));
+    add(
+      'walletJournals',
+      (await this.deleteWhere(WalletJournal, { ownerType: ['corporation'], ownerId: ids })) +
+        (await this.deleteWhere(WalletJournal, { ownerType: ['character'], ownerId: characterIds })),
+    );
+    add(
+      'walletBalances',
+      (await this.deleteWhere(WalletBalance, { ownerType: ['corporation'], ownerId: ids })) +
+        (await this.deleteWhere(WalletBalance, { ownerType: ['character'], ownerId: characterIds })),
+    );
+    add(
+      'assets',
+      (await this.deleteWhere(Asset, { ownerType: ['corporation'], ownerId: ids })) +
+        (await this.deleteWhere(Asset, { ownerType: ['character'], ownerId: characterIds })),
+    );
+    add(
+      'snapshots',
+      (await this.deleteWhere(CharacterSnapshot, { ownerType: ['corporation'], ownerId: ids })) +
+        (await this.deleteWhere(CharacterSnapshot, { ownerType: ['character'], ownerId: characterIds })),
+    );
+
     const delMembers = await this.memberships.delete({ orgId: In(ids) });
     const delTaxes = await this.taxes.delete({ orgId: In(ids) });
-    const delBalances = await this.balances.delete({ ownerType: 'corporation', ownerId: In(ids) });
-    const delAssets = await this.assets.delete({ ownerType: 'corporation', ownerId: In(ids) });
-    const delSnapshots = await this.snapshots.delete({ ownerType: 'corporation', ownerId: In(ids) });
     const delLogs = await this.logs.delete({ entityId: In(ids) });
     const delOrgs = await this.orgs.delete(ids);
     return {
       deletedOrgs: delOrgs.affected ?? 0,
       deletedMembers: delMembers.affected ?? 0,
       deletedTaxes: delTaxes.affected ?? 0,
-      deletedBalances: delBalances.affected ?? 0,
-      deletedAssets: delAssets.affected ?? 0,
+      deletedBalances: related.walletBalances || 0,
+      deletedAssets: related.assets || 0,
       deletedLogs: delLogs.affected ?? 0,
+      related,
     };
   }
 

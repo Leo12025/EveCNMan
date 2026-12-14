@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'crypto';
 import { ConfigService } from '@nestjs/config';
+import { isPlaceholderSecret, isProduction } from './env.util';
 
 /**
  * OAuth token 加密存储服务（AES-256-GCM）。
@@ -16,9 +17,11 @@ export class CryptoService {
 
   constructor(private readonly config: ConfigService) {
     const raw = this.config.get<string>('TOKEN_ENC_KEY') || this.config.get<string>('APP_SECRET');
-    if (raw) {
+    if (!isPlaceholderSecret(raw)) {
       // 允许直接使用 32 字节 base64 / hex，或任意口令（派生）
-      this.key = this.deriveKey(raw);
+      this.key = this.deriveKey(raw as string);
+    } else if (isProduction()) {
+      throw new Error('[eveMan] TOKEN_ENC_KEY 或 APP_SECRET 未安全配置，生产环境拒绝启动');
     } else {
       this.logger.warn('未配置 TOKEN_ENC_KEY / APP_SECRET，token 将使用由主机名派生的临时密钥（重启后旧密文无法解密）。生产环境请配置 TOKEN_ENC_KEY。');
       this.key = this.deriveKey(require('os').hostname() + 'eveman-dev');

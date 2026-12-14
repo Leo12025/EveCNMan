@@ -67,13 +67,16 @@ export class AssetsService {
     };
   }
 
-  /** 蓝图库：BPO/BPC 清单 */
-  blueprints(query: { ownerType?: string; ownerId?: number; search?: string }) {
+  /** 蓝图库：BPO/BPC 清单（服务端分页） */
+  blueprints(query: { ownerType?: string; ownerId?: number; search?: string; page?: number; pageSize?: number }) {
     const qb = this.assets.createQueryBuilder('a').where('a.isBlueprint = :b', { b: true }).orderBy('a.typeName', 'ASC');
     if (query.ownerType) qb.andWhere('a.ownerType = :t', { t: query.ownerType });
     if (query.ownerId) qb.andWhere('a.ownerId = :o', { o: query.ownerId });
     if (query.search) qb.andWhere('a.typeName LIKE :s', { s: `%${query.search}%` });
-    return qb.getMany();
+    const page = Math.max(1, query.page || 1);
+    const pageSize = Math.min(200, Math.max(1, query.pageSize || 20));
+    qb.skip((page - 1) * pageSize).take(pageSize);
+    return qb.getManyAndCount().then(([items, total]) => ({ items, total, page, pageSize }));
   }
 
   // ---------- 资产变动流水 ----------

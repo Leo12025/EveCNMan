@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { SrpClaim, SrpStatus } from './srp.entity';
@@ -51,7 +51,11 @@ export class SrpService {
   // ---------- killmail 导入核验 ----------
   /** 从 zKillboard 导入 killmail 并生成报销申请（自动匹配规则计算 payout） */
   async importKillmail(dto: { orgId: number; orgType: string; killmailId: number; hash?: string; characterId?: number; characterName?: string }) {
-    const km = await this.esi.getKillmail(dto.killmailId, dto.hash).catch(() => null);
+    const hash = dto.hash?.trim();
+    if (!hash || !/^[0-9a-fA-F]{40}$/.test(hash)) {
+      throw new BadRequestException('killmail hash 无效，请从 zKillboard 链接复制完整 HASH');
+    }
+    const km = await this.esi.getKillmail(dto.killmailId, hash).catch(() => null);
     if (!km) throw new NotFoundException('killmail 不存在或无法获取');
     const victim = km.victim || {};
     const shipTypeId = victim.ship_type_id;
@@ -69,7 +73,7 @@ export class SrpService {
         characterId: dto.characterId || victim.character_id || 0,
         characterName: dto.characterName || victim.character_name || null,
         killmailId: dto.killmailId,
-        killmailHash: 0,
+        killmailHash: hash,
         shipTypeId,
         shipName,
         lossValue: Math.round(lossValue),
