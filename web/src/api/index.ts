@@ -197,6 +197,29 @@ export const dashboardApi = {
   export: (type: string, orgId?: number) => client.get('/dashboard/export', { params: { type, orgId }, responseType: 'blob' }),
 };
 
+/** ESI 写操作：所有接口受管理员后台开关 + scope 双重控制 */
+export const esiWriteApi = {
+  features: () => client.get('/esi/write/features'),
+  toggleFeature: (feature: string, enabled: boolean) =>
+    client.put(`/esi/write/features/${encodeURIComponent(feature)}`, { enabled }),
+  audits: (params: any = {}) => client.get('/esi/write/audits', { params }),
+  sendMail: (id: number, data: any) => client.post(`/esi/write/mail/${id}/send`, data),
+  organizeMail: (id: number, data: any) => client.post(`/esi/write/mail/${id}/organize`, data),
+  respondCalendar: (id: number, data: any) => client.post(`/esi/write/calendar/${id}/respond`, data),
+  manageCalendar: (id: number, data: any) => client.post(`/esi/write/calendar/${id}/manage`, data),
+  openWindow: (id: number, data: any) => client.post(`/esi/write/ui/${id}/window`, data),
+  setWaypoint: (id: number, data: any) => client.post(`/esi/write/ui/${id}/waypoint`, data),
+  contacts: (id: number, data: any) => client.post(`/esi/write/contacts/${id}`, data),
+  bookmarks: (id: number, data: any) => client.post(`/esi/write/bookmarks/${id}`, data),
+  fittings: (id: number, data: any) => client.post(`/esi/write/fittings/${id}`, data),
+  cancelOrder: (id: number, data: any) => client.post(`/esi/write/orders/${id}/cancel`, data),
+  contracts: (id: number, data: any) => client.post(`/esi/write/contracts/${id}`, data),
+  skills: (id: number, data: any) => client.post(`/esi/write/skills/${id}`, data),
+  clones: (id: number, data: any) => client.post(`/esi/write/clones/${id}`, data),
+  fleet: (id: number, data: any) => client.post(`/esi/write/fleet/${id}`, data),
+  moveAsset: (id: number, data: any) => client.post(`/esi/write/assets/${id}/move`, data),
+};
+
 export const esiApi = {
   syncOrg: (id: number) => client.post(`/esi/orgs/${id}/sync`),
   syncAlliance: (id: number) => client.post(`/esi/orgs/${id}/sync-alliance`),

@@ -68,6 +68,58 @@
       <el-empty v-else-if="!healthLoading" description="尚未检测，点击「重新检测」开始" :image-size="50" />
     </div>
 
+    <div class="panel" style="margin-top: 16px">
+      <div class="panel-title">ESI 写操作功能开关（默认全部关闭）</div>
+      <div class="hint" style="margin-bottom: 8px">
+        所有写能力默认关闭。开启后仍需角色完成授权并具备对应 scope 才可调用；每一次调用均记入审计日志。
+      </div>
+      <el-table :data="writeFeatures" size="small" class="dark-table" v-loading="featureLoading" style="width: 100%">
+        <el-table-column prop="label" label="功能" min-width="120" />
+        <el-table-column prop="group" label="分组" width="110" />
+        <el-table-column label="风险" width="80" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.risk === 'high' ? 'danger' : row.risk === 'medium' ? 'warning' : 'success'" size="small" effect="plain">
+              {{ row.risk === 'high' ? '高' : row.risk === 'medium' ? '中' : '低' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="所需 scope" min-width="240">
+          <template #default="{ row }">
+            <span class="muted" style="font-size: 11px">{{ row.scopes.join(' ') }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="90" align="center">
+          <template #default="{ row }">
+            <el-switch :model-value="row.enabled" @change="(v: boolean) => toggleFeature(row, v)" />
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+
+    <div class="panel" style="margin-top: 16px">
+      <div class="panel-title">ESI 写操作审计日志</div>
+      <el-table :data="writeAudits" size="small" class="dark-table" style="width: 100%">
+        <el-table-column label="时间" width="150">
+          <template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template>
+        </el-table-column>
+        <el-table-column prop="actorUsername" label="操作人" width="110" />
+        <el-table-column prop="characterId" label="角色ID" width="120" />
+        <el-table-column prop="feature" label="功能" min-width="130" />
+        <el-table-column prop="action" label="动作" width="100" />
+        <el-table-column label="结果" width="80" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.success ? 'success' : 'danger'" size="small" effect="plain">{{ row.success ? '成功' : '失败' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="详情/错误" min-width="220">
+          <template #default="{ row }">
+            <span class="muted">{{ row.error || row.detail || '—' }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-if="!writeAudits.length" description="暂无写操作记录" :image-size="50" />
+    </div>
+
     <el-row :gutter="16" style="margin-top: 16px">
       <el-col :span="14">
         <div class="panel">
@@ -117,7 +169,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { systemApi, esiApi } from '../api';
+import { systemApi, esiApi, esiWriteApi } from '../api';
 import { fmtDateTime } from '../utils/format';
 
 const backing = ref(false);
@@ -130,6 +182,9 @@ const logs = ref<any[]>([]);
 const demoSeeded = ref(false);
 const seeding = ref(false);
 const clearing = ref(false);
+const writeFeatures = ref<any[]>([]);
+const writeAudits = ref<any[]>([]);
+const featureLoading = ref(false);
 
 onMounted(async () => {
   const [bk, lg] = await Promise.all([systemApi.backups(), esiApi.logs()]);
@@ -137,7 +192,34 @@ onMounted(async () => {
   logs.value = lg;
   demoSeeded.value = lg.some((l: any) => l.source === 'corporation');
   loadHealth();
+  loadWriteData();
 });
+
+async function loadWriteData() {
+  featureLoading.value = true;
+  try {
+    const [features, audits] = await Promise.all([esiWriteApi.features(), esiWriteApi.audits({ limit: 20 })]);
+    writeFeatures.value = features;
+    writeAudits.value = audits;
+  } finally {
+    featureLoading.value = false;
+  }
+}
+
+async function toggleFeature(row: any, enabled: boolean) {
+  try {
+    await ElMessageBox.confirm(
+      `确认${enabled ? '开启' : '关闭'}「${row.label}」？${enabled ? '\n开启后所有具备对应 scope 的用户均可调用该能力。' : ''}`,
+      enabled ? '开启写操作' : '关闭写操作',
+      { type: enabled ? 'warning' : 'info' },
+    );
+    await esiWriteApi.toggleFeature(row.key, enabled);
+    row.enabled = enabled;
+    ElMessage.success(`已${enabled ? '开启' : '关闭'}「${row.label}」`);
+  } catch (e: any) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(e?.response?.data?.message || '操作失败');
+  }
+}
 
 async function loadHealth() {
   healthLoading.value = true;

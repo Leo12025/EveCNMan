@@ -412,6 +412,20 @@ export class EsiService {
     }
   }
 
+  /** 带请求体的 DELETE（ESI 删除联系人等端点需要 body） */
+  async deleteWithBody<T = any>(path: string, body: any, token?: string): Promise<T> {
+    await this.acquire();
+    try {
+      const resp = await this.http.delete(this.urlFor(path), {
+        data: body,
+        headers: this.langHeaders(token),
+      });
+      return resp.data;
+    } finally {
+      this.release();
+    }
+  }
+
   // ------------------------------------------------------------ 名称解析 ----
 
   /**

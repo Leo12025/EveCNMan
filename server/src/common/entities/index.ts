@@ -29,6 +29,8 @@ import { NotifyConfig } from '../../notify/notify-config.entity';
 import { Structure } from './structure.entity';
 import { StructureAlert } from '../../structures/structure-alert.entity';
 import { EsiRecord } from './esi-record.entity';
+import { EsiWriteFlag } from './esi-write-flag.entity';
+import { EsiWriteAudit } from './esi-write-audit.entity';
 
 export { User } from './user.entity';
 export { EveAccount } from './eve-account.entity';
@@ -61,6 +63,8 @@ export { NotifyConfig } from '../../notify/notify-config.entity';
 export { Structure } from './structure.entity';
 export { StructureAlert } from '../../structures/structure-alert.entity';
 export { EsiRecord } from './esi-record.entity';
+export { EsiWriteFlag } from './esi-write-flag.entity';
+export { EsiWriteAudit } from './esi-write-audit.entity';
 
 export default [
   User,
@@ -94,4 +98,6 @@ export default [
   Structure,
   StructureAlert,
   EsiRecord,
+  EsiWriteFlag,
+  EsiWriteAudit,
 ];
