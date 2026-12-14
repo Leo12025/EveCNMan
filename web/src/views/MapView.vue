@@ -1,19 +1,22 @@
 <template>
-  <div>
+  <div ref="root" class="map-view">
     <div class="toolbar">
       <div>
         <div class="page-title">EVE 星图</div>
-        <div class="page-sub">区域 → 星座 → 星系 完整层级，含安全等级、主权归属与星门目的地；点击星门目的地可跳转到对应星系。</div>
+        <div class="page-sub">区域 → 星座 → 星系，安全等级着色、主权归属、星门连接与最短航线。</div>
       </div>
-      <div style="display:flex;gap:8px;align-items:center">
-        <el-radio-group v-model="view" size="small" style="flex-wrap:nowrap">
+      <div class="toolbar-actions">
+        <el-radio-group v-model="view" size="small">
           <el-radio-button value="tree">层级树</el-radio-button>
           <el-radio-button value="force">2D 力导向</el-radio-button>
           <el-radio-button value="plane">2D 平面</el-radio-button>
           <el-radio-button value="3d">3D 星图</el-radio-button>
         </el-radio-group>
+        <el-button v-if="view !== 'tree'" size="small" :type="isFullscreen ? 'warning' : 'primary'" plain @click="toggleFullscreen">
+          <el-icon><FullScreen /></el-icon>{{ isFullscreen ? '退出全屏' : '全屏' }}
+        </el-button>
         <el-button size="small" type="primary" plain :loading="syncing" @click="sync">同步星图数据</el-button>
-        <el-button size="small" :loading="loading" @click="loadAll"><el-icon><refresh /></el-icon>刷新</el-button>
+        <el-button size="small" :loading="loading" @click="loadAll"><el-icon><Refresh /></el-icon>刷新</el-button>
       </div>
     </div>
 
@@ -24,30 +27,20 @@
       <el-col :span="6"><div class="stat-card"><div class="stat-num">{{ treeData.length }}</div><div class="stat-label">区域</div></div></el-col>
     </el-row>
 
-    <div class="panel map-panel">
+    <!-- 层级树视图 -->
+    <div v-if="view === 'tree'" class="panel tree-layout">
       <div class="tree-col">
-        <template v-if="view === 'tree'">
         <div class="panel-header">
-          <div>
-            <div class="panel-title">星系层级</div>
-            <div class="hint">区域 / 星座 / 星系，共 {{ matchedCount }} 个匹配星系</div>
-          </div>
+          <div class="panel-title">星系层级</div>
+          <div class="hint">区域 / 星座 / 星系，共 {{ matchedCount }} 个星系</div>
         </div>
         <el-input v-model="filterText" size="small" clearable placeholder="搜索星系 / 星座 / 区域名称或 ID" style="margin-bottom:10px" />
         <el-tree
-          ref="treeRef"
-          :data="treeData"
-          :props="treeProps"
-          node-key="key"
-          :filter-node-method="filterNode"
-          :default-expanded-keys="defaultExpanded"
-          :expand-on-click-node="false"
-          highlight-current
-          class="dark-tree"
-          style="max-height:66vh;overflow:auto"
-          @node-click="onNodeClick"
+          ref="treeRef" :data="treeData" :props="treeProps" node-key="key"
+          :filter-node-method="filterNode" :default-expanded-keys="defaultExpanded"
+          :expand-on-click-node="false" highlight-current class="dark-tree" @node-click="onNodeClick"
         >
-          <template #default="{ node, data }">
+          <template #default="{ data }">
             <span class="tree-node">
               <span v-if="data.kind === 'system'" class="sec-dot" :style="{ background: secColor(data.security) }"></span>
               <span :class="['node-label', data.kind]">{{ data.name }}</span>
@@ -57,120 +50,86 @@
             </span>
           </template>
         </el-tree>
-        </template>
-        <template v-else>
-          <div class="panel-header">
-            <div>
-              <div class="panel-title">可视化星图</div>
-              <div class="hint">{{ graphNodes.length }} 星系 / {{ graphLinks.length }} 星门连接；点击节点查看详情，拖拽缩放浏览。</div>
-            </div>
-          </div>
-          <div class="graph-filters">
-            <el-select v-model="graphRegionId" size="small" clearable placeholder="全部区域" style="width:150px" @change="onGraphFilter">
-              <el-option v-for="r in treeData" :key="r.id" :label="r.name" :value="r.id" />
-            </el-select>
-            <el-select v-model="graphConstellationId" size="small" clearable placeholder="全部星座" style="width:150px" @change="onGraphFilter">
-              <el-option v-for="c in graphConstellations" :key="c.id" :label="c.name" :value="c.id" />
-            </el-select>
-            <el-tag v-if="view === 'force'" size="small" type="info" effect="plain">力导向</el-tag>
-            <el-tag v-if="view === 'plane'" size="small" type="info" effect="plain">真实坐标</el-tag>
-            <el-tag v-if="view === '3d'" size="small" type="info" effect="plain">WebGL 3D</el-tag>
-          </div>
-          <div class="graph-canvas">
-            <StarMap2D
-              v-if="view === 'force' || view === 'plane'"
-              :nodes="graphNodes" :links="graphLinks"
-              :layout="view === 'force' ? 'force' : 'plane'"
-              :highlight-id="selected?.id || null"
-              @node-click="onGraphNodeClick"
-            />
-            <StarMap3D
-              v-else-if="view === '3d'"
-              :nodes="graphNodes" :links="graphLinks"
-              :highlight-id="selected?.id || null"
-              @node-click="onGraphNodeClick"
-            />
-          </div>
-        </template>
+      </div>
+      <div class="detail-col">
+        <DetailPanel
+          :selected="selected" :detail="detail"
+          :region-name="regionName(selected?.regionId)" :constellation-name="constellationName(selected?.constellationId)"
+          :route-from="routeFrom" v-model:route-to="routeTo" :routing="routing"
+          :route-result="routeResult" :route-searched="routeSearched" :route-names="routeNames"
+          @jump="jumpTo" @plan="planRoute"
+        />
+      </div>
+    </div>
+
+    <!-- 可视化视图：地图为主，详情浮层 -->
+    <div v-else class="map-stage" :class="{ 'is-fullscreen': isFullscreen }">
+      <div class="stage-canvas">
+        <StarMap2D
+          v-if="view === 'force' || view === 'plane'"
+          :nodes="graphNodes" :links="graphLinks"
+          :layout="view === 'force' ? 'force' : 'plane'"
+          :highlight-id="selected?.id || null"
+          @node-click="onGraphNodeClick"
+        />
+        <StarMap3D
+          v-else
+          :nodes="graphNodes" :links="graphLinks"
+          :highlight-id="selected?.id || null"
+          @node-click="onGraphNodeClick"
+        />
       </div>
 
-      <div class="detail-col">
-        <div v-if="!selected" class="detail-empty">
-          <el-empty description="点击左侧星系查看详情、星门目的地与航线" :image-size="80" />
-        </div>
-        <template v-else>
-          <div class="detail-head">
-            <div>
-              <div class="detail-title">{{ selected.name }} <span class="muted">#{{ selected.id }}</span></div>
-              <div class="hint">{{ regionName(selected.regionId) }} / {{ constellationName(selected.constellationId) }}</div>
-            </div>
-            <el-tag :type="secTagType(selected.security)" size="small" effect="plain">安全 {{ selected.security.toFixed(1) }}</el-tag>
-          </div>
+      <div class="stage-toolbar glass">
+        <el-select v-model="graphRegionId" size="small" clearable placeholder="全部区域" style="width:150px" @change="onGraphFilter">
+          <el-option v-for="r in treeData" :key="r.id" :label="r.name" :value="r.id" />
+        </el-select>
+        <el-select v-model="graphConstellationId" size="small" clearable placeholder="全部星座" style="width:150px" @change="onGraphFilter">
+          <el-option v-for="c in graphConstellations" :key="c.id" :label="c.name" :value="c.id" />
+        </el-select>
+        <span class="stage-count">{{ graphNodes.length }} 星系 · {{ graphLinks.length }} 星门</span>
+        <span class="sec-legend">
+          <span><i class="legend-dot" :style="{ background: secColor(0.7) }"></i>高安</span>
+          <span><i class="legend-dot" :style="{ background: secColor(0.3) }"></i>低安</span>
+          <span><i class="legend-dot" :style="{ background: secColor(0.0) }"></i>00区</span>
+        </span>
+      </div>
 
-          <el-descriptions :column="1" border size="small" class="detail-desc">
-            <el-descriptions-item label="主权">
-              <span v-if="detail?.sovereignty">{{ detail.sovereignty.ownerName || '—' }}</span>
-              <span v-else-if="selected.sovereignty">{{ selected.sovereignty.ownerName || '—' }}</span>
-              <span v-else class="muted">无主权 / 未占领</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="活动">
-              <span v-if="detail?.activity">舰船击杀 {{ detail.activity.shipKills }} · 胶囊击杀 {{ detail.activity.podKills }} · 跃迁 {{ detail.activity.jumps }}</span>
-              <span v-else class="muted">—</span>
-            </el-descriptions-item>
-          </el-descriptions>
-
-          <div class="gate-box">
-            <div class="panel-title">星门目的地 <span class="muted">({{ detail?.stargates?.length || 0 }})</span></div>
-            <div class="hint">点击目的地名称跳转到对应星系详情。</div>
-            <div v-if="detail?.stargates?.length" class="gate-list">
-              <div v-for="g in detail.stargates" :key="g.stargateId" class="gate-row">
-                <span class="muted">星门 {{ g.stargateId }}</span>
-                <span class="gate-arrow">→</span>
-                <span class="gate-link" @click="jumpTo(g.destinationSystemId)">{{ g.destinationName }}</span>
-                <span class="muted">#{{ g.destinationSystemId }}</span>
-              </div>
-            </div>
-            <el-empty v-else description="该星系无星门" :image-size="40" />
-          </div>
-
-          <div class="route-box">
-            <div class="panel-title">航线规划</div>
-            <div class="hint">计算从当前星系到目标星系的最短星门航线。</div>
-            <div class="route-form">
-              <el-input v-model="routeFrom" size="small" placeholder="起点星系ID" style="width:130px" />
-              <el-input v-model="routeTo" size="small" placeholder="终点星系ID" style="width:130px" />
-              <el-button size="small" type="primary" :loading="routing" @click="planRoute">规划</el-button>
-            </div>
-            <div v-if="routeResult.length" class="route-result">
-              <div v-for="(id, i) in routeResult" :key="id" class="route-node">
-                <span class="muted">{{ i + 1 }}.</span>
-                <span class="gate-link" @click="jumpTo(id)">{{ systemName(id) }}</span>
-                <span class="muted">#{{ id }}</span>
-              </div>
-            </div>
-            <el-empty v-else-if="routeSearched" description="未找到航线" :image-size="40" />
-          </div>
-        </template>
+      <button v-if="selected" class="detail-toggle glass" @click="detailCollapsed = !detailCollapsed">
+        {{ detailCollapsed ? '显示详情' : '收起详情' }}
+      </button>
+      <div v-if="selected" class="stage-detail glass" :class="{ collapsed: detailCollapsed }">
+        <DetailPanel
+          :selected="selected" :detail="detail"
+          :region-name="regionName(selected?.regionId)" :constellation-name="constellationName(selected?.constellationId)"
+          :route-from="routeFrom" v-model:route-to="routeTo" :routing="routing"
+          :route-result="routeResult" :route-searched="routeSearched" :route-names="routeNames"
+          @jump="jumpTo" @plan="planRoute"
+        />
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import { Refresh } from '@element-plus/icons-vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { FullScreen, Refresh } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { universeApi } from '../api';
+import { MAP_THEME, secColorHex } from '../starmap/theme';
 import StarMap2D from '../components/StarMap2D.vue';
 import StarMap3D from '../components/StarMap3D.vue';
+import DetailPanel from '../components/MapDetailPanel.vue';
 
+const root = ref<HTMLElement | null>(null);
 const view = ref<'tree' | 'force' | 'plane' | '3d'>('tree');
+const detailCollapsed = ref(false);
+const isFullscreen = ref(false);
 const graphNodes = ref<any[]>([]);
 const graphLinks = ref<any[]>([]);
 const graphRegionId = ref<number | null>(null);
 const graphConstellationId = ref<number | null>(null);
 const loadingGraph = ref(false);
-
 const loading = ref(false);
 const syncing = ref(false);
 const routing = ref(false);
@@ -189,6 +148,11 @@ const routeSearched = ref(false);
 const treeProps = { children: 'children', label: 'name' };
 
 watch(filterText, (v) => treeRef.value?.filter(v));
+watch(view, (v) => {
+  detailCollapsed.value = false;
+  if (v !== 'tree') loadGraph();
+  if (isFullscreen.value && v === 'tree') document.exitFullscreen?.();
+});
 
 const matchedCount = computed(() => {
   if (!filterText.value) return treeData.value.reduce((n, r) => n + r.children.reduce((m: number, c: any) => m + (c.children?.length || 0), 0), 0);
@@ -200,20 +164,23 @@ const matchedCount = computed(() => {
   return n;
 });
 
-onMounted(loadAll);
-
-watch(view, (v) => { if (v !== 'tree') loadGraph(); });
-
 const graphConstellations = computed(() => {
   const regions = graphRegionId.value ? treeData.value.filter((r) => r.id === graphRegionId.value) : treeData.value;
   return regions.flatMap((r) => r.children.map((c: any) => ({ id: c.id, name: c.name })));
 });
 
-function onGraphFilter() {
-  graphConstellationId.value = null;
-  loadGraph();
+onMounted(() => {
+  loadAll();
+  document.addEventListener('fullscreenchange', onFullscreenChange);
+});
+onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscreenChange));
+function onFullscreenChange() { isFullscreen.value = !!document.fullscreenElement; }
+async function toggleFullscreen() {
+  if (document.fullscreenElement) await document.exitFullscreen?.();
+  else await root.value?.requestFullscreen?.();
 }
 
+function onGraphFilter() { graphConstellationId.value = null; loadGraph(); }
 async function loadGraph() {
   if (view.value === 'tree') return;
   loadingGraph.value = true;
@@ -227,14 +194,9 @@ async function loadGraph() {
   } catch {
     graphNodes.value = [];
     graphLinks.value = [];
-  } finally {
-    loadingGraph.value = false;
-  }
+  } finally { loadingGraph.value = false; }
 }
-
-async function onGraphNodeClick(id: number) {
-  await jumpTo(id);
-}
+async function onGraphNodeClick(id: number) { await jumpTo(id); }
 
 async function loadAll() {
   loading.value = true;
@@ -253,9 +215,7 @@ async function loadAll() {
     if (!graphRegionId.value && treeData.value.length) graphRegionId.value = treeData.value[0].id;
   } catch {
     // 拦截器已提示
-  } finally {
-    loading.value = false;
-  }
+  } finally { loading.value = false; }
 }
 
 async function sync() {
@@ -264,11 +224,10 @@ async function sync() {
     const res: any = await universeApi.sync();
     ElMessage.success(`同步完成：${res.systems} 星系 / ${res.stargates} 星门 / ${res.regions} 区域`);
     await loadAll();
+    if (view.value !== 'tree') await loadGraph();
   } catch {
     // 拦截器已提示
-  } finally {
-    syncing.value = false;
-  }
+  } finally { syncing.value = false; }
 }
 
 function filterNode(value: string, data: any) {
@@ -277,7 +236,6 @@ function filterNode(value: string, data: any) {
   if (data.name?.toLowerCase().includes(kw) || String(data.id || '').includes(kw)) return true;
   return (data.children || []).some((c: any) => filterNode(value, c));
 }
-
 function onNodeClick(data: any) {
   if (data.kind !== 'system') return;
   selected.value = data;
@@ -287,7 +245,6 @@ function onNodeClick(data: any) {
   routeSearched.value = false;
   loadDetail(data.id);
 }
-
 async function loadDetail(id: number) {
   detail.value = null;
   try {
@@ -301,12 +258,8 @@ async function loadDetail(id: number) {
       constellationId: detail.value.constellationId,
       sovereignty: detail.value.sovereignty || selected.value?.sovereignty,
     };
-  } catch {
-    detail.value = null;
-  }
+  } catch { detail.value = null; }
 }
-
-/** 跳转到目标星系：清空过滤、展开其区域/星座、选中并加载详情 */
 async function jumpTo(id: number) {
   filterText.value = '';
   await nextTick();
@@ -328,15 +281,13 @@ async function jumpTo(id: number) {
     }
   }
   selected.value = { id, name: routeNames.value[id] || systemName(id), security: 0, regionId: null, constellationId: null };
+  detailCollapsed.value = false;
   await loadDetail(id);
 }
 
-function secColor(sec: number) { return sec >= 0.5 ? '#4ade80' : sec >= 0.1 ? '#fbbf24' : '#f87171'; }
+function secColor(sec: number) { return secColorHex(sec); }
 function secTagType(sec: number) { return sec >= 0.5 ? 'success' : sec >= 0.1 ? 'warning' : 'danger'; }
-function regionName(id: number) {
-  const r = treeData.value.find((x) => x.id === id);
-  return r?.name || String(id || '—');
-}
+function regionName(id: number) { return treeData.value.find((x) => x.id === id)?.name || String(id || '—'); }
 function constellationName(id: number) {
   for (const r of treeData.value) { const c = r.children.find((x: any) => x.id === id); if (c) return c.name; }
   return String(id || '—');
@@ -346,7 +297,6 @@ function systemName(id: number) {
   for (const r of treeData.value) for (const c of r.children) { const s = (c.children || []).find((x: any) => x.id === id); if (s) return s.name; }
   return String(id);
 }
-
 async function planRoute() {
   const from = Number(routeFrom.value);
   const to = Number(routeTo.value);
@@ -357,53 +307,52 @@ async function planRoute() {
     const ids: number[] = await universeApi.route(from, to) as any;
     routeResult.value = ids || [];
     if (ids?.length) routeNames.value = await universeApi.resolve(ids) as any;
-  } catch {
-    routeResult.value = [];
-  } finally {
-    routing.value = false;
-  }
+  } catch { routeResult.value = []; }
+  finally { routing.value = false; }
 }
 </script>
 
 <style scoped>
-.toolbar { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:16px; }
-.page-title { font-size:18px; font-weight:600; color:#eef2ff; }
+.map-view { --accent: #5eead4; --panel: #0a1226; --border: #1b2740; }
+.toolbar { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:16px; }
+.toolbar-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
+.page-title { font-size:19px; font-weight:600; color:#eef2ff; letter-spacing:.3px; }
 .page-sub { font-size:12px; color:#7d89a8; margin-top:6px; }
 .stat-row { margin-bottom:16px; }
-.stat-card { background:#111834; border:1px solid #1e2942; border-radius:10px; padding:14px 16px; }
-.stat-num { font-size:22px; font-weight:700; color:#8fa8ff; }
+.stat-card { background:linear-gradient(135deg,#0c1530,#091125); border:1px solid var(--border); border-radius:12px; padding:14px 16px; position:relative; overflow:hidden; }
+.stat-card::after { content:''; position:absolute; right:-20px; top:-20px; width:80px; height:80px; background:radial-gradient(circle,rgba(94,234,212,.16),transparent 70%); }
+.stat-num { font-size:23px; font-weight:700; color:var(--accent); }
 .stat-label { font-size:12px; color:#7d89a8; margin-top:4px; }
-.panel { background:#111834; border:1px solid #1e2942; border-radius:12px; padding:16px; }
-.map-panel { display:flex; gap:16px; min-height:70vh; }
-.tree-col { width:44%; min-width:340px; border-right:1px solid #1e2942; padding-right:16px; }
+.panel { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:16px; }
+.tree-layout { display:flex; gap:16px; min-height:70vh; }
+.tree-col { width:44%; min-width:340px; border-right:1px solid var(--border); padding-right:16px; }
 .detail-col { flex:1; min-width:0; }
-.detail-empty { display:flex; align-items:center; justify-content:center; height:100%; }
-.graph-filters { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
-.graph-canvas { width:100%; height:66vh; border:1px solid #1e2942; border-radius:10px; background:#0b1024; overflow:hidden; }
-.panel-title { font-size:14px; font-weight:600; color:#c6cfe8; margin-bottom:6px; }
 .panel-header { margin-bottom:12px; }
+.panel-title { font-size:14px; font-weight:600; color:#c6cfe8; margin-bottom:6px; }
 .hint { font-size:12px; color:#7d89a8; }
 .muted { color:#7d89a8; font-size:11px; }
-.dark-tree { --el-tree-node-hover-bg-color:#16203c; --el-tree-text-color:#c6cfe8; --el-tree-node-content-height:30px; background:transparent; }
+.dark-tree { --el-tree-node-hover-bg-color:#162746; --el-tree-text-color:#c6cfe8; background:transparent; }
 .tree-node { display:flex; align-items:center; gap:6px; width:100%; font-size:12px; }
-.sec-dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; }
+.sec-dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; box-shadow:0 0 6px currentColor; }
 .node-label.region { color:#eef2ff; font-weight:600; }
 .node-label.constellation { color:#b9c6e8; font-weight:500; }
 .node-label.system { color:#c6cfe8; }
 .node-sec { font-size:11px; }
-.node-sov { font-size:10px; color:#9aa8cc; background:#1a2440; border-radius:4px; padding:1px 5px; }
+.node-sov { font-size:10px; color:#9aa8cc; background:#16203c; border-radius:4px; padding:1px 5px; }
 .node-gates { font-size:10px; color:#fbbf24; }
-.detail-head { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:14px; }
-.detail-title { font-size:17px; font-weight:600; color:#eef2ff; }
-.detail-desc { margin-bottom:18px; }
-.gate-box, .route-box { margin-top:16px; padding-top:14px; border-top:1px solid #1e2942; }
-.gate-list { margin-top:10px; max-height:260px; overflow:auto; background:#0b1024; border-radius:8px; padding:6px 12px; }
-.gate-row { display:flex; align-items:center; gap:10px; padding:6px 0; font-size:12px; color:#c6cfe8; border-bottom:1px solid #1e2942; }
-.gate-arrow { color:#4f7cff; }
-.gate-link { color:#8fa8ff; cursor:pointer; font-weight:600; }
-.gate-link:hover { text-decoration:underline; }
-.route-form { display:flex; gap:8px; margin:12px 0; }
-.route-result { max-height:300px; overflow:auto; background:#0b1024; border-radius:8px; padding:8px 12px; }
-.route-node { display:flex; gap:8px; align-items:center; padding:4px 0; font-size:12px; color:#c6cfe8; border-bottom:1px solid #1e2942; }
-@media (max-width: 1100px) { .map-panel { flex-direction:column; } .tree-col { width:100%; border-right:none; padding-right:0; } }
+
+/* 可视化舞台：地图为主 */
+.map-stage { position:relative; width:100%; height:calc(100vh - 250px); min-height:560px; border:1px solid var(--border); border-radius:14px; overflow:hidden; background:#050914; }
+.map-stage.is-fullscreen { height:100vh; border-radius:0; border:none; }
+.stage-canvas { position:absolute; inset:0; }
+.stage-toolbar { position:absolute; top:14px; left:14px; z-index:10; display:flex; align-items:center; gap:10px; padding:8px 12px; border-radius:10px; }
+.stage-count { font-size:12px; color:#c6cfe8; white-space:nowrap; }
+.sec-legend { display:flex; gap:12px; font-size:11px; color:#7d89a8; border-left:1px solid var(--border); padding-left:12px; }
+.sec-legend span { display:flex; align-items:center; gap:4px; }
+.legend-dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
+.glass { background:rgba(10,18,38,.82); border:1px solid var(--border); backdrop-filter:blur(10px); }
+.detail-toggle { position:absolute; top:14px; right:14px; z-index:11; padding:6px 12px; font-size:12px; color:#c6cfe8; cursor:pointer; border-radius:8px; }
+.stage-detail { position:absolute; top:56px; right:14px; bottom:14px; width:360px; z-index:10; border-radius:12px; padding:14px; overflow:auto; transition:transform .25s, opacity .25s; }
+.stage-detail.collapsed { transform:translateX(380px); opacity:0; pointer-events:none; }
+@media (max-width:1100px) { .tree-layout { flex-direction:column; } .tree-col { width:100%; border-right:none; padding-right:0; } .stage-detail { width:300px; } }
 </style>

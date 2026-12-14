@@ -6,6 +6,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { MAP_THEME, secColorNum } from '../starmap/theme';
 
 const props = defineProps<{
   nodes: any[];
@@ -25,7 +26,7 @@ let lineSeg: THREE.LineSegments | null = null;
 const nodeIds: number[] = [];
 const nodePos = new Map<number, THREE.Vector3>();
 
-const secColor = (sec: number) => (sec >= 0.5 ? 0x4ade80 : sec >= 0.1 ? 0xfbbf24 : 0xf87171);
+const secColor = secColorNum;
 
 function build() {
   if (!scene || !el.value) return;
@@ -38,7 +39,7 @@ function build() {
   const colors: number[] = [];
   for (const n of props.nodes) {
     nodeIds.push(n.id);
-    const c = new THREE.Color(n.id === props.highlightId ? 0xffffff : secColor(n.security));
+    const c = new THREE.Color(n.id === props.highlightId ? MAP_THEME.highlight : secColor(n.security));
     positions.push(n.x, n.y, n.z);
     colors.push(c.r, c.g, c.b);
     nodePos.set(n.id, new THREE.Vector3(n.x, n.y, n.z));
@@ -69,7 +70,7 @@ function build() {
   }
   const lgeo = new THREE.BufferGeometry();
   lgeo.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
-  lineSeg = new THREE.LineSegments(lgeo, new THREE.LineBasicMaterial({ color: 0x4f7cff, transparent: true, opacity: 0.22 }));
+  lineSeg = new THREE.LineSegments(lgeo, new THREE.LineBasicMaterial({ color: parseInt(MAP_THEME.link.slice(1), 16), transparent: true, opacity: 0.28 }));
   scene.add(lineSeg);
 }
 
@@ -96,7 +97,7 @@ function onClick(e: MouseEvent) {
 onMounted(() => {
   if (!el.value) return;
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0b1024);
+  scene.background = new THREE.Color(MAP_THEME.bg);
   camera = new THREE.PerspectiveCamera(60, 1, 1, 20000);
   camera.position.set(0, 0, 1400);
   renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -104,7 +105,7 @@ onMounted(() => {
   el.value.appendChild(renderer.domElement);
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
-  const grid = new THREE.GridHelper(2000, 20, 0x1e2942, 0x151d3a);
+  const grid = new THREE.GridHelper(2000, 20, parseInt(MAP_THEME.gridStrong.slice(1), 16), parseInt(MAP_THEME.grid.slice(1), 16));
   scene.add(grid);
   renderer.domElement.addEventListener('click', onClick);
   resize();
@@ -132,6 +133,6 @@ watch(() => [props.nodes, props.links, props.highlightId], build, { deep: true }
 </script>
 
 <style scoped>
-.starmap-3d { width: 100%; height: 100%; min-height: 60vh; background: #0b1024; }
+.starmap-3d { width: 100%; height: 100%; min-height: 60vh; background: #050914; }
 .starmap-3d :deep(canvas) { display: block; }
 </style>
