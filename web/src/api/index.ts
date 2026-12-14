@@ -206,7 +206,8 @@ export const esiApi = {
   seedDemo: () => client.post('/esi/seed-demo'),
   clearDemo: () => client.post('/esi/clear-demo'),
   status: () => client.get('/esi/status'),
-  syncPublic: () => client.post('/esi/sync-public'),
+  /** 公开情报同步涉及上千条记录批量写入，放宽超时 */
+  syncPublic: () => client.post('/esi/sync-public', undefined, { timeout: 120000 }),
   health: () => client.get('/esi/health'),
   logs: () => client.get('/esi/logs'),
 };

@@ -754,11 +754,15 @@ export class EsiSyncService {
   /** 通用扩展记录 upsert：按 domain+ownerId+externalId 幂等写入 */
   private async saveEsiRecords(domain: string, ownerType: string, ownerId: number, ownerName: string, rows: any[]): Promise<number> {
     if (!Array.isArray(rows) || !rows.length) return 0;
-    let saved = 0;
+    // 一次性载入已有记录建索引，避免逐条 findOne + save（2000 条战争曾导致 4000 次往返而超时）
+    const existingRows = await this.records.find({ where: { domain, ownerId } });
+    const existingMap = new Map(existingRows.filter((e) => e.externalId).map((e) => [e.externalId as string, e]));
+    const batch: EsiRecord[] = [];
     for (const raw of rows) {
       const externalId = String(
         raw.mail_id ?? raw.contract_id ?? raw.observer_id ?? raw.event_id ?? raw.war_id ??
-        raw.planet_id ?? raw.fleet_id ?? raw.type_id ?? raw.date ?? raw.time ?? raw.id ?? '',
+        raw.campaign_id ?? raw.faction_id ?? raw.facility_id ?? raw.planet_id ?? raw.fleet_id ??
+        raw.type_id ?? raw.date ?? raw.time ?? raw.id ?? '',
       );
       const occurredRaw = raw.timestamp ?? raw.date ?? raw.issued ?? raw.start_date ?? raw.expires_date ?? raw.time ?? raw.last_seen ?? null;
       const occurredAt = occurredRaw ? new Date(occurredRaw) : null;
@@ -798,14 +802,12 @@ export class EsiSyncService {
         occurredAt: occurredAt && !isNaN(occurredAt.getTime()) ? occurredAt : null,
         raw: JSON.stringify(raw),
       };
-      const existing = externalId
-        ? await this.records.findOne({ where: { domain, ownerId, externalId } })
-        : null;
-      if (existing) await this.records.update(existing.id, patch);
-      else await this.records.save(this.records.create(patch));
-      saved++;
+      const existing = externalId ? existingMap.get(externalId) : undefined;
+      batch.push(this.records.merge(existing ?? this.records.create(), patch));
     }
-    return saved;
+    // 批量写入（chunk 避免单条 SQL 过大）
+    await this.records.save(batch, { chunk: 500 });
+    return batch.length;
   }
 
   /** 角色扩展领域同步（邮件/采矿/合同/订单/舰队/日历/通知/FW/军团履历/市场交易） */
