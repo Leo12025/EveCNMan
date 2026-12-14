@@ -3,7 +3,7 @@
     <div class="toolbar">
       <div>
         <div class="page-title">EVE 星图</div>
-        <div class="page-sub">区域 → 星座 → 星系，安全等级着色、主权归属、星门连接与最短航线。</div>
+        <div class="page-sub">区域 → 星座 → 星系，安全等级着色、主权、星门连接与多段交通规划。</div>
       </div>
       <div class="toolbar-actions">
         <el-radio-group v-model="view" size="small">
@@ -34,7 +34,16 @@
           <div class="panel-title">星系层级</div>
           <div class="hint">区域 / 星座 / 星系，共 {{ matchedCount }} 个星系</div>
         </div>
-        <el-input v-model="filterText" size="small" clearable placeholder="搜索星系 / 星座 / 区域名称或 ID" style="margin-bottom:10px" />
+        <el-autocomplete
+          v-model="searchText" :fetch-suggestions="searchSystems" size="small" clearable
+          placeholder="搜索星系名称 / ID 并定位" style="width:100%;margin-bottom:10px"
+          :trigger-on-focus="false" @select="onSearchSelect"
+        >
+          <template #default="{ item }">
+            <div class="search-item"><span>{{ item.name }}</span><span class="muted">#{{ item.entityId }} · {{ item.category }}</span></div>
+          </template>
+        </el-autocomplete>
+        <el-input v-model="filterText" size="small" clearable placeholder="树内过滤" style="margin-bottom:10px" />
         <el-tree
           ref="treeRef" :data="treeData" :props="treeProps" node-key="key"
           :filter-node-method="filterNode" :default-expanded-keys="defaultExpanded"
@@ -55,44 +64,54 @@
         <DetailPanel
           :selected="selected" :detail="detail"
           :region-name="regionName(selected?.regionId)" :constellation-name="constellationName(selected?.constellationId)"
-          :route-from="routeFrom" v-model:route-to="routeTo" :routing="routing"
+          :route-from="String(selected?.id || '')" v-model:route-to="routeTo" :routing="routing"
           :route-result="routeResult" :route-searched="routeSearched" :route-names="routeNames"
-          @jump="jumpTo" @plan="planRoute"
+          @jump="jumpTo" @plan="planFromDetail"
         />
       </div>
     </div>
 
-    <!-- 可视化视图：地图为主，详情浮层 -->
+    <!-- 可视化视图：地图为主 -->
     <div v-else class="map-stage" :class="{ 'is-fullscreen': isFullscreen }">
       <div class="stage-canvas">
         <StarMap2D
           v-if="view === 'force' || view === 'plane'"
-          :nodes="graphNodes" :links="graphLinks"
-          :layout="view === 'force' ? 'force' : 'plane'"
-          :highlight-id="selected?.id || null"
-          @node-click="onGraphNodeClick"
+          :nodes="graphNodes" :links="graphLinks" :layout="view === 'force' ? 'force' : 'plane'"
+          :highlight-id="selected?.id || null" :route-path="routePath"
+          @node-click="onGraphNodeClick" @link-click="onGraphLinkClick"
         />
         <StarMap3D
           v-else
           :nodes="graphNodes" :links="graphLinks"
-          :highlight-id="selected?.id || null"
+          :highlight-id="selected?.id || null" :route-path="routePath"
           @node-click="onGraphNodeClick"
         />
       </div>
 
       <div class="stage-toolbar glass">
-        <el-select v-model="graphRegionId" size="small" clearable placeholder="全部区域" style="width:150px" @change="onGraphFilter">
+        <el-select v-model="graphRegionId" size="small" placeholder="区域" style="width:150px" @change="onGraphFilter">
           <el-option v-for="r in treeData" :key="r.id" :label="r.name" :value="r.id" />
         </el-select>
         <el-select v-model="graphConstellationId" size="small" clearable placeholder="全部星座" style="width:150px" @change="onGraphFilter">
           <el-option v-for="c in graphConstellations" :key="c.id" :label="c.name" :value="c.id" />
         </el-select>
+        <el-autocomplete v-model="searchText" :fetch-suggestions="searchSystems" size="small" clearable
+          placeholder="搜索星系定位" style="width:180px" :trigger-on-focus="false" @select="onSearchSelect">
+          <template #default="{ item }"><div class="search-item"><span>{{ item.name }}</span><span class="muted">#{{ item.entityId }}</span></div></template>
+        </el-autocomplete>
+        <el-button size="small" type="primary" plain @click="routeDialog = true">交通规划</el-button>
         <span class="stage-count">{{ graphNodes.length }} 星系 · {{ graphLinks.length }} 星门</span>
         <span class="sec-legend">
           <span><i class="legend-dot" :style="{ background: secColor(0.7) }"></i>高安</span>
           <span><i class="legend-dot" :style="{ background: secColor(0.3) }"></i>低安</span>
-          <span><i class="legend-dot" :style="{ background: secColor(0.0) }"></i>00区</span>
+          <span><i class="legend-dot" :style="{ background: secColor(0) }"></i>00区</span>
+          <span v-if="routePath.length"><i class="legend-dot" :style="{ background: '#5eead4' }"></i>航线</span>
         </span>
+      </div>
+
+      <div v-if="routePath.length" class="route-banner glass">
+        <span>航线：{{ routePath.length }} 星系 · {{ routePath.length - 1 }} 次跃迁</span>
+        <el-button size="small" text type="danger" @click="clearRoute">清除</el-button>
       </div>
 
       <button v-if="selected" class="detail-toggle glass" @click="detailCollapsed = !detailCollapsed">
@@ -102,21 +121,66 @@
         <DetailPanel
           :selected="selected" :detail="detail"
           :region-name="regionName(selected?.regionId)" :constellation-name="constellationName(selected?.constellationId)"
-          :route-from="routeFrom" v-model:route-to="routeTo" :routing="routing"
+          :route-from="String(selected?.id || '')" v-model:route-to="routeTo" :routing="routing"
           :route-result="routeResult" :route-searched="routeSearched" :route-names="routeNames"
-          @jump="jumpTo" @plan="planRoute"
+          @jump="jumpTo" @plan="planFromDetail"
         />
       </div>
     </div>
+
+    <!-- 交通规划弹窗 -->
+    <el-dialog v-model="routeDialog" title="交通规划（跨星域）" width="620px" destroy-on-close>
+      <div class="hint" style="margin-bottom:12px">设置起点、终点，可添加多个途径点与规避星系；系统将分段计算最短星门航线并在图上高亮。</div>
+      <el-form label-position="top" size="small">
+        <el-row :gutter="10">
+          <el-col :span="12">
+            <el-form-item label="起点">
+              <el-autocomplete v-model="plan.origin" :fetch-suggestions="searchSystems" placeholder="星系名或ID" style="width:100%" @select="(i:any)=>plan.origin=String(i.entityId)">
+                <template #default="{ item }"><div class="search-item"><span>{{ item.name }}</span><span class="muted">#{{ item.entityId }}</span></div></template>
+              </el-autocomplete>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="终点">
+              <el-autocomplete v-model="plan.destination" :fetch-suggestions="searchSystems" placeholder="星系名或ID" style="width:100%" @select="(i:any)=>plan.destination=String(i.entityId)">
+                <template #default="{ item }"><div class="search-item"><span>{{ item.name }}</span><span class="muted">#{{ item.entityId }}</span></div></template>
+              </el-autocomplete>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item label="途径点（按顺序，可选）">
+          <div v-for="(v, i) in plan.via" :key="i" class="dynamic-row">
+            <el-autocomplete v-model="plan.via[i]" :fetch-suggestions="searchSystems" placeholder="星系名或ID" style="flex:1" @select="(item:any)=>plan.via[i]=String(item.entityId)">
+              <template #default="{ item }"><div class="search-item"><span>{{ item.name }}</span><span class="muted">#{{ item.entityId }}</span></div></template>
+            </el-autocomplete>
+            <el-button size="small" text type="danger" @click="plan.via.splice(i,1)">移除</el-button>
+          </div>
+          <el-button size="small" text type="primary" @click="plan.via.push('')">+ 添加途径点</el-button>
+        </el-form-item>
+        <el-form-item label="规避星系（可选）">
+          <div v-for="(a, i) in plan.avoid" :key="i" class="dynamic-row">
+            <el-autocomplete v-model="plan.avoid[i]" :fetch-suggestions="searchSystems" placeholder="星系名或ID" style="flex:1" @select="(item:any)=>plan.avoid[i]=String(item.entityId)">
+              <template #default="{ item }"><div class="search-item"><span>{{ item.name }}</span><span class="muted">#{{ item.entityId }}</span></div></template>
+            </el-autocomplete>
+            <el-button size="small" text type="danger" @click="plan.avoid.splice(i,1)">移除</el-button>
+          </div>
+          <el-button size="small" text type="primary" @click="plan.avoid.push('')">+ 添加规避点</el-button>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button size="small" @click="routeDialog = false">取消</el-button>
+        <el-button size="small" type="primary" :loading="planning" @click="submitPlan">规划并高亮</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { FullScreen, Refresh } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { universeApi } from '../api';
-import { MAP_THEME, secColorHex } from '../starmap/theme';
+import { secColorHex } from '../starmap/theme';
 import StarMap2D from '../components/StarMap2D.vue';
 import StarMap3D from '../components/StarMap3D.vue';
 import DetailPanel from '../components/MapDetailPanel.vue';
@@ -133,9 +197,11 @@ const loadingGraph = ref(false);
 const loading = ref(false);
 const syncing = ref(false);
 const routing = ref(false);
+const planning = ref(false);
 const stats = ref<any>({ names: 0, systems: 0, stargates: 0 });
 const treeData = ref<any[]>([]);
 const filterText = ref('');
+const searchText = ref('');
 const treeRef = ref<any>(null);
 const defaultExpanded = ref<string[]>([]);
 const selected = ref<any>(null);
@@ -145,6 +211,9 @@ const routeTo = ref('');
 const routeResult = ref<number[]>([]);
 const routeNames = ref<Record<number, string>>({});
 const routeSearched = ref(false);
+const routePath = ref<number[]>([]);
+const routeDialog = ref(false);
+const plan = reactive<{ origin: string; destination: string; via: string[]; avoid: string[] }>({ origin: '', destination: '', via: [], avoid: [] });
 const treeProps = { children: 'children', label: 'name' };
 
 watch(filterText, (v) => treeRef.value?.filter(v));
@@ -163,7 +232,6 @@ const matchedCount = computed(() => {
   }
   return n;
 });
-
 const graphConstellations = computed(() => {
   const regions = graphRegionId.value ? treeData.value.filter((r) => r.id === graphRegionId.value) : treeData.value;
   return regions.flatMap((r) => r.children.map((c: any) => ({ id: c.id, name: c.name })));
@@ -180,23 +248,49 @@ async function toggleFullscreen() {
   else await root.value?.requestFullscreen?.();
 }
 
-function onGraphFilter() { graphConstellationId.value = null; loadGraph(); }
-async function loadGraph() {
+async function searchSystems(q: string, cb: (items: any[]) => void) {
+  if (!q || q.length < 1) return cb([]);
+  try {
+    const res: any = await universeApi.search(q);
+    cb((res || []).filter((n: any) => n.category === 'system').map((n: any) => ({ ...n, value: n.name })));
+  } catch { cb([]); }
+}
+async function onSearchSelect(item: any) {
+  const id = Number(item.entityId);
+  if (!id) return;
+  searchText.value = item.name;
+  // 单星系视图：以该星系为中心加载图并定位详情
+  routePath.value = [];
+  if (view.value !== 'tree') {
+    await loadGraph({ systemIds: [id] });
+  }
+  await jumpTo(id);
+}
+
+function onGraphFilter() {
+  graphConstellationId.value = null;
+  routePath.value = [];
+  loadGraph();
+}
+async function loadGraph(extra?: { systemIds?: number[] }) {
   if (view.value === 'tree') return;
   loadingGraph.value = true;
   try {
     const res: any = await universeApi.graph({
-      regionId: graphRegionId.value || undefined,
-      constellationId: graphConstellationId.value || undefined,
+      regionId: extra?.systemIds?.length ? undefined : (graphRegionId.value || undefined),
+      constellationId: extra?.systemIds?.length ? undefined : (graphConstellationId.value || undefined),
+      systemIds: extra?.systemIds,
     });
     graphNodes.value = res.nodes || [];
     graphLinks.value = res.links || [];
+    if (res.truncated) ElMessage.warning(`区域过多，已限制显示 ${res.nodes.length} 个星系，请使用交通规划查看跨星域航线`);
   } catch {
     graphNodes.value = [];
     graphLinks.value = [];
   } finally { loadingGraph.value = false; }
 }
 async function onGraphNodeClick(id: number) { await jumpTo(id); }
+async function onGraphLinkClick(targetId: number) { await jumpTo(targetId); }
 
 async function loadAll() {
   loading.value = true;
@@ -217,7 +311,6 @@ async function loadAll() {
     // 拦截器已提示
   } finally { loading.value = false; }
 }
-
 async function sync() {
   syncing.value = true;
   try {
@@ -250,12 +343,9 @@ async function loadDetail(id: number) {
   try {
     detail.value = await universeApi.detail(id);
     if (!selected.value || selected.value.id !== id) selected.value = {
-      ...selected.value,
-      id,
-      name: detail.value.name || selected.value?.name,
+      ...selected.value, id, name: detail.value.name || selected.value?.name,
       security: detail.value.security ?? selected.value?.security ?? 0,
-      regionId: detail.value.regionId,
-      constellationId: detail.value.constellationId,
+      regionId: detail.value.regionId, constellationId: detail.value.constellationId,
       sovereignty: detail.value.sovereignty || selected.value?.sovereignty,
     };
   } catch { detail.value = null; }
@@ -280,13 +370,52 @@ async function jumpTo(id: number) {
       if (node.parent?.parent) node.parent.parent.expanded = true;
     }
   }
-  selected.value = { id, name: routeNames.value[id] || systemName(id), security: 0, regionId: null, constellationId: null };
+  selected.value = { id, name: routeNames.value[id] || systemName(id), security: graphNodes.value.find((n: any) => n.id === id)?.security ?? 0, regionId: null, constellationId: null };
   detailCollapsed.value = false;
   await loadDetail(id);
 }
 
+async function planFromDetail() {
+  const from = selected.value?.id;
+  const to = Number(routeTo.value);
+  if (!from || !to) { ElMessage.warning('请先选择起点星系并填写终点 ID'); return; }
+  plan.origin = String(from);
+  plan.destination = routeTo.value;
+  routeDialog.value = true;
+}
+async function submitPlan() {
+  const origin = Number(/^\d+$/.test(plan.origin) ? plan.origin : (searchText.value || 0));
+  const destination = Number(/^\d+$/.test(plan.destination) ? plan.destination : 0);
+  const via = plan.via.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0);
+  const avoid = plan.avoid.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0);
+  if (!origin || !destination) { ElMessage.warning('请填写有效的起点与终点星系 ID'); return; }
+  planning.value = true;
+  try {
+    const res: any = await universeApi.planRoute({ origin, destination, via, avoid });
+    if (res.error || !res.path?.length) { ElMessage.error(res.error || '未找到航线'); return; }
+    routeResult.value = res.path;
+    routeNames.value = res.names || {};
+    routePath.value = res.path;
+    routeSearched.value = true;
+    routeDialog.value = false;
+    await loadGraph({ systemIds: res.path });
+    if (res.path.length) {
+      selected.value = { id: res.path[0], name: routeNames.value[res.path[0]] || `#${res.path[0]}`, security: 0 };
+      await loadDetail(res.path[0]);
+    }
+    ElMessage.success(`航线计算完成：${res.path.length} 星系 / ${res.path.length - 1} 次跃迁`);
+  } catch {
+    // 拦截器已提示
+  } finally { planning.value = false; }
+}
+function clearRoute() {
+  routePath.value = [];
+  routeResult.value = [];
+  routeSearched.value = false;
+  loadGraph();
+}
+
 function secColor(sec: number) { return secColorHex(sec); }
-function secTagType(sec: number) { return sec >= 0.5 ? 'success' : sec >= 0.1 ? 'warning' : 'danger'; }
 function regionName(id: number) { return treeData.value.find((x) => x.id === id)?.name || String(id || '—'); }
 function constellationName(id: number) {
   for (const r of treeData.value) { const c = r.children.find((x: any) => x.id === id); if (c) return c.name; }
@@ -316,11 +445,10 @@ async function planRoute() {
 .map-view { --accent: #5eead4; --panel: #0a1226; --border: #1b2740; }
 .toolbar { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:16px; }
 .toolbar-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
-.page-title { font-size:19px; font-weight:600; color:#eef2ff; letter-spacing:.3px; }
+.page-title { font-size:19px; font-weight:600; color:#eef2ff; }
 .page-sub { font-size:12px; color:#7d89a8; margin-top:6px; }
 .stat-row { margin-bottom:16px; }
-.stat-card { background:linear-gradient(135deg,#0c1530,#091125); border:1px solid var(--border); border-radius:12px; padding:14px 16px; position:relative; overflow:hidden; }
-.stat-card::after { content:''; position:absolute; right:-20px; top:-20px; width:80px; height:80px; background:radial-gradient(circle,rgba(94,234,212,.16),transparent 70%); }
+.stat-card { background:linear-gradient(135deg,#0c1530,#091125); border:1px solid var(--border); border-radius:12px; padding:14px 16px; }
 .stat-num { font-size:23px; font-weight:700; color:var(--accent); }
 .stat-label { font-size:12px; color:#7d89a8; margin-top:4px; }
 .panel { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:16px; }
@@ -329,8 +457,9 @@ async function planRoute() {
 .detail-col { flex:1; min-width:0; }
 .panel-header { margin-bottom:12px; }
 .panel-title { font-size:14px; font-weight:600; color:#c6cfe8; margin-bottom:6px; }
-.hint { font-size:12px; color:#7d89a8; }
+.hint { font-size:12px; color:#7d89a8; line-height:1.6; }
 .muted { color:#7d89a8; font-size:11px; }
+.search-item { display:flex; justify-content:space-between; gap:12px; }
 .dark-tree { --el-tree-node-hover-bg-color:#162746; --el-tree-text-color:#c6cfe8; background:transparent; }
 .tree-node { display:flex; align-items:center; gap:6px; width:100%; font-size:12px; }
 .sec-dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; box-shadow:0 0 6px currentColor; }
@@ -340,19 +469,19 @@ async function planRoute() {
 .node-sec { font-size:11px; }
 .node-sov { font-size:10px; color:#9aa8cc; background:#16203c; border-radius:4px; padding:1px 5px; }
 .node-gates { font-size:10px; color:#fbbf24; }
-
-/* 可视化舞台：地图为主 */
 .map-stage { position:relative; width:100%; height:calc(100vh - 250px); min-height:560px; border:1px solid var(--border); border-radius:14px; overflow:hidden; background:#050914; }
 .map-stage.is-fullscreen { height:100vh; border-radius:0; border:none; }
 .stage-canvas { position:absolute; inset:0; }
-.stage-toolbar { position:absolute; top:14px; left:14px; z-index:10; display:flex; align-items:center; gap:10px; padding:8px 12px; border-radius:10px; }
+.stage-toolbar { position:absolute; top:14px; left:14px; z-index:10; display:flex; align-items:center; gap:8px; padding:8px 12px; border-radius:10px; flex-wrap:wrap; max-width:calc(100% - 28px); }
 .stage-count { font-size:12px; color:#c6cfe8; white-space:nowrap; }
-.sec-legend { display:flex; gap:12px; font-size:11px; color:#7d89a8; border-left:1px solid var(--border); padding-left:12px; }
+.sec-legend { display:flex; gap:10px; font-size:11px; color:#7d89a8; border-left:1px solid var(--border); padding-left:10px; }
 .sec-legend span { display:flex; align-items:center; gap:4px; }
 .legend-dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
-.glass { background:rgba(10,18,38,.82); border:1px solid var(--border); backdrop-filter:blur(10px); }
+.glass { background:rgba(10,18,38,.86); border:1px solid var(--border); backdrop-filter:blur(10px); }
+.route-banner { position:absolute; top:64px; left:14px; z-index:10; display:flex; align-items:center; gap:12px; padding:6px 12px; border-radius:8px; font-size:12px; color:#5eead4; }
 .detail-toggle { position:absolute; top:14px; right:14px; z-index:11; padding:6px 12px; font-size:12px; color:#c6cfe8; cursor:pointer; border-radius:8px; }
 .stage-detail { position:absolute; top:56px; right:14px; bottom:14px; width:360px; z-index:10; border-radius:12px; padding:14px; overflow:auto; transition:transform .25s, opacity .25s; }
 .stage-detail.collapsed { transform:translateX(380px); opacity:0; pointer-events:none; }
+.dynamic-row { display:flex; align-items:center; gap:6px; margin-bottom:6px; }
 @media (max-width:1100px) { .tree-layout { flex-direction:column; } .tree-col { width:100%; border-right:none; padding-right:0; } .stage-detail { width:300px; } }
 </style>
