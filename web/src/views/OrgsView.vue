@@ -219,9 +219,8 @@ async function loadMyOrgs() {
 }
 
 async function loadTree() {
-  // 与列表口径保持一致：展示全部组织（含未绑定/未管理、由联盟同步自动登记的军团），
-  // 而非仅 isManaged 的组织树
-  tree.value = await orgApi.tree(false);
+  // 管理员展示全部组织（含未管理、联盟同步登记的军团）；普通用户后端自动收敛到可见范围
+  tree.value = await orgApi.tree(store.isAdmin ? false : true);
 }
 
 async function loadOrgs() {

@@ -17,6 +17,16 @@ export interface CreateOrgDto {
   notes?: string;
 }
 
+export interface OrgActor {
+  sub: number;
+  role: string;
+}
+
+interface OrgScope {
+  unrestricted: boolean;
+  orgIds: number[];
+}
+
 @Injectable()
 export class OrgsService {
   constructor(
@@ -26,9 +36,65 @@ export class OrgsService {
     private readonly esi: EsiService,
   ) {}
 
-  async list(query: { managedOnly?: boolean; type?: OrgType; search?: string }) {
+  /**
+   * 组织可见范围（与成员模块一致）：
+   * - 管理员（super_admin/admin/officer）：全部组织；
+   * - 普通用户：自身角色所属军团/联盟；完成军团授权的角色额外放开其军团/联盟。
+   * 无可见组织时强制空集，绝不退化为全量。
+   */
+  private async scopeFor(actor: OrgActor): Promise<OrgScope> {
+    if (['super_admin', 'admin', 'officer'].includes(actor.role)) {
+      return { unrestricted: true, orgIds: [] };
+    }
+    const accounts = await this.accounts.find({
+      where: [{ user: { id: actor.sub } }, { platformUser: { id: actor.sub } }],
+    });
+    const ids = new Set<number>();
+    for (const acc of accounts) {
+      const corpAuthed = this.esi.hasCorpAuth(acc.scopes);
+      // 自身角色所属军团/联盟始终可见（组织基础信息）
+      if (acc.corporationId) ids.add(acc.corporationId);
+      if (acc.allianceId) ids.add(acc.allianceId);
+      // 军团授权后，其军团下属军团也应可见（通过联盟归属推断）
+      if (corpAuthed && acc.allianceId) {
+        const childCorps = await this.orgs.find({
+          where: { type: OrgType.CORPORATION, allianceId: acc.allianceId },
+        });
+        childCorps.forEach((c) => ids.add(c.id));
+      }
+    }
+    return { unrestricted: false, orgIds: [...ids] };
+  }
+
+  private applyScope<T>(qb: import('typeorm').SelectQueryBuilder<T>, scope: OrgScope, alias = 'o') {
+    if (scope.unrestricted) return;
+    qb.andWhere(scope.orgIds.length ? `${alias}.id IN (:...visibleOrgIds)` : '1 = 0', {
+      visibleOrgIds: scope.orgIds,
+    });
+  }
+
+  /** 组织树成员范围：管理员全量；普通用户=自身角色 + 军团授权组织的全部成员 */
+  private async membershipScopeFor(actor: OrgActor): Promise<{ unrestricted: boolean; characterIds: number[]; orgIds: number[] }> {
+    if (['super_admin', 'admin', 'officer'].includes(actor.role)) {
+      return { unrestricted: true, characterIds: [], orgIds: [] };
+    }
+    const accounts = await this.accounts.find({
+      where: [{ user: { id: actor.sub } }, { platformUser: { id: actor.sub } }],
+    });
+    const characterIds = accounts.map((a) => a.characterId);
+    const orgIds = new Set<number>();
+    for (const acc of accounts) {
+      if (!this.esi.hasCorpAuth(acc.scopes)) continue;
+      if (acc.corporationId) orgIds.add(acc.corporationId);
+      if (acc.allianceId) orgIds.add(acc.allianceId);
+    }
+    return { unrestricted: false, characterIds, orgIds: [...orgIds] };
+  }
+
+  async list(query: { managedOnly?: boolean; type?: OrgType; search?: string }, actor: OrgActor) {
     const qb = this.orgs.createQueryBuilder('o');
-    if (query.managedOnly) qb.where('o.isManaged = :m', { m: true });
+    this.applyScope(qb, await this.scopeFor(actor));
+    if (query.managedOnly) qb.andWhere('o.isManaged = :m', { m: true });
     if (query.type) qb.andWhere('o.type = :t', { t: query.type });
     if (query.search) {
       qb.andWhere('(o.name LIKE :s OR o.ticker LIKE :s)', { s: `%${query.search}%` });
@@ -128,9 +194,11 @@ export class OrgsService {
     });
   }
 
-  async detail(id: number) {
-    const org = await this.orgs.findOne({ where: { id } });
-    if (!org) throw new NotFoundException('组织不存在');
+  async detail(id: number, actor: OrgActor) {
+    const qb = this.orgs.createQueryBuilder('o').where('o.id = :id', { id });
+    this.applyScope(qb, await this.scopeFor(actor));
+    const org = await qb.getOne();
+    if (!org) throw new NotFoundException('组织不存在或无权访问');
     const roster = await this.memberships.count({ where: { orgId: id, isActive: true } });
     const spAgg = await this.memberships
       .createQueryBuilder('m')
@@ -157,18 +225,36 @@ export class OrgsService {
     return this.orgs.save(this.orgs.merge(org, patch));
   }
 
-  /** 组织树：联盟 → 军团 → 成员（含未挂联盟的独立军团） */
-  async tree(managedOnly = true) {
-    const where = managedOnly ? { isManaged: true } : {};
-    const orgs = await this.withExecutorInfo(await this.withCorpAuth(await this.orgs.find({ where })));
+  /** 组织树：联盟 → 军团 → 成员（含未挂联盟的独立军团）；组织与成员均按可见范围过滤 */
+  async tree(managedOnly = true, actor: OrgActor) {
+    const qb = this.orgs.createQueryBuilder('o');
+    this.applyScope(qb, await this.scopeFor(actor));
+    if (managedOnly) qb.andWhere('o.isManaged = :m', { m: true });
+    const orgs = await this.withExecutorInfo(await this.withCorpAuth(await qb.getMany()));
     const alliances = orgs.filter((o) => o.type === OrgType.ALLIANCE);
     const corps = orgs.filter((o) => o.type === OrgType.CORPORATION);
 
+    // 成员范围：管理员全量；普通用户仅自身角色 + 已军团授权组织的成员（与成员模块一致）
+    const memberScope = await this.membershipScopeFor(actor);
     const getMembers = async (orgId: number) => {
-      const list = await this.memberships.find({
-        where: { orgId, isActive: true },
-        order: { sp: 'DESC' },
+      const qb = this.memberships.createQueryBuilder('m').where('m.orgId = :orgId AND m.isActive = :active', {
+        orgId,
+        active: true,
       });
+      if (!memberScope.unrestricted) {
+        const parts: string[] = [];
+        const params: Record<string, unknown> = {};
+        if (memberScope.characterIds.length) {
+          parts.push('m.characterId IN (:...selfIds)');
+          params.selfIds = memberScope.characterIds;
+        }
+        if (memberScope.orgIds.length) {
+          parts.push('m.orgId IN (:...allowedOrgIds)');
+          params.allowedOrgIds = memberScope.orgIds;
+        }
+        qb.andWhere(parts.length ? `(${parts.join(' OR ')})` : '1 = 0', params);
+      }
+      const list = await qb.orderBy('m.sp', 'DESC').getMany();
       return list.map((m) => ({
         characterId: m.characterId,
         characterName: m.characterName,
