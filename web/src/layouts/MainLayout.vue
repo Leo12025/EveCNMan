@@ -1,20 +1,41 @@
 <template>
-  <div class="layout">
+  <div class="layout" :class="{ collapsed }">
     <aside class="sidebar">
       <div class="logo">
         <div class="logo-icon">E</div>
-        <div>
+        <div v-if="!collapsed">
           <div class="logo-title">eveMan 管理后台</div>
           <div class="logo-sub">多联盟 · 多军团</div>
         </div>
+        <el-button class="collapse-btn" text :aria-label="collapsed ? '展开菜单' : '收起菜单'" @click="toggleCollapsed">
+          <el-icon><component :is="collapsed ? Expand : Fold" /></el-icon>
+        </el-button>
       </div>
+
       <nav class="nav">
-        <router-link v-for="item in menus" :key="item.path" :to="item.path" class="nav-item">
-          <span class="nav-icon">{{ item.icon }}</span>
-          <span>{{ item.title }}</span>
-        </router-link>
+        <div v-for="group in menuGroups" :key="group.title" class="menu-group">
+          <button v-if="!collapsed" class="group-title" type="button" @click="toggleGroup(group.title)">
+            <span>{{ group.title }}</span>
+            <el-icon class="group-arrow" :class="{ open: !isGroupCollapsed(group.title) }"><arrow-down /></el-icon>
+          </button>
+          <template v-if="!collapsed && !isGroupCollapsed(group.title)">
+            <router-link v-for="item in group.items" :key="item.path" :to="item.path" class="nav-item">
+              <el-icon class="nav-icon"><component :is="item.icon" /></el-icon>
+              <span class="nav-text">{{ item.title }}</span>
+            </router-link>
+          </template>
+          <template v-if="collapsed">
+            <router-link v-for="item in group.items" :key="item.path" :to="item.path" class="nav-item nav-item-collapsed" :title="item.title">
+              <el-icon class="nav-icon"><component :is="item.icon" /></el-icon>
+            </router-link>
+          </template>
+        </div>
       </nav>
-      <div class="sidebar-footer">ESI · 国服</div>
+
+      <div class="sidebar-footer">
+        <span class="status-dot" :class="esiOk === null ? 'loading' : esiOk ? 'ok' : 'bad'" />
+        <span v-if="!collapsed">{{ esiText }}</span>
+      </div>
     </aside>
 
     <div class="main">
@@ -41,7 +62,9 @@
         </div>
       </header>
       <main class="content">
-        <router-view />
+        <div class="content-inner">
+          <router-view />
+        </div>
       </main>
     </div>
 
@@ -68,42 +91,142 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowDown } from '@element-plus/icons-vue';
+import {
+  ArrowDown,
+  Aim,
+  Avatar,
+  Bell,
+  Box,
+  Briefcase,
+  Collection,
+  Connection,
+  Document,
+  Expand,
+  Files,
+  Fold,
+  Grid,
+  House,
+  Money,
+  Odometer,
+  OfficeBuilding,
+  Operation,
+  Refresh,
+  Setting,
+  Sort,
+  Ticket,
+  Tickets,
+  Tools,
+  TrendCharts,
+  User,
+  UserFilled,
+  Wallet,
+  Warning,
+} from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { useUserStore } from '../stores/user';
-import { authApi } from '../api';
+import { authApi, esiApi } from '../api';
 
 const route = useRoute();
 const router = useRouter();
 const store = useUserStore();
 
-const allMenus = [
-  { path: '/dashboard', title: '总览', icon: '◈', roles: ['super_admin', 'admin', 'member', 'viewer'] },
-  { path: '/orgs', title: '组织架构', icon: '⌘', roles: ['super_admin', 'admin', 'member', 'viewer'] },
-  { path: '/members', title: '成员管理', icon: '☰', roles: ['super_admin', 'admin', 'member', 'viewer'] },
-  { path: '/recruits', title: '入团审核', icon: '✉', roles: ['super_admin', 'admin'] },
-  { path: '/assets', title: '资产管理', icon: '▦', roles: ['super_admin', 'admin', 'member', 'viewer'] },
-  { path: '/blueprints', title: '蓝图库', icon: '✦', roles: ['super_admin', 'admin', 'member', 'viewer'] },
-  { path: '/asset-logs', title: '资产流水', icon: '⇄', roles: ['super_admin', 'admin', 'officer'] },
-  { path: '/structures', title: '建筑管理', icon: '⬢', roles: ['super_admin', 'admin', 'member', 'viewer'] },
-  { path: '/structure-alerts', title: '结构预警', icon: '⚠', roles: ['super_admin', 'admin', 'officer'] },
-  { path: '/wallets', title: '钱包流水', icon: '◧', roles: ['super_admin', 'admin', 'member', 'viewer'] },
-  { path: '/taxes', title: '军税财务', icon: '₡', roles: ['super_admin', 'admin', 'member', 'viewer'] },
-  { path: '/finance', title: '支出审批', icon: '≋', roles: ['super_admin', 'admin', 'officer', 'member'] },
-  { path: '/market', title: '市场挂单', icon: '⇅', roles: ['super_admin', 'admin', 'member', 'viewer'] },
-  { path: '/industry', title: '制造工业', icon: '⚒', roles: ['super_admin', 'admin', 'member', 'viewer'] },
-  { path: '/srp', title: 'SRP 报销', icon: '✚', roles: ['super_admin', 'admin', 'member', 'viewer'] },
-  { path: '/fleets', title: '舰队作战', icon: '⌖', roles: ['super_admin', 'admin', 'member', 'viewer'] },
-  { path: '/diplomacy', title: '外交关系', icon: '⌗', roles: ['super_admin', 'admin', 'member', 'viewer'] },
-  { path: '/notify', title: '通知中心', icon: '☎', roles: ['super_admin', 'admin', 'member', 'viewer'] },
-  { path: '/users', title: '用户管理', icon: '⌾', roles: ['super_admin'] },
-  { path: '/system', title: '系统设置', icon: '⚿', roles: ['super_admin'] },
-  { path: '/settings', title: '个人设置', icon: '⚙', roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
+interface MenuItem {
+  path: string;
+  title: string;
+  icon: any;
+  roles: string[];
+}
+interface MenuGroup {
+  title: string;
+  items: MenuItem[];
+}
+
+const allGroups: MenuGroup[] = [
+  {
+    title: '工作台',
+    items: [
+      { path: '/dashboard', title: '总览', icon: Odometer, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+    ],
+  },
+  {
+    title: '组织与人员',
+    items: [
+      { path: '/orgs', title: '组织架构', icon: OfficeBuilding, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+      { path: '/members', title: '成员管理', icon: User, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+      { path: '/recruits', title: '入团审核', icon: UserFilled, roles: ['super_admin', 'admin'] },
+    ],
+  },
+  {
+    title: '资产与财务',
+    items: [
+      { path: '/assets', title: '资产管理', icon: Box, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+      { path: '/blueprints', title: '蓝图库', icon: Files, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+      { path: '/asset-logs', title: '资产流水', icon: Sort, roles: ['super_admin', 'admin', 'officer'] },
+      { path: '/structures', title: '建筑管理', icon: House, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+      { path: '/structure-alerts', title: '结构预警', icon: Warning, roles: ['super_admin', 'admin', 'officer'] },
+      { path: '/wallets', title: '钱包流水', icon: Wallet, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+      { path: '/taxes', title: '军税财务', icon: Money, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+      { path: '/finance', title: '支出审批', icon: Tickets, roles: ['super_admin', 'admin', 'officer', 'member'] },
+      { path: '/market', title: '市场挂单', icon: TrendCharts, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+      { path: '/industry', title: '制造工业', icon: Tools, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+    ],
+  },
+  {
+    title: '舰队与外交',
+    items: [
+      { path: '/srp', title: 'SRP 报销', icon: Ticket, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+      { path: '/fleets', title: '舰队作战', icon: Aim, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+      { path: '/diplomacy', title: '外交关系', icon: Connection, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+      { path: '/notify', title: '通知中心', icon: Bell, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+    ],
+  },
+  {
+    title: '管理',
+    items: [
+      { path: '/users', title: '用户管理', icon: Avatar, roles: ['super_admin'] },
+      { path: '/system', title: '系统设置', icon: Operation, roles: ['super_admin'] },
+      { path: '/settings', title: '个人设置', icon: Setting, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
+    ],
+  },
 ];
-const menus = computed(() => {
+
+const menuGroups = computed(() => {
   const role = store.user?.role || '';
-  return allMenus.filter((m) => m.roles.includes(role));
+  return allGroups
+    .map((g) => ({ ...g, items: g.items.filter((m) => m.roles.includes(role)) }))
+    .filter((g) => g.items.length > 0);
 });
+
+const collapsed = ref(localStorage.getItem('eveman_sidebar_collapsed') === '1');
+const collapsedGroups = ref<Set<string>>(loadCollapsedGroups());
+const esiOk = ref<boolean | null>(null);
+const esiText = computed(() =>
+  esiOk.value === null ? 'ESI 检测中…' : esiOk.value ? '国服 ESI 正常' : '国服 ESI 异常',
+);
+
+function loadCollapsedGroups(): Set<string> {
+  try {
+    const raw = localStorage.getItem('eveman_menu_groups_collapsed');
+    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+  } catch {
+    return new Set();
+  }
+}
+function persistCollapsedGroups() {
+  localStorage.setItem('eveman_menu_groups_collapsed', JSON.stringify([...collapsedGroups.value]));
+}
+function isGroupCollapsed(title: string) {
+  return collapsedGroups.value.has(title);
+}
+function toggleGroup(title: string) {
+  if (collapsedGroups.value.has(title)) collapsedGroups.value.delete(title);
+  else collapsedGroups.value.add(title);
+  persistCollapsedGroups();
+}
+function toggleCollapsed() {
+  collapsed.value = !collapsed.value;
+  localStorage.setItem('eveman_sidebar_collapsed', collapsed.value ? '1' : '0');
+}
 
 const displayName = computed(() => {
   const name = store.user?.username || '';
@@ -117,7 +240,6 @@ const roleLabel = computed(() => {
   if (role === 'officer') return '安全员';
   return '成员';
 });
-
 const isEveSession = computed(() => store.user?.kind === 'eve');
 const switchVisible = ref(false);
 const platformPassword = ref('');
@@ -151,6 +273,12 @@ onMounted(async () => {
       store.logout();
     }
   }
+  try {
+    const status = await esiApi.status();
+    esiOk.value = Boolean(status?.players >= 0);
+  } catch {
+    esiOk.value = false;
+  }
 });
 
 function onCommand(cmd: string) {
@@ -170,19 +298,24 @@ function onCommand(cmd: string) {
   height: 100vh;
 }
 .sidebar {
-  width: 220px;
+  width: 250px;
   background: #0d1226;
   border-right: 1px solid #1e2942;
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
+  transition: width 0.2s;
+}
+.layout.collapsed .sidebar {
+  width: 64px;
 }
 .logo {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 18px 16px;
+  padding: 14px 12px;
   border-bottom: 1px solid #1e2942;
+  position: relative;
 }
 .logo-icon {
   width: 36px;
@@ -195,32 +328,77 @@ function onCommand(cmd: string) {
   font-size: 20px;
   font-weight: 700;
   color: #fff;
+  flex-shrink: 0;
 }
 .logo-title {
   font-size: 14px;
   font-weight: 600;
   color: #e8ecf8;
+  white-space: nowrap;
 }
 .logo-sub {
   font-size: 11px;
   color: #5b6780;
+  white-space: nowrap;
+}
+.collapse-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #7d89a8;
+  padding: 4px;
+  height: auto;
+}
+.layout.collapsed .collapse-btn {
+  right: 50%;
+  transform: translate(50%, -50%);
 }
 .nav {
   flex: 1;
-  padding: 12px 8px;
+  padding: 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.menu-group {
+  margin-bottom: 10px;
+}
+.group-title {
+  width: 100%;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px 4px;
+  background: none;
+  border: none;
+  color: #4a5670;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+.group-title:hover {
+  color: #7d89a8;
+}
+.group-arrow {
+  font-size: 12px;
+  transform: rotate(-90deg);
+  transition: transform 0.2s;
+}
+.group-arrow.open {
+  transform: rotate(0);
 }
 .nav-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 9px 12px;
   border-radius: 8px;
   color: #9aa5c1;
   text-decoration: none;
   font-size: 14px;
+  white-space: nowrap;
   transition: all 0.2s;
 }
 .nav-item:hover {
@@ -232,15 +410,56 @@ function onCommand(cmd: string) {
   color: #fff;
   font-weight: 600;
 }
+.nav-item.router-link-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: #7a9cff;
+}
 .nav-icon {
   width: 20px;
-  text-align: center;
+  font-size: 16px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.nav-item-collapsed {
+  justify-content: center;
+  padding: 10px 0;
+}
+.layout.collapsed .nav-item-collapsed.router-link-active::before {
+  top: 4px;
+  bottom: 4px;
 }
 .sidebar-footer {
-  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
   font-size: 11px;
-  color: #4a5670;
+  color: #5b6780;
   border-top: 1px solid #1e2942;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #e8a23d;
+}
+.status-dot.ok {
+  background: #46a758;
+  box-shadow: 0 0 6px #46a758;
+}
+.status-dot.bad {
+  background: #f56c6c;
 }
 .main {
   flex: 1;
@@ -257,6 +476,7 @@ function onCommand(cmd: string) {
   border-bottom: 1px solid #1e2942;
   background: rgba(13, 18, 38, 0.8);
   backdrop-filter: blur(8px);
+  flex-shrink: 0;
 }
 .header-title {
   font-size: 16px;
@@ -285,6 +505,10 @@ function onCommand(cmd: string) {
   flex: 1;
   overflow: auto;
   padding: 24px;
+}
+.content-inner {
+  max-width: 1280px;
+  margin: 0 auto;
 }
 .switch-tip {
   margin: 0 0 14px;
