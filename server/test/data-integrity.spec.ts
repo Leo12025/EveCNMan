@@ -20,7 +20,7 @@ describe('数据完整性与分页', () => {
       getManyAndCount: jest.fn().mockResolvedValue([[{ id: 1 }], 42]),
     };
     const assets = { createQueryBuilder: jest.fn(() => qb) };
-    const service = new AssetsService(assets as any, {} as any, {} as any);
+    const service = new AssetsService(assets as any, {} as any, {} as any, {} as any, {} as any, {} as any);
 
     const result = await service.blueprints({ page: 2, pageSize: 0 });
     expect(qb.skip).toHaveBeenCalledWith(20);
@@ -102,6 +102,7 @@ describe('数据完整性与分页', () => {
       {} as any,
       { delete: jest.fn().mockResolvedValue({ affected: 1 }) } as any,
       { delete: jest.fn().mockResolvedValue({ affected: 1 }) } as any,
+      {} as any,
       {} as any,
       {} as any,
       {} as any,

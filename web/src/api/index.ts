@@ -91,6 +91,8 @@ export const structureAlertApi = {
 
 export const assetApi = {
   list: (params: any = {}) => client.get('/assets', { params }),
+  my: (params: any = {}) => client.get('/assets/my', { params }),
+  holders: (params: any = {}) => client.get('/assets/holders', { params }),
   summary: (params: any = {}) => client.get('/assets/summary', { params }),
   blueprints: (params: any = {}) => client.get('/assets/blueprints', { params }),
   logs: (params: any = {}) => client.get('/assets/logs', { params }),
@@ -235,6 +237,12 @@ export const visitorApi = {
 export const universeApi = {
   resolve: (ids: number[]) => client.get('/universe/resolve', { params: { ids: ids.join(',') } }),
   search: (q: string, category?: string) => client.get('/universe/search', { params: { q, category } }),
+  types: (params: any = {}) => client.get('/universe/types', { params }),
+  typeDetail: (id: number) => client.get(`/universe/types/${id}`),
+  suggest: (q: string, limit = 10) => client.get('/universe/types/suggest', { params: { q, limit } }),
+  groups: () => client.get('/universe/groups'),
+  categories: () => client.get('/universe/categories'),
+  syncTypes: (force = false) => client.post('/universe/types/sync', undefined, { params: { force }, timeout: 600000 }),
   stats: () => client.get('/universe/stats'),
   sync: () => client.post('/universe/sync', undefined, { timeout: 600000 }),
   topology: () => client.get('/universe/map/topology'),

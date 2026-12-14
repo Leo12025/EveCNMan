@@ -27,7 +27,7 @@ import { Transfer } from '../../diplomacy/transfer.entity';
 import { Notification } from '../../notify/notification.entity';
 import { NotifyConfig } from '../../notify/notify-config.entity';
 import { Structure } from './structure.entity';
-import { UniverseName, UniverseSystem, UniverseStargate } from './universe.entity';
+import { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory } from './universe.entity';
 import { StructureAlert } from '../../structures/structure-alert.entity';
 import { EsiRecord } from './esi-record.entity';
 import { EsiWriteFlag } from './esi-write-flag.entity';
@@ -68,7 +68,7 @@ export { EsiRecord } from './esi-record.entity';
 export { EsiWriteFlag } from './esi-write-flag.entity';
 export { EsiWriteAudit } from './esi-write-audit.entity';
 export { VisitorAlert } from '../../visitor-alerts/visitor-alert.entity';
-export { UniverseName, UniverseSystem, UniverseStargate } from './universe.entity';
+export { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory } from './universe.entity';
 
 export default [
   User,
@@ -107,5 +107,8 @@ export default [
   UniverseName,
   UniverseSystem,
   UniverseStargate,
+  UniverseType,
+  UniverseGroup,
+  UniverseCategory,
   VisitorAlert,
 ];

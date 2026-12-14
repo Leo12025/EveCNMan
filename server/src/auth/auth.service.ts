@@ -420,6 +420,12 @@ export class AuthService {
     return accounts.map((a) => this.toAccountView(a));
   }
 
+  /** 当前身份可见的 EVE 角色 ID：平台账号=名下角色并集，EVE 角色身份=自身 */
+  async visibleCharacterIds(userId: number): Promise<number[]> {
+    const accounts = await this.scopeAccounts(userId);
+    return accounts.map((a) => a.characterId);
+  }
+
   /** 公开注册平台账号：默认 member，保留前缀不可占用 */
   async register(username: string, password: string): Promise<{ token: string; user: any }> {
     const name = normalizeUsername(username);

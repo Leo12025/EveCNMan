@@ -126,6 +126,7 @@ import {
   OfficeBuilding,
   Operation,
   Refresh,
+  Search,
   Setting,
   Sort,
   Ticket,
@@ -175,6 +176,7 @@ const allGroups: MenuGroup[] = [
     title: '资产与财务',
     items: [
       { path: '/assets', title: '资产管理', icon: Box, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+      { path: '/items', title: '物品查询', icon: Search, roles: ['super_admin', 'admin', 'member', 'viewer'] },
       { path: '/blueprints', title: '蓝图库', icon: Files, roles: ['super_admin', 'admin', 'member', 'viewer'] },
       { path: '/asset-logs', title: '资产流水', icon: Sort, roles: ['super_admin', 'admin', 'officer'] },
       { path: '/structures', title: '建筑管理', icon: House, roles: ['super_admin', 'admin', 'member', 'viewer'] },

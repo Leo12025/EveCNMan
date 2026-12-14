@@ -663,6 +663,15 @@ export class EsiService {
   getUniverseType(typeId: number) {
     return this.get<any>(`/universe/types/${typeId}/`);
   }
+  /** 字典同步专用：绕过全局并发闸门，由调用方自行限制并发 */
+  getUniverseTypeDirect(typeId: number) {
+    return this.http
+      .get<any>(this.urlFor(`/universe/types/${typeId}/`), {
+        headers: this.langHeaders(),
+        timeout: 20000,
+      })
+      .then((r) => r.data);
+  }
   getUniverseGroup(groupId: number) {
     return this.get<any>(`/universe/groups/${groupId}/`);
   }

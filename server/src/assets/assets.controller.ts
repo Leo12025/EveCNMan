@@ -3,6 +3,7 @@ import { AssetsService } from './assets.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
+import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
 
 @Controller('assets')
 @UseGuards(JwtAuthGuard)
@@ -11,8 +12,37 @@ export class AssetsController {
 
   /** 资产列表 */
   @Get()
-  list(@Query('ownerType') ownerType?: string, @Query('ownerId') ownerId?: string, @Query('search') search?: string, @Query('page') page = '1', @Query('pageSize') pageSize = '20') {
-    return this.svc.list({ ownerType, ownerId: ownerId ? +ownerId : undefined, search, page: +page, pageSize: +pageSize });
+  list(@Query('ownerType') ownerType?: string, @Query('ownerId') ownerId?: string, @Query('typeId') typeId?: string, @Query('search') search?: string, @Query('page') page = '1', @Query('pageSize') pageSize = '20') {
+    return this.svc.list({ ownerType, ownerId: ownerId ? +ownerId : undefined, typeId: typeId ? +typeId : undefined, search, page: +page, pageSize: +pageSize });
+  }
+
+  /** 个人资产：仅当前身份可见角色，含汇总 */
+  @Get('my')
+  my(
+    @CurrentUser() user: AuthUser,
+    @Query('characterId') characterId?: string,
+    @Query('typeId') typeId?: string,
+    @Query('search') search?: string,
+    @Query('page') page = '1',
+    @Query('pageSize') pageSize = '20',
+  ) {
+    return this.svc.myAssets(user.sub, {
+      characterId: characterId ? +characterId : undefined,
+      typeId: typeId ? +typeId : undefined,
+      search, page: +page, pageSize: +pageSize,
+    });
+  }
+
+  /** 物品持有者明细：个人资产收口到可见角色 */
+  @Get('holders')
+  holders(
+    @CurrentUser() user: AuthUser,
+    @Query('typeId') typeId: string,
+    @Query('ownerType') ownerType?: string,
+    @Query('page') page = '1',
+    @Query('pageSize') pageSize = '20',
+  ) {
+    return this.svc.holders(user.sub, { typeId: +typeId, ownerType, page: +page, pageSize: +pageSize });
   }
 
   /** 资产汇总 */

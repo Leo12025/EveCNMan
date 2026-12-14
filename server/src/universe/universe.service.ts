@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { EsiService } from '../esi/esi.service';
-import { UniverseName, UniverseSystem, UniverseStargate } from '../common/entities';
+import { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory } from '../common/entities';
 
 @Injectable()
 export class UniverseService {
@@ -14,6 +14,9 @@ export class UniverseService {
     @InjectRepository(UniverseName) private readonly names: Repository<UniverseName>,
     @InjectRepository(UniverseSystem) private readonly systems: Repository<UniverseSystem>,
     @InjectRepository(UniverseStargate) private readonly stargates: Repository<UniverseStargate>,
+    @InjectRepository(UniverseType) private readonly types: Repository<UniverseType>,
+    @InjectRepository(UniverseGroup) private readonly groups: Repository<UniverseGroup>,
+    @InjectRepository(UniverseCategory) private readonly categories: Repository<UniverseCategory>,
   ) {}
 
   /** 批量 ID → 名称：优先本地字典，缺失回源 ESI 并落库缓存 */
@@ -170,11 +173,163 @@ export class UniverseService {
     return rows.length;
   }
 
+  /** 同步全部物品类型/分组/类别字典（ESI 公开数据，无需授权）；force=true 时清空重建 */
+  async syncItemTypes(force = false): Promise<{ types: number; groups: number; categories: number }> {
+    if (this.syncing) return { types: 0, groups: 0, categories: 0 };
+    this.syncing = true;
+    try {
+      const [categoryIds, groupIds, typeIds] = await Promise.all([
+        this.esi.getAll<number>('/universe/categories/').catch((e) => {
+          this.logger.warn(`物品类别列表不可用，跳过类别同步: ${(e as Error).message}`);
+          return [] as number[];
+        }),
+        this.esi.getAll<number>('/universe/groups/').catch((e) => {
+          this.logger.warn(`物品分组列表不可用，跳过分组同步: ${(e as Error).message}`);
+          return [] as number[];
+        }),
+        this.esi.getAll<number>('/universe/types/'),
+      ]);
+      if (force) {
+        if (categoryIds.length) await this.categories.clear();
+        if (groupIds.length) await this.groups.clear();
+        if (typeIds.length) await this.types.clear();
+      }
+      const [knownCategories, knownGroups, knownTypes] = await Promise.all([
+        this.categories.find({ select: ['categoryId'] }),
+        this.groups.find({ select: ['groupId'] }),
+        this.types.find({ select: ['typeId'] }),
+      ]);
+      const categorySet = new Set(knownCategories.map((r) => r.categoryId));
+      const groupSet = new Set(knownGroups.map((r) => r.groupId));
+      const typeSet = new Set(knownTypes.map((r) => r.typeId));
+      const syncedAt = new Date();
+      const categoryDetails = await this.fetchAll((id) => this.esi.getUniverseCategory(id), categoryIds.filter((id) => !categorySet.has(id)));
+      const groupDetails = await this.fetchAll((id) => this.esi.getUniverseGroup(id), groupIds.filter((id) => !groupSet.has(id)));
+      const typeDetails = await this.fetchTypeDetails(typeIds.filter((id) => !typeSet.has(id)));
+
+      const categoryRows = categoryDetails.map((c: any) => ({
+        categoryId: c.category_id, name: c.name || `#${c.category_id}`, published: c.published !== false, syncedAt,
+      }));
+      const groupRows = groupDetails.map((g: any) => ({
+        groupId: g.group_id, name: g.name || `#${g.group_id}`, categoryId: g.category_id ?? null, published: g.published !== false, syncedAt,
+      }));
+      const typeRows = typeDetails.map((t: any) => ({
+        typeId: t.type_id, name: t.name || `#${t.type_id}`, groupId: t.group_id ?? null,
+        description: t.description ?? null, volume: t.volume ?? null, mass: t.mass ?? null, radius: t.radius ?? null,
+        published: t.published !== false, marketGroupId: t.market_group_id ?? null, syncedAt,
+      }));
+
+      await this.saveBatch(this.categories, UniverseCategory, categoryRows);
+      await this.saveBatch(this.groups, UniverseGroup, groupRows);
+      await this.saveBatch(this.types, UniverseType, typeRows);
+      this.logger.log(`物品字典同步完成：types=${typeRows.length} groups=${groupRows.length} categories=${categoryRows.length}`);
+      return { types: typeRows.length, groups: groupRows.length, categories: categoryRows.length };
+    } catch (e) {
+      this.logger.error(`同步物品字典失败: ${(e as Error).message}`);
+      throw e;
+    } finally {
+      this.syncing = false;
+    }
+  }
+
+  private async saveBatch<T>(repo: Repository<T>, entity: new () => T, rows: any[]): Promise<void> {
+    for (let i = 0; i < rows.length; i += 500) {
+      await repo.createQueryBuilder().insert().into(entity).values(rows.slice(i, i + 500)).orIgnore().execute();
+    }
+  }
+
+  /** 物品类型分页查询（名称/分组/类别筛选） */
+  async listTypes(query: { q?: string; groupId?: number; categoryId?: number; published?: boolean; page?: number; pageSize?: number }) {
+    const qb = this.types.createQueryBuilder('t')
+      .leftJoin(UniverseGroup, 'g', 'g.groupId = t.groupId')
+      .leftJoin(UniverseCategory, 'c', 'c.categoryId = g.categoryId')
+      .select('t.typeId', 'typeId')
+      .addSelect('t.name', 'name')
+      .addSelect('t.groupId', 'groupId')
+      .addSelect('g.name', 'groupName')
+      .addSelect('c.categoryId', 'categoryId')
+      .addSelect('c.name', 'categoryName')
+      .addSelect('t.volume', 'volume')
+      .addSelect('t.published', 'published')
+      .orderBy('t.typeId', 'ASC');
+    if (query.q) qb.andWhere('lower(t.name) LIKE lower(:kw)', { kw: `%${query.q}%` });
+    if (query.groupId) qb.andWhere('t.groupId = :gid', { gid: query.groupId });
+    if (query.categoryId) qb.andWhere('g.categoryId = :cid', { cid: query.categoryId });
+    if (query.published !== undefined) qb.andWhere('t.published = :pub', { pub: query.published });
+    const total = await qb.clone().getCount();
+    const page = Math.max(1, Number(query.page) || 1);
+    const pageSize = Math.min(200, Math.max(1, Number(query.pageSize) || 20));
+    const rows = await qb.offset((page - 1) * pageSize).limit(pageSize).getRawMany();
+    return {
+      total, page, pageSize,
+      items: rows.map((r) => ({
+        typeId: Number(r.typeId), name: r.name,
+        groupId: r.groupId == null ? null : Number(r.groupId), groupName: r.groupName ?? null,
+        categoryId: r.categoryId == null ? null : Number(r.categoryId), categoryName: r.categoryName ?? null,
+        volume: r.volume == null ? null : Number(r.volume), published: Boolean(r.published),
+      })),
+    };
+  }
+
+  /** 物品名称联想（轻量，供前端远程搜索） */
+  async suggestTypes(q: string, limit = 10) {
+    if (!q) return [];
+    const rows = await this.types.createQueryBuilder('t')
+      .select('t.typeId', 'typeId')
+      .addSelect('t.name', 'name')
+      .addSelect('t.groupId', 'groupId')
+      .where('lower(t.name) LIKE lower(:kw)', { kw: `%${q}%` })
+      .orderBy('LENGTH(t.name)', 'ASC')
+      .addOrderBy('t.typeId', 'ASC')
+      .limit(Math.min(Math.max(limit, 1), 20))
+      .getRawMany();
+    return rows.map((r) => ({ typeId: Number(r.typeId), name: r.name, groupId: r.groupId == null ? null : Number(r.groupId) }));
+  }
+
+  async getType(typeId: number) {
+    const t = await this.types.findOne({ where: { typeId } });
+    if (!t) return null;
+    const group = t.groupId ? await this.groups.findOne({ where: { groupId: t.groupId } }) : null;
+    const category = group?.categoryId ? await this.categories.findOne({ where: { categoryId: group.categoryId } }) : null;
+    return { ...t, groupName: group?.name ?? null, categoryId: category?.categoryId ?? null, categoryName: category?.name ?? null };
+  }
+
+  listGroups() {
+    return this.groups.find({ order: { name: 'ASC' } });
+  }
+
+  listCategories() {
+    return this.categories.find({ order: { name: 'ASC' } });
+  }
+
   async stats() {
-    const [nameCount, systemCount, stargateCount] = await Promise.all([
+    const [nameCount, systemCount, stargateCount, typeCount, groupCount, categoryCount] = await Promise.all([
       this.names.count(), this.systems.count(), this.stargates.count(),
+      this.types.count(), this.groups.count(), this.categories.count(),
     ]);
-    return { names: nameCount, systems: systemCount, stargates: stargateCount };
+    return { names: nameCount, systems: systemCount, stargates: stargateCount, types: typeCount, groups: groupCount, categories: categoryCount };
+  }
+
+  /** 高并发拉取物品类型详情（走 ESI 专用直连通道，不受全局 3 并发闸门限制） */
+  private async fetchTypeDetails(ids: number[]): Promise<any[]> {
+    const out: any[] = [];
+    const queue = [...ids];
+    const concurrency = 20;
+    let done = 0;
+    const worker = async () => {
+      while (queue.length) {
+        const id = queue.shift()!;
+        try {
+          const t = await this.esi.getUniverseTypeDirect(id);
+          if (t?.type_id) out.push(t);
+        } catch {
+          // 失效或未发布 ID 返回 404，跳过即可；后续增量同步会重试
+        }
+        if (++done % 5000 === 0) this.logger.log(`物品类型详情进度 ${done}/${ids.length}`);
+      }
+    };
+    await Promise.all(Array.from({ length: concurrency }, worker));
+    return out;
   }
 
   /** 限并发批量拉取详情，出错的 ID 跳过 */

@@ -74,3 +74,75 @@ export class UniverseStargate {
   @Column({ type: 'varchar', length: 255, nullable: true })
   name: string | null;
 }
+
+/** EVE 物品类型字典：由 /universe/types/ 全量同步，名称跟随 ESI Accept-Language(zh) */
+@Entity('universe_types')
+@Index(['name'])
+@Index(['groupId'])
+export class UniverseType {
+  @PrimaryColumn({ type: 'integer' })
+  typeId: number;
+
+  @Column({ type: 'varchar', length: 255 })
+  name: string;
+
+  @Column({ type: 'integer', nullable: true })
+  groupId: number | null;
+
+  @Column({ type: 'text', nullable: true })
+  description: string | null;
+
+  @Column({ type: 'real', nullable: true })
+  volume: number | null;
+
+  @Column({ type: 'real', nullable: true })
+  mass: number | null;
+
+  @Column({ type: 'real', nullable: true })
+  radius: number | null;
+
+  @Column({ type: 'boolean', default: true })
+  published: boolean;
+
+  @Column({ type: 'integer', nullable: true })
+  marketGroupId: number | null;
+
+  @Column({ type: 'datetime', default: () => 'CURRENT_TIMESTAMP' })
+  syncedAt: Date;
+}
+
+/** EVE 物品分组字典（type 的 group_id） */
+@Entity('universe_groups')
+@Index(['categoryId'])
+export class UniverseGroup {
+  @PrimaryColumn({ type: 'integer' })
+  groupId: number;
+
+  @Column({ type: 'varchar', length: 255 })
+  name: string;
+
+  @Column({ type: 'integer', nullable: true })
+  categoryId: number | null;
+
+  @Column({ type: 'boolean', default: true })
+  published: boolean;
+
+  @Column({ type: 'datetime', default: () => 'CURRENT_TIMESTAMP' })
+  syncedAt: Date;
+}
+
+/** EVE 物品类别字典（group 的 category_id） */
+@Entity('universe_categories')
+export class UniverseCategory {
+  @PrimaryColumn({ type: 'integer' })
+  categoryId: number;
+
+  @Column({ type: 'varchar', length: 255 })
+  name: string;
+
+  @Column({ type: 'boolean', default: true })
+  published: boolean;
+
+  @Column({ type: 'datetime', default: () => 'CURRENT_TIMESTAMP' })
+  syncedAt: Date;
+}

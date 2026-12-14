@@ -29,6 +29,51 @@ export class UniverseController {
     return this.universe.stats();
   }
 
+  @Get('types')
+  types(
+    @Query('q') q: string,
+    @Query('groupId') groupId: string,
+    @Query('categoryId') categoryId: string,
+    @Query('published') published: string,
+    @Query('page') page = '1',
+    @Query('pageSize') pageSize = '20',
+  ) {
+    return this.universe.listTypes({
+      q,
+      groupId: groupId ? +groupId : undefined,
+      categoryId: categoryId ? +categoryId : undefined,
+      published: published === undefined ? undefined : published === 'true',
+      page: +page,
+      pageSize: +pageSize,
+    });
+  }
+
+  @Get('types/suggest')
+  suggest(@Query('q') q: string, @Query('limit') limit = '10') {
+    return this.universe.suggestTypes(q || '', +limit);
+  }
+
+  @Get('types/:id')
+  typeDetail(@Param('id') id: number) {
+    return this.universe.getType(Number(id));
+  }
+
+  @Get('groups')
+  groups() {
+    return this.universe.listGroups();
+  }
+
+  @Get('categories')
+  categories() {
+    return this.universe.listCategories();
+  }
+
+  @Post('types/sync')
+  @Roles('admin')
+  syncTypes(@Query('force') force: string) {
+    return this.universe.syncItemTypes(force === 'true');
+  }
+
   @Post('sync')
   @Roles('admin')
   sync() {

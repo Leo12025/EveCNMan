@@ -5,9 +5,11 @@ import { AssetsController } from './assets.controller';
 import { AssetLog } from './asset-log.entity';
 import { MaterialNeed } from './material-need.entity';
 import { Asset } from '../common/entities/asset.entity';
+import { EveAccount, Organization } from '../common/entities';
+import { AuthModule } from '../auth/auth.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([AssetLog, MaterialNeed, Asset])],
+  imports: [AuthModule, TypeOrmModule.forFeature([AssetLog, MaterialNeed, Asset, EveAccount, Organization])],
   controllers: [AssetsController],
   providers: [AssetsService],
 })
