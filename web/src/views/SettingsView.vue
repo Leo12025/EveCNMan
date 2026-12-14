@@ -1,62 +1,54 @@
 <template>
-  <div>
-    <el-row :gutter="16">
-      <el-col :span="14">
-        <div class="panel">
-          <div class="panel-title">EVE 国服 SSO / ESI 连接</div>
-          <el-descriptions :column="1" border>
-            <el-descriptions-item label="SSO Client">
-              <el-tag :type="ssoConfigured ? 'success' : 'info'" size="small">
-                {{ ssoConfigured ? (cfg.defaultClient ? '已内置官方 ESI 客户端（开箱即用）' : '已配置（真实 ESI 模式）') : '未配置（演示模式）' }}
-              </el-tag>
-              <span v-if="cfg.clientId" class="muted" style="margin-left: 8px">client_id: {{ cfg.clientId }}</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="ESI 数据接口">ali-esi.evepc.163.com（官方已迁移）</el-descriptions-item>
-            <el-descriptions-item label="回调地址">{{ cfg.callbackUrl }}</el-descriptions-item>
-            <el-descriptions-item v-if="ssoConfigured" label="个人授权 Scope（登录/绑定默认）">
-              <el-tag v-for="s in cfg.personalScopes || cfg.scopes" :key="s" size="small" class="scope-tag" type="success" effect="plain">{{ s }}</el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item v-if="ssoConfigured && (cfg.corpScopes || []).length" label="军团授权 Scope（二次授权追加）">
-              <el-tag v-for="s in cfg.corpScopes" :key="s" size="small" class="scope-tag" type="warning" effect="plain">{{ s }}</el-tag>
-            </el-descriptions-item>
-          </el-descriptions>
-
-          <template v-if="ssoConfigured">
-            <div class="bind-box">
-              <div class="bind-actions">
-                <el-button type="primary" @click="openAuthorize">打开 SSO 授权（个人）</el-button>
-                <span class="hint" style="flex: 1; line-height: 2.2">
-                  <template v-if="isPlatform">
-                    平台账号可把多个 EVE 角色绑定到名下，登录后即拥有这些角色权限的<b style="color:#e8a23d">并集</b>；
-                    角色本身仍可独立 SSO 登录。
-                  </template>
-                  <template v-else>
-                    当前为 EVE 角色身份（只拥有该角色自身权限），此处仅用于该角色的重新授权/升级军团授权。
-                  </template>
-                </span>
-              </div>
-              <div class="hint">
-                1. 首次授权前请先访问 <code>login.evepc.163.com/account/logoff</code> 清理网易账号登录缓存；
-                2. 在新窗口用网易账号登录并授权；3. 授权后浏览器停在
-                <code>ali-esi.evepc.163.com/ui/oauth2-redirect.html</code>；4. 复制地址栏完整 URL 粘贴到下方点击「绑定角色」。
-              </div>
-              <div class="bind-row">
-                <el-input v-model="bindUrl" placeholder="粘贴授权完成后地址栏的完整 URL（含 code=...）" clearable />
-                <el-button type="primary" :loading="binding" @click="doBind">绑定角色</el-button>
-              </div>
-            </div>
-          </template>
-          <div v-else class="hint" style="margin-top: 12px">
-            网易官方未开放申请渠道，默认复用官方 ESI 网页自带的 client_id（
-            <code>bc90aa496a404724a93f41b4f4e97761</code>，第三方工具/KB网均用此 ID），可直接绑定角色；
-            若官方后续开放申请，在 <code>server/.env</code> 配置 <code>EVE_SSO_CLIENT_ID</code> / <code>EVE_DEVICE_ID</code> 后重启即可。
+  <div class="settings-page">
+    <!-- 身份概览：我是谁、拥有什么 -->
+    <div class="identity-banner">
+      <div class="identity-main">
+        <el-avatar :size="48" class="identity-avatar">{{ initial }}</el-avatar>
+        <div>
+          <div class="identity-name">{{ displayName }}</div>
+          <div class="identity-meta">
+            <el-tag size="small" :type="isPlatform ? 'warning' : 'info'" effect="plain">
+              {{ isPlatform ? '平台账号' : 'EVE 角色身份' }}
+            </el-tag>
+            <el-tag size="small" type="info" effect="plain">{{ roleLabel }}</el-tag>
           </div>
         </div>
+      </div>
+      <div class="identity-stats">
+        <div class="stat">
+          <div class="stat-value">{{ accounts.length }}</div>
+          <div class="stat-label">EVE 角色</div>
+        </div>
+        <div class="stat">
+          <div class="stat-value">{{ corpAuthedCount }}</div>
+          <div class="stat-label">军团授权</div>
+        </div>
+        <div class="stat">
+          <div class="stat-value" :class="{ danger: expiredCount > 0 }">{{ expiredCount }}</div>
+          <div class="stat-label">Token 过期</div>
+        </div>
+      </div>
+    </div>
 
-        <div v-if="ssoConfigured" class="panel">
-          <div class="panel-title">{{ isPlatform ? '名下 EVE 角色' : '我的 EVE 角色' }}（{{ accounts.length }}）</div>
-          <el-table v-if="accounts.length" :data="accounts" style="width: 100%" :class="'dark-table'">
-            <el-table-column label="角色" min-width="150">
+    <el-tabs v-model="activeTab" class="settings-tabs">
+      <!-- ============ 我的角色 ============ -->
+      <el-tab-pane name="roles">
+        <template #label><span class="tab-label">我的角色</span></template>
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">{{ isPlatform ? '名下 EVE 角色' : '我的 EVE 角色' }}</div>
+              <div class="hint">
+                {{ isPlatform
+                  ? '平台账号聚合名下所有角色的权限（并集）；每个角色仍可独立 SSO 登录。'
+                  : '当前为 EVE 角色身份，仅拥有该角色自身权限。' }}
+              </div>
+            </div>
+            <el-button type="primary" size="small" @click="activeTab = 'bind'">绑定新角色</el-button>
+          </div>
+
+          <el-table v-if="accounts.length" :data="accounts" style="width: 100%" class="dark-table">
+            <el-table-column label="角色" min-width="180">
               <template #default="{ row }">
                 <div class="char-cell">
                   <img v-if="row.avatarUrl" :src="row.avatarUrl" class="avatar" alt="" />
@@ -67,14 +59,14 @@
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="Token" width="80" align="center">
+            <el-table-column label="Token" width="90" align="center">
               <template #default="{ row }">
                 <el-tag :type="row.tokenExpired ? 'danger' : 'success'" size="small" effect="plain">
                   {{ row.tokenExpired ? '过期' : '正常' }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="授权状态" width="168" align="center">
+            <el-table-column label="授权状态" width="170" align="center">
               <template #default="{ row }">
                 <div class="auth-cell">
                   <el-tag size="small" effect="plain" :type="row.auth?.personal ? 'success' : 'info'">
@@ -84,88 +76,163 @@
                     军团{{ row.auth?.corp ? '已授权' : '未授权' }}
                   </el-tag>
                   <el-button v-if="!row.auth?.corp" size="small" text type="warning" @click="corpAuth(row)">
-                    军团授权
+                    升级军团授权
                   </el-button>
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="226" align="center">
+            <el-table-column label="操作" width="240" align="center">
               <template #default="{ row }">
                 <el-button size="small" text type="primary" @click="syncAccount(row)">同步</el-button>
                 <el-button size="small" text type="warning" @click="reauth(row)">
-                  {{ row.auth?.corp ? '重新授权·军团' : '重新授权·个人' }}
+                  {{ row.auth?.corp ? '重新·军团' : '重新·个人' }}
                 </el-button>
                 <el-button size="small" text @click="refreshToken(row)">刷新</el-button>
                 <el-button size="small" text type="danger" @click="unbind(row)">解绑</el-button>
               </template>
             </el-table-column>
           </el-table>
-          <el-empty
-            v-else
-            :description="isPlatform ? '暂无名下角色，用上方「个人授权」为角色授权并粘贴 URL 即可绑定到本平台账号' : '暂无角色，请用「打开 SSO 授权」完成首次角色登录绑定'"
-            :image-size="60"
-          />
+          <el-empty v-else description="暂无 EVE 角色" :image-size="70">
+            <el-button type="primary" size="small" @click="activeTab = 'bind'">去绑定角色</el-button>
+          </el-empty>
         </div>
+      </el-tab-pane>
 
+      <!-- ============ 绑定与授权 ============ -->
+      <el-tab-pane name="bind">
+        <template #label><span class="tab-label">绑定与授权</span></template>
         <div class="panel">
-          <div class="panel-title">演示数据管理</div>
-          <div class="hint" style="margin-bottom: 8px">
-            绑定真实角色后，各页面数据来自真实 ESI；未绑定时可先导入演示数据体验完整功能。
+          <div class="step-head">
+            <span class="step"><i>1</i> 选择权限范围</span>
+            <span class="step-arrow">→</span>
+            <span class="step"><i>2</i> 打开授权页</span>
+            <span class="step-arrow">→</span>
+            <span class="step"><i>3</i> 粘贴回调完成绑定</span>
           </div>
-          <el-button type="primary" plain @click="seedDemo" :loading="seeding">
-            {{ demoSeeded ? '重新导入演示数据' : '导入演示数据' }}
-          </el-button>
-          <el-button type="danger" plain @click="clearDemo" :loading="clearing">清空示例数据</el-button>
-          <div class="hint" style="margin-top: 8px">
-            未配置真实 SSO 时，点击导入即可生成 2 个联盟、4 个军团的完整演示数据（成员 / 资产 / 税收）。
+
+          <!-- 步骤 1：权限模板 + scope 勾选 -->
+          <div class="step-block">
+            <div class="step-title">1 · 选择权限范围</div>
+            <div class="hint">
+              参考云平台 RAM 的「系统策略 + 自定义策略」：先选模板，再按需勾选。高风险权限已标注，建议遵循最小权限原则。
+            </div>
+            <div class="tpl-row">
+              <span class="tpl-label">权限模板</span>
+              <el-select v-model="selectedTemplate" size="small" style="width: 170px" @change="applyTemplate">
+                <el-option v-for="t in scopeTemplates" :key="t.id" :label="t.name" :value="t.id" />
+              </el-select>
+              <span class="hint">{{ currentTemplateDesc }}</span>
+            </div>
+            <div class="scope-summary">
+              已选 <b>{{ selectedScopes.length }}</b> 项权限
+              <span v-if="highRiskCount" class="high-risk">其中高风险 {{ highRiskCount }} 项，请确认必要</span>
+            </div>
+            <div class="scope-groups">
+              <div v-for="(items, category) in groupedScopes" :key="category" class="scope-group">
+                <div class="scope-group-title">{{ categoryLabel(category) }}（{{ items.length }}）</div>
+                <el-checkbox
+                  v-for="s in items"
+                  :key="s.id"
+                  v-model="selectedScopes"
+                  :value="s.id"
+                  class="scope-check"
+                >
+                  <span class="scope-name">{{ s.label }}</span>
+                  <el-tag :type="riskType(s.risk)" size="small" effect="plain" class="risk-tag">
+                    {{ riskLabel(s.risk) }}风险
+                  </el-tag>
+                  <span class="scope-desc">{{ s.description }}</span>
+                </el-checkbox>
+              </div>
+            </div>
+          </div>
+
+          <!-- 步骤 2 + 3：授权与绑定 -->
+          <div class="step-block">
+            <div class="step-title">2 · 打开授权页面</div>
+            <div class="bind-row">
+              <el-button type="primary" :loading="scopeLinkLoading" @click="openCustomAuthorize">
+                生成授权链接并打开
+              </el-button>
+              <span class="hint">授权完成后浏览器会停在 oauth2-redirect 页面，复制地址栏完整 URL 填入下方。</span>
+            </div>
+
+            <div class="step-title step-title-gap">3 · 粘贴回调 URL 完成绑定</div>
+            <div class="bind-row">
+              <el-input v-model="bindUrl" placeholder="粘贴授权完成后地址栏的完整 URL（含 code=...）" clearable />
+              <el-button type="primary" :loading="binding" @click="doBind">绑定角色</el-button>
+            </div>
+          </div>
+
+          <el-collapse class="sso-help">
+            <el-collapse-item title="国服 SSO 授权说明（首次使用必读）" name="sso">
+              <div class="hint">
+                1. 首次授权前先访问 <code>login.evepc.163.com/account/logoff</code> 清理网易账号登录缓存；<br />
+                2. 在弹窗中用网易账号登录并确认授权；<br />
+                3. 授权后浏览器停在 <code>ali-esi.evepc.163.com/ui/oauth2-redirect.html</code>；<br />
+                4. 复制地址栏完整 URL 粘贴到步骤 3，授权码有效期很短，请尽快提交。
+              </div>
+            </el-collapse-item>
+          </el-collapse>
+
+          <div v-if="!ssoConfigured" class="hint hint-box">
+            当前为演示模式：网易官方未开放 client_id 申请，系统默认复用官方 ESI 网页自带 client_id
+            (<code>bc90aa496a404724a93f41b4f4e97761</code>)，可直接绑定角色。
           </div>
         </div>
-      </el-col>
+      </el-tab-pane>
 
-      <el-col :span="10">
-        <div class="panel">
-          <div class="panel-title">国服服务器状态</div>
-          <div v-if="serverStatus" class="status-row">
-            <div class="status-item">
-              <div class="status-value">{{ serverStatus.players }}</div>
-              <div class="status-label">在线玩家</div>
+      <!-- ============ 说明 ============ -->
+      <el-tab-pane name="help">
+        <template #label><span class="tab-label">说明</span></template>
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <div class="panel">
+              <div class="panel-title">平台角色权限</div>
+              <el-table :data="roleDesc" size="small" style="width: 100%" class="dark-table">
+                <el-table-column prop="role" label="角色" width="120" />
+                <el-table-column prop="desc" label="权限范围" />
+              </el-table>
             </div>
-            <div class="status-item">
-              <div class="status-value">{{ serverStatus.server_version }}</div>
-              <div class="status-label">服务器版本</div>
+            <div class="panel">
+              <div class="panel-title">连接状态</div>
+              <div class="hint">
+                SSO：<b :class="ssoConfigured ? 'ok' : 'muted'">{{ ssoConfigured ? '已连接国服 ESI' : '演示模式' }}</b>
+                <span v-if="ssoConfigured && cfg.clientId" class="muted">（client_id: {{ cfg.clientId }}）</span><br />
+                回调地址：{{ cfg.callbackUrl || '—' }}
+              </div>
             </div>
-            <div class="status-item">
-              <div class="status-value">{{ serverStatus.vip }}</div>
-              <div class="status-label">VIP 在线</div>
+          </el-col>
+          <el-col :span="12">
+            <div class="panel">
+              <div class="panel-title">授权类型</div>
+              <div class="hint">
+                <b>个人授权</b>：角色级数据（钱包、技能、资产、市场等），登录/绑定默认请求。<br />
+                <b>军团授权</b>：在个人授权基础上追加军团管理数据（成员、资产、钱包、建筑等），需角色具备军团总监/CEO 等职位。
+              </div>
             </div>
-          </div>
-          <div v-else class="hint">加载中...</div>
-        </div>
-
-        <div class="panel">
-          <div class="panel-title">同步日志</div>
-          <el-timeline>
-            <el-timeline-item
-              v-for="log in logs"
-              :key="log.id"
-              :type="log.status === 'success' ? 'success' : 'danger'"
-              :timestamp="fmtDateTime(log.createdAt)"
-            >
-              {{ log.source }} #{{ log.entityId }} — {{ log.message }}
-            </el-timeline-item>
-          </el-timeline>
-          <el-empty v-if="!logs.length" description="暂无同步记录" :image-size="60" />
-        </div>
-
-        <div class="panel">
-          <div class="panel-title">权限说明</div>
-          <el-table :data="roleDesc" size="small" style="width: 100%" :class="'dark-table'">
-            <el-table-column prop="role" label="角色" width="110" />
-            <el-table-column prop="desc" label="权限" />
-          </el-table>
-        </div>
-      </el-col>
-    </el-row>
+            <div class="panel">
+              <div class="panel-title">国服服务器状态</div>
+              <div v-if="serverStatus" class="status-row">
+                <div class="status-item">
+                  <div class="status-value">{{ serverStatus.players }}</div>
+                  <div class="status-label">在线玩家</div>
+                </div>
+                <div class="status-item">
+                  <div class="status-value">{{ serverStatus.server_version }}</div>
+                  <div class="status-label">服务器版本</div>
+                </div>
+                <div class="status-item">
+                  <div class="status-value">{{ serverStatus.vip }}</div>
+                  <div class="status-label">VIP 在线</div>
+                </div>
+              </div>
+              <div v-else class="hint">加载中...</div>
+            </div>
+          </el-col>
+        </el-row>
+      </el-tab-pane>
+    </el-tabs>
   </div>
 </template>
 
@@ -173,16 +240,10 @@
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { authApi, esiApi, configApi } from '../api';
-import { fmtDateTime } from '../utils/format';
 import { useUserStore } from '../stores/user';
 
 const store = useUserStore();
-/** 身份主体：平台账号=true（密码登录，名下多角色并集）；EVE 角色身份=false */
-const isPlatform = computed(() => store.user?.kind === 'platform');
-const logs = ref<any[]>([]);
-const demoSeeded = ref(false);
-const seeding = ref(false);
-const clearing = ref(false);
+const activeTab = ref('roles');
 const binding = ref(false);
 const ssoConfigured = ref(false);
 const bindUrl = ref('');
@@ -190,21 +251,102 @@ const accounts = ref<any[]>([]);
 const serverStatus = ref<any>(null);
 const cfg = ref<any>({});
 
+/** 身份主体：平台账号=true（密码登录，名下多角色并集）；EVE 角色身份=false */
+const isPlatform = computed(() => store.user?.kind === 'platform');
+const displayName = computed(() => (store.user?.username || '').replace(/^eve:/, '') || '未登录');
+const initial = computed(() => displayName.value.slice(0, 1).toUpperCase());
+const roleLabel = computed(() => {
+  const labels: Record<string, string> = {
+    super_admin: '超级管理员', admin: '管理员', officer: '管理协作', member: '普通成员', viewer: '只读访客',
+  };
+  return labels[store.user?.role || ''] || store.user?.role || '—';
+});
+const corpAuthedCount = computed(() => accounts.value.filter((a) => a.auth?.corp).length);
+const expiredCount = computed(() => accounts.value.filter((a) => a.tokenExpired).length);
+
+/** scope 权限管理：系统策略模板 + 自定义勾选（参考云平台 RAM） */
+const scopeCatalog = ref<any>({ scopes: [], templates: [], categoryLabels: {} });
+const selectedTemplate = ref('personal');
+const selectedScopes = ref<string[]>([]);
+const scopeLinkLoading = ref(false);
+const scopeTemplates = computed(() => scopeCatalog.value.templates || []);
+const currentTemplateDesc = computed(
+  () => scopeTemplates.value.find((t: any) => t.id === selectedTemplate.value)?.description || '',
+);
+const groupedScopes = computed(() => {
+  const groups: Record<string, any[]> = {};
+  for (const s of scopeCatalog.value.scopes || []) {
+    (groups[s.category] ||= []).push(s);
+  }
+  return groups;
+});
+const highRiskCount = computed(() =>
+  selectedScopes.value.filter((id) => scopeCatalog.value.scopes?.find((s: any) => s.id === id)?.risk === 'high').length,
+);
+function categoryLabel(c: string) {
+  return scopeCatalog.value.categoryLabels?.[c] || c;
+}
+function riskType(risk: string) {
+  return risk === 'high' ? 'danger' : risk === 'medium' ? 'warning' : 'success';
+}
+function riskLabel(risk: string) {
+  return risk === 'high' ? '高' : risk === 'medium' ? '中' : '低';
+}
+function applyTemplate(id: string) {
+  const t = scopeTemplates.value.find((x: any) => x.id === id);
+  selectedScopes.value = t ? [...t.scopes] : [];
+}
+async function loadScopeCatalog() {
+  try {
+    scopeCatalog.value = await authApi.scopes();
+    selectedTemplate.value = scopeTemplates.value.some((t: any) => t.id === 'personal') ? 'personal' : 'readonly';
+    applyTemplate(selectedTemplate.value);
+  } catch {
+    scopeCatalog.value = { scopes: [], templates: [], categoryLabels: {} };
+  }
+}
+/** 用勾选的 scope 生成授权链接（先同步开窗避免被浏览器拦截） */
+async function openCustomAuthorize() {
+  if (!selectedScopes.value.length) {
+    ElMessage.warning('请至少勾选一个权限');
+    return;
+  }
+  const win = window.open('about:blank', '_blank', 'noopener=no');
+  if (!win) {
+    ElMessage.warning('弹窗被浏览器拦截，请允许本站弹出新窗口后重试');
+    return;
+  }
+  scopeLinkLoading.value = true;
+  try {
+    const { url } = await authApi.authorizeUrl({
+      scope: 'personal',
+      scopes: selectedScopes.value,
+      state: 'custom',
+    });
+    win.location.href = url;
+    ElMessage.info('已打开授权页面，授权完成后请复制地址栏 URL 粘贴到步骤 3');
+  } catch (e: any) {
+    win.close();
+    ElMessage.error(e?.response?.data?.message || e?.message || '生成授权链接失败');
+  } finally {
+    scopeLinkLoading.value = false;
+  }
+}
+
 const roleDesc = [
-  { role: 'super_admin', desc: '全部权限，含组织管理、数据导入' },
+  { role: 'super_admin', desc: '全部权限；系统设置、用户管理仅此角色可见' },
   { role: 'admin', desc: '组织/成员/税务管理，数据同步' },
+  { role: 'officer', desc: '资产流水、结构预警、财务审批等协作管理' },
   { role: 'member', desc: '查看仪表盘、成员、资产、税收' },
   { role: 'viewer', desc: '只读浏览' },
 ];
 
 onMounted(async () => {
-  const [logsRes, c] = await Promise.all([esiApi.logs(), configApi.get()]);
-  logs.value = logsRes;
-  cfg.value = c;
-  ssoConfigured.value = c.ssoConfigured;
-  demoSeeded.value = logsRes.some((l) => l.source === 'corporation');
+  cfg.value = await configApi.get();
+  ssoConfigured.value = cfg.value.ssoConfigured;
   loadAccounts();
   loadStatus();
+  loadScopeCatalog();
 });
 
 async function loadAccounts() {
@@ -223,23 +365,6 @@ async function loadStatus() {
   }
 }
 
-/** 弹窗打开个人授权页（先同步开窗避免被浏览器拦截，授权完成后回填下方输入框） */
-async function openAuthorize() {
-  const win = window.open('about:blank', '_blank', 'noopener=no');
-  if (!win) {
-    ElMessage.warning('弹窗被浏览器拦截，请允许本站弹出新窗口后重试');
-    return;
-  }
-  try {
-    const { url } = await authApi.authorizeUrl({ scope: 'personal' });
-    win.location.href = url;
-    ElMessage.info('已在新窗口打开 EVE 授权页面（个人授权），授权完成后请立即复制地址栏 URL 粘贴到下方输入框（授权码有效期很短）');
-  } catch (e: any) {
-    win.close();
-    ElMessage.error(e?.message || '无法生成授权链接');
-  }
-}
-
 async function doBind() {
   if (!bindUrl.value.trim()) {
     ElMessage.warning('请先粘贴授权回调 URL');
@@ -252,6 +377,7 @@ async function doBind() {
     bindUrl.value = '';
     ElMessage.success('角色绑定成功');
     loadAccounts();
+    activeTab.value = 'roles';
   } finally {
     binding.value = false;
   }
@@ -274,19 +400,17 @@ async function rowAuth(row: any, kind: 'personal' | 'corp', title: string) {
     win.location.href = url;
     ElMessage.info(
       kind === 'corp'
-        ? `已打开「${row.characterName}」的军团授权页面（个人 scope + 军团管理 scope），授权完成后请立即复制地址栏 URL`
-        : `已打开「${row.characterName}」的个人授权页面，授权完成后请立即复制地址栏 URL`,
+        ? `已打开「${row.characterName}」的军团授权页面，完成后请立即复制地址栏 URL`
+        : `已打开「${row.characterName}」的个人授权页面，完成后请立即复制地址栏 URL`,
     );
     await ElMessageBox.prompt(
-      kind === 'corp'
-        ? '请粘贴军团授权完成后地址栏的完整 URL（授权码有效期很短，请尽快提交）'
-        : '请粘贴授权完成后地址栏的完整 URL（授权码有效期很短，请尽快提交）',
+      '请粘贴授权完成后地址栏的完整 URL（授权码有效期很短，请尽快提交）',
       title,
       { inputType: 'textarea', confirmButtonText: '提交授权' },
     ).then(async ({ value }) => {
       const me = await authApi.bindCode(value.trim());
       store.user = me;
-      ElMessage.success(kind === 'corp' ? '军团授权完成，该角色所在军团将可按军团级数据同步' : '授权已更新');
+      ElMessage.success(kind === 'corp' ? '军团授权完成，该角色可按军团级数据同步' : '授权已更新');
       loadAccounts();
     }).catch(() => {});
   } catch (e: any) {
@@ -318,54 +442,96 @@ async function unbind(row: any) {
   ElMessage.success('已解绑');
   loadAccounts();
 }
-
-async function seedDemo() {
-  seeding.value = true;
-  try {
-    const res = await esiApi.seedDemo();
-    ElMessage.success(`演示数据已导入：${res.orgs} 个组织，${res.members} 名成员`);
-    demoSeeded.value = true;
-    logs.value = await esiApi.logs();
-  } finally {
-    seeding.value = false;
-  }
-}
-
-async function clearDemo() {
-  await ElMessageBox.confirm('确认清空所有示例数据（演示组织、成员、税单、资产、钱包）？真实数据不受影响。', '提示', {
-    type: 'warning',
-  });
-  clearing.value = true;
-  try {
-    const res = await esiApi.clearDemo();
-    ElMessage.success(
-      `已清空：组织 ${res.deletedOrgs}、成员 ${res.deletedMembers}、税单 ${res.deletedTaxes}、钱包 ${res.deletedBalances}、资产 ${res.deletedAssets}`,
-    );
-    demoSeeded.value = false;
-    logs.value = await esiApi.logs();
-  } finally {
-    clearing.value = false;
-  }
-}
 </script>
 
 <style scoped>
+.settings-page {
+  max-width: 1280px;
+}
+.identity-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 18px 22px;
+  background: linear-gradient(100deg, #131c3c, #0f1630);
+  border: 1px solid #26345a;
+  border-radius: 12px;
+  margin-bottom: 14px;
+}
+.identity-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.identity-avatar {
+  background: linear-gradient(135deg, #4f7cff, #7a4fff);
+  color: #fff;
+  font-weight: 700;
+  font-size: 18px;
+}
+.identity-name {
+  font-size: 18px;
+  font-weight: 600;
+  color: #eef2ff;
+  margin-bottom: 7px;
+}
+.identity-meta {
+  display: flex;
+  gap: 8px;
+}
+.identity-stats {
+  display: flex;
+  gap: 28px;
+}
+.stat {
+  text-align: center;
+}
+.stat-value {
+  font-size: 22px;
+  font-weight: 700;
+  color: #eef2ff;
+}
+.stat-value.danger {
+  color: #f56c6c;
+}
+.stat-label {
+  font-size: 12px;
+  color: #7d89a8;
+  margin-top: 4px;
+}
+.settings-tabs :deep(.el-tabs__item) {
+  color: #9aa5c1;
+}
+.settings-tabs :deep(.el-tabs__item.is-active) {
+  color: #7a9cff;
+}
+.tab-label {
+  font-size: 14px;
+}
 .panel {
   background: #111834;
   border: 1px solid #1e2942;
   border-radius: 12px;
-  padding: 16px;
+  padding: 18px;
   margin-bottom: 16px;
+}
+.panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
 }
 .panel-title {
   font-size: 14px;
   font-weight: 600;
   color: #c6cfe8;
-  margin-bottom: 12px;
+  margin-bottom: 6px;
 }
 .hint {
   font-size: 12px;
-  color: #5b6780;
+  color: #7d89a8;
   line-height: 1.8;
 }
 .hint code {
@@ -374,29 +540,15 @@ async function clearDemo() {
   border-radius: 4px;
   color: #8fa8ff;
 }
-.bind-box {
-  margin-top: 14px;
-  padding: 14px;
-  background: #0f1630;
-  border: 1px dashed #2a3550;
-  border-radius: 8px;
+.hint .ok {
+  color: #67c23a;
 }
-.bind-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
+.hint .muted {
+  color: #5b6780;
 }
-.auth-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-}
-.bind-row {
-  display: flex;
-  gap: 10px;
-  margin-top: 10px;
+.muted {
+  font-size: 12px;
+  color: #5b6780;
 }
 .char-cell {
   display: flex;
@@ -409,12 +561,146 @@ async function clearDemo() {
   border-radius: 50%;
   flex-shrink: 0;
 }
-.muted {
-  font-size: 12px;
-  color: #5b6780;
+.auth-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
 }
-.scope-tag {
-  margin: 2px;
+.step-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  background: #0f1630;
+  border: 1px solid #1e2942;
+  border-radius: 8px;
+  margin-bottom: 16px;
+}
+.step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #9aa5c1;
+}
+.step i {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #2b3d73;
+  color: #dbe4ff;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 600;
+}
+.step-arrow {
+  color: #4a5670;
+}
+.step-block {
+  margin-bottom: 18px;
+}
+.step-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #c6cfe8;
+  margin-bottom: 8px;
+}
+.step-title-gap {
+  margin-top: 18px;
+}
+.tpl-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 8px;
+}
+.tpl-label {
+  font-size: 13px;
+  color: #c6cfe8;
+  white-space: nowrap;
+}
+.scope-summary {
+  font-size: 12px;
+  color: #9aa5c1;
+  margin-bottom: 8px;
+}
+.scope-summary b {
+  color: #7a9cff;
+  font-size: 14px;
+}
+.scope-summary .high-risk {
+  color: #f56c6c;
+  margin-left: 12px;
+}
+.scope-groups {
+  max-height: 300px;
+  overflow: auto;
+  border: 1px solid #1e2942;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #0f1630;
+}
+.scope-group {
+  margin-bottom: 12px;
+}
+.scope-group-title {
+  color: #8fa8ff;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.scope-check {
+  display: flex !important;
+  align-items: flex-start;
+  width: 100%;
+  margin-right: 0 !important;
+  margin-bottom: 8px;
+  height: auto !important;
+}
+.scope-check :deep(.el-checkbox__label) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  white-space: normal;
+  line-height: 1.5;
+}
+.scope-name {
+  color: #c6cfe8;
+  font-size: 13px;
+}
+.risk-tag {
+  margin-left: 2px;
+}
+.scope-desc {
+  color: #5b6780;
+  font-size: 11px;
+  flex-basis: 100%;
+}
+.bind-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+.bind-row .el-input {
+  flex: 1;
+}
+.sso-help {
+  margin-top: 6px;
+  border-top: 1px solid #1e2942;
+  padding-top: 6px;
+}
+.hint-box {
+  background: #0f1630;
+  border: 1px dashed #2a3550;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-top: 12px;
 }
 .status-row {
   display: flex;
@@ -422,13 +708,13 @@ async function clearDemo() {
 }
 .status-item {
   flex: 1;
-  padding: 14px;
+  padding: 12px;
   background: #0f1630;
   border-radius: 8px;
   text-align: center;
 }
 .status-value {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 700;
   color: #eef2ff;
 }

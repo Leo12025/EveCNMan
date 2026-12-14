@@ -29,9 +29,9 @@ const routes: RouteRecordRaw[] = [
       { path: 'diplomacy', name: 'diplomacy', component: () => import('../views/DiplomacyView.vue'), meta: { title: '外交关系' } },
       { path: 'notify', name: 'notify', component: () => import('../views/NotifyView.vue'), meta: { title: '通知中心' } },
       { path: 'characters/:id', name: 'character-detail', component: () => import('../views/CharacterDetailView.vue'), meta: { title: '角色详情' } },
-      { path: 'users', name: 'users', component: () => import('../views/UsersView.vue'), meta: { title: '用户管理' } },
-      { path: 'system', name: 'system', component: () => import('../views/SystemView.vue'), meta: { title: '安全与备份' } },
-      { path: 'settings', name: 'settings', component: () => import('../views/SettingsView.vue'), meta: { title: '系统设置' } },
+      { path: 'users', name: 'users', component: () => import('../views/UsersView.vue'), meta: { title: '用户管理', roles: ['super_admin'] } },
+      { path: 'system', name: 'system', component: () => import('../views/SystemView.vue'), meta: { title: '系统设置', roles: ['super_admin'] } },
+      { path: 'settings', name: 'settings', component: () => import('../views/SettingsView.vue'), meta: { title: '个人设置' } },
     ],
   },
 ];
@@ -57,6 +57,11 @@ router.beforeEach(async (to) => {
       store.logout();
       return { name: 'login' };
     }
+  }
+  // 页面级角色校验：系统级页面（如 /system、/users）仅 super_admin 可访问
+  const required = to.meta.roles as string[] | undefined;
+  if (required?.length && !required.includes(store.user?.role || '')) {
+    return { name: 'dashboard' };
   }
   return true;
 });

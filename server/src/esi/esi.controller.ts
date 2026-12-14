@@ -17,6 +17,13 @@ export class EsiController {
     return this.esi.getStatus();
   }
 
+  /** ESI 端点可用性体检（系统设置页展示，无需用户 token） */
+  @Get('health')
+  @Roles('admin')
+  health() {
+    return this.esi.healthCheck();
+  }
+
   /** 同步当前用户绑定的角色（校验归属） */
   @Post('characters/:id/sync')
   syncCharacter(@CurrentUser() user: AuthUser, @Param('id') id: string) {

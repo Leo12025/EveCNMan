@@ -50,9 +50,15 @@ export class AuthService {
     return !process.env.EVE_SSO_CLIENT_ID;
   }
 
-  /** 生成 EVE 国服 SSO 授权地址（personal=个人授权，corp=军团授权） */
-  buildAuthorizeUrl(state: string, kind: AuthScope = 'personal') {
+  /** 生成 EVE 国服 SSO 授权地址（personal=个人授权，corp=军团授权；scopes 为自定义勾选清单） */
+  buildAuthorizeUrl(state: string, kind: AuthScope = 'personal', scopes?: string[]) {
+    if (scopes?.length) return this.esi.buildAuthorizeUrlWithScopes(state, scopes);
     return this.esi.buildAuthorizeUrl(state, kind);
+  }
+
+  /** scope 注册表 / 模板 / 分类（前端权限勾选界面） */
+  scopeCatalog() {
+    return this.esi.scopeCatalog();
   }
 
   /** 用授权码换取 token */

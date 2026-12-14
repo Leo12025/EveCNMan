@@ -12,14 +12,27 @@ export class AuthController {
    * scope=personal 个人授权（默认，登录/绑定角色）；scope=corp 军团授权（个人 scope + 军团管理 scope）
    */
   @Get('authorize-url')
-  async authorizeUrl(@Query('state') state = 'eveman', @Query('scope') scope = 'personal') {
+  async authorizeUrl(
+    @Query('state') state = 'eveman',
+    @Query('scope') scope = 'personal',
+    @Query('scopes') scopesParam?: string,
+  ) {
     const kind: 'personal' | 'corp' = scope === 'corp' ? 'corp' : 'personal';
-    const url = await this.auth.buildAuthorizeUrl(state, kind);
+    const scopes = scopesParam
+      ? scopesParam.split(',').map((s) => s.trim()).filter(Boolean)
+      : undefined;
+    const url = await this.auth.buildAuthorizeUrl(state, kind, scopes);
     const hint =
       kind === 'corp'
         ? '授权完成后浏览器会跳转到 oauth2-redirect 页面，请复制地址栏完整 URL 粘贴到输入框完成「军团授权」（同一角色将升级为军团管理授权）。'
         : '授权完成后浏览器会跳转到 oauth2-redirect 页面，请复制地址栏完整 URL 粘贴到「绑定角色」输入框（个人授权）。';
-    return { url, hint, scope: kind };
+    return { url, hint, scope: kind, scopeCount: scopes?.length ?? this.auth.personalScopes.length };
+  }
+
+  /** scope 注册表 / 默认模板 / 分类说明（前端权限勾选界面） */
+  @Get('scopes')
+  scopes() {
+    return this.auth.scopeCatalog();
   }
 
   /** SSO 回调（仅当应用允许自定义 redirect_uri 时由本后端直接接收） */

@@ -98,9 +98,9 @@ const allMenus = [
   { path: '/fleets', title: '舰队作战', icon: '⌖', roles: ['super_admin', 'admin', 'member', 'viewer'] },
   { path: '/diplomacy', title: '外交关系', icon: '⌗', roles: ['super_admin', 'admin', 'member', 'viewer'] },
   { path: '/notify', title: '通知中心', icon: '☎', roles: ['super_admin', 'admin', 'member', 'viewer'] },
-  { path: '/users', title: '用户管理', icon: '⌾', roles: ['super_admin', 'admin'] },
-  { path: '/system', title: '安全与备份', icon: '⚿', roles: ['super_admin', 'admin'] },
-  { path: '/settings', title: '系统设置', icon: '⚙', roles: ['super_admin', 'admin', 'member', 'viewer'] },
+  { path: '/users', title: '用户管理', icon: '⌾', roles: ['super_admin'] },
+  { path: '/system', title: '系统设置', icon: '⚿', roles: ['super_admin'] },
+  { path: '/settings', title: '个人设置', icon: '⚙', roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
 ];
 const menus = computed(() => {
   const role = store.user?.role || '';

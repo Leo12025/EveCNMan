@@ -1,5 +1,14 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import axios, { AxiosInstance } from 'axios';
+import {
+  SCOPE_REGISTRY,
+  SCOPE_TEMPLATES,
+  SCOPE_CATEGORY_LABELS,
+  validateScopes,
+  PERSONAL_SCOPES as REGISTRY_PERSONAL_SCOPES,
+  CORP_SCOPES as REGISTRY_CORP_SCOPES,
+} from './scope-registry';
+export { PERSONAL_SCOPES, CORP_SCOPES } from './scope-registry';
 
 export interface TokenPair {
   accessToken: string;
@@ -21,74 +30,9 @@ export interface VerifyInfo {
 /** 授权类型：personal=个人授权（登录/绑定默认），corp=军团授权（个人+军团管理） */
 export type AuthScope = 'personal' | 'corp';
 
-/**
- * 个人授权 scope（角色级数据，登录 / 绑定角色默认请求）。
- * 钱包/资产/技能/蓝图/位置/邮件/市场/工业/击杀等。
- */
-export const PERSONAL_SCOPES = [
-  'esi-wallet.read_character_wallet.v1',
-  'esi-assets.read_assets.v1',
-  'esi-bookmarks.read_character_bookmarks.v1',
-  'esi-calendar.read_calendar_events.v1',
-  'esi-calendar.respond_calendar_events.v1',
-  'esi-killmails.read_killmails.v1',
-  'esi-location.read_location.v1',
-  'esi-location.read_online.v1',
-  'esi-location.read_ship_type.v1',
-  'esi-characters.read_fatigue.v1',
-  'esi-characters.read_corporation_roles.v1',
-  'esi-characters.read_standings.v1',
-  'esi-characters.read_titles.v1',
-  'esi-characters.read_agents_research.v1',
-  'esi-characters.read_notifications.v1',
-  'esi-clones.read_implants.v1',
-  'esi-clones.read_clones.v1',
-  'esi-skills.read_skills.v1',
-  'esi-skills.read_skillqueue.v1',
-  'esi-characters.read_loyalty.v1',
-  'esi-mail.read_mail.v1',
-  'esi-mail.send_mail.v1',
-  'esi-universe.read_structures.v1',
-  'esi-contracts.read_character_contracts.v1',
-  'esi-characters.read_fw_stats.v1',
-  'esi-fittings.read_fittings.v1',
-  'esi-fittings.write_fittings.v1',
-  'esi-fleets.read_fleet.v1',
-  'esi-fleets.write_fleet.v1',
-  'esi-markets.read_character_orders.v1',
-  'esi-markets.structure_markets.v1',
-  'esi-ui.write_waypoint.v1',
-  'esi-ui.open_window.v1',
-  'esi-industry.read_character_jobs.v1',
-  'esi-industry.read_character_mining.v1',
-  'esi-industry.read_corporation_mining.v1',
-  'esi-characters.read_blueprints.v1',
-];
-
-/**
- * 军团授权 scope（军团管理级，仅在「军团授权」二次授权链接中追加）。
- * 需要角色具备相应军团职位（Director/CEO 等）才能实际读取数据。
- * 军团授权链接 = 个人授权 scope ∪ 本清单。
- */
-export const CORP_SCOPES = [
-  'esi-assets.read_corporation_assets.v1',
-  'esi-bookmarks.read_corporation_bookmarks.v1',
-  'esi-corporations.read_contacts.v1',
-  'esi-contracts.read_corporation_contracts.v1',
-  'esi-corporations.read_container_logs.v1',
-  'esi-corporations.read_divisions.v1',
-  'esi-corporations.read_facilities.v1',
-  'esi-corporations.read_medals.v1',
-  'esi-corporations.read_corporation_membership.v1',
-  'esi-corporations.track_members.v1',
-  'esi-corporations.read_titles.v1',
-  'esi-wallet.read_corporation_wallets.v1',
-  'esi-corporations.read_standings.v1',
-  'esi-corporations.read_structures.v1',
-  'esi-industry.read_corporation_jobs.v1',
-  'esi-killmails.read_corporation_killmails.v1',
-  'esi-planets.read_customs_offices.v1',
-];
+// scope 清单与元数据统一维护在 scope-registry.ts，保持旧导出名兼容
+const PERSONAL_SCOPES = REGISTRY_PERSONAL_SCOPES;
+const CORP_SCOPES = REGISTRY_CORP_SCOPES;
 
 /**
  * 国服 ESI 客户端。
@@ -190,17 +134,80 @@ export class EsiService {
    * @param kind personal=个人授权（默认，登录/绑定）；corp=军团授权（个人 scope + 军团管理 scope）
    */
   async buildAuthorizeUrl(state: string, kind: AuthScope = 'personal'): Promise<string> {
+    return this.buildAuthorizeUrlWithScopes(state, this.scopesFor(kind));
+  }
+
+  /**
+   * 用自定义 scope 清单生成授权 URL（云平台 RAM 风格的「勾选后生成链接」）。
+   * 仅接受注册表内的 scope，非法 scope 会被拒绝，避免 SSO 返回 invalid_scope。
+   */
+  async buildAuthorizeUrlWithScopes(state: string, scopes: string[]): Promise<string> {
+    const { valid, invalid } = validateScopes(scopes || []);
+    if (invalid.length) {
+      throw new BadRequestException(
+        `存在无效的 scope：${invalid.join(', ')}。请使用 GET /auth/scopes 返回的注册清单。`,
+      );
+    }
+    if (!valid.length) throw new BadRequestException('请至少勾选一个 scope');
     const deviceId = await this.initDeviceId();
     const params = new URLSearchParams({
       response_type: 'code',
       client_id: this.clientId,
       redirect_uri: this.redirectUri,
-      scope: this.scopesFor(kind).join(' '),
+      scope: valid.join(' '),
       state,
       realm: 'ESI',
       device_id: deviceId,
     });
     return `${this.ssoBase}/v2/oauth/authorize?${params.toString()}`;
+  }
+
+  /** scope 注册表、模板与分类（供前端渲染「系统策略 + 自定义策略」勾选界面） */
+  scopeCatalog() {
+    return {
+      scopes: SCOPE_REGISTRY,
+      templates: SCOPE_TEMPLATES,
+      categoryLabels: SCOPE_CATEGORY_LABELS,
+      personalScopes: this.personalScopes,
+      corpScopes: this.corpScopes,
+    };
+  }
+
+  /**
+   * ESI 端点健康探测：对一组无需授权的公开接口发起真实请求，
+   * 标记 ok（可用）/ not_found（国服未开放或端点不存在）/ error（其他异常）。
+   * 不消耗用户 token，也不写入任何数据。
+   */
+  async healthCheck() {
+    const checks = [
+      { name: '服务器状态', path: '/status/' },
+      { name: '角色公开信息', path: '/characters/2112638833/' },
+      { name: '军团公开信息', path: '/corporations/98100554/' },
+      { name: '联盟公开信息', path: '/alliances/99000001/' },
+      { name: '物品类型', path: '/universe/types/587/' },
+      { name: '星系信息', path: '/universe/systems/30000142/' },
+      { name: '市场报价', path: '/markets/prices/' },
+      { name: '保险报价', path: '/insurance/prices/' },
+    ];
+    const results: Array<{ name: string; path: string; status: 'ok' | 'not_found' | 'error'; httpStatus?: number; latencyMs: number; error?: string }> = [];
+    for (const c of checks) {
+      const start = Date.now();
+      try {
+        await this.get(c.path);
+        results.push({ name: c.name, path: c.path, status: 'ok', httpStatus: 200, latencyMs: Date.now() - start });
+      } catch (e: any) {
+        const httpStatus = e?.response?.status;
+        results.push({
+          name: c.name,
+          path: c.path,
+          status: httpStatus === 404 ? 'not_found' : 'error',
+          httpStatus,
+          latencyMs: Date.now() - start,
+          error: httpStatus === 404 ? '国服未开放或端点不存在' : (e?.message || '请求失败'),
+        });
+      }
+    }
+    return { checkedAt: new Date().toISOString(), baseUrl: this.esiBase, results };
   }
 
   /** 指定授权类型对应的完整 scope 清单（军团授权 = 个人授权 + 军团管理 scope） */

@@ -4,11 +4,17 @@ export const authApi = {
   me: () => client.get('/auth/me'),
   /** 平台账号登录（用户名 + 密码） */
   login: (username: string, password: string) => client.post('/auth/login', { username, password }),
-  /** scope: personal 个人授权（默认）/ corp 军团授权 */
-  authorizeUrl: (opts?: { scope?: 'personal' | 'corp'; state?: string }) =>
+  /** scope: personal 个人授权（默认）/ corp 军团授权；scopes 为自定义勾选清单 */
+  authorizeUrl: (opts?: { scope?: 'personal' | 'corp'; state?: string; scopes?: string[] }) =>
     client.get('/auth/authorize-url', {
-      params: { scope: opts?.scope || 'personal', ...(opts?.state ? { state: opts.state } : {}) },
+      params: {
+        scope: opts?.scope || 'personal',
+        ...(opts?.state ? { state: opts.state } : {}),
+        ...(opts?.scopes?.length ? { scopes: opts.scopes.join(',') } : {}),
+      },
     }),
+  /** scope 注册表 / 默认模板 / 分类说明 */
+  scopes: () => client.get('/auth/scopes'),
   mockLogin: (username: string) => client.post('/auth/mock-login', { username }),
   ssoLogin: (url: string) => client.post('/auth/sso-login', { url }),
   bindCode: (url: string) => client.post('/auth/bind-code', { url }),
@@ -190,6 +196,7 @@ export const esiApi = {
   seedDemo: () => client.post('/esi/seed-demo'),
   clearDemo: () => client.post('/esi/clear-demo'),
   status: () => client.get('/esi/status'),
+  health: () => client.get('/esi/health'),
   logs: () => client.get('/esi/logs'),
 };
 

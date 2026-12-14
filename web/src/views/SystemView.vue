@@ -32,11 +32,79 @@
     </el-row>
 
     <div class="panel" style="margin-top: 16px">
+      <div class="panel-title">ESI 端点可用性体检</div>
+      <div class="panel-actions">
+        <span class="hint">
+          国服 ESI 公开端真实探测（无需用户 token）：正常 / 404（国服未开放或端点不存在）/ 异常。
+        </span>
+        <el-button size="small" type="primary" plain :loading="healthLoading" @click="loadHealth">重新检测</el-button>
+      </div>
+      <div v-if="health" class="health-summary">
+        检测时间 {{ fmtDateTime(health.checkedAt) }} · 地址 {{ health.baseUrl }} ·
+        正常 <b class="ok">{{ health.results.filter((r: any) => r.status === 'ok').length }}</b> /
+        {{ health.results.length }} 项
+      </div>
+      <el-table v-if="health?.results?.length" :data="health.results" size="small" class="dark-table" style="width: 100%">
+        <el-table-column prop="name" label="接口" min-width="130" />
+        <el-table-column prop="path" label="路径" min-width="210" />
+        <el-table-column label="状态" width="96" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.status === 'ok' ? 'success' : row.status === 'not_found' ? 'warning' : 'danger'" size="small" effect="plain">
+              {{ row.status === 'ok' ? '正常' : row.status === 'not_found' ? '404' : '异常' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="latencyMs" label="耗时(ms)" width="90" align="center" />
+        <el-table-column label="说明" min-width="180">
+          <template #default="{ row }">
+            <span class="muted">{{ row.error || '—' }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-else-if="!healthLoading" description="尚未检测，点击「重新检测」开始" :image-size="50" />
+    </div>
+
+    <el-row :gutter="16" style="margin-top: 16px">
+      <el-col :span="14">
+        <div class="panel">
+          <div class="panel-title">演示数据管理</div>
+          <div class="hint" style="margin-bottom: 8px">
+            绑定真实角色后，各页面数据来自真实 ESI；未绑定时可先导入演示数据体验完整功能。
+          </div>
+          <el-button type="primary" plain :loading="seeding" @click="seedDemo">
+            {{ demoSeeded ? '重新导入演示数据' : '导入演示数据' }}
+          </el-button>
+          <el-button type="danger" plain :loading="clearing" @click="clearDemo">清空示例数据</el-button>
+          <div class="hint" style="margin-top: 8px">
+            导入可生成 2 个联盟、4 个军团的完整演示数据（成员 / 资产 / 税收）。
+          </div>
+        </div>
+      </el-col>
+      <el-col :span="10">
+        <div class="panel">
+          <div class="panel-title">同步日志</div>
+          <el-timeline>
+            <el-timeline-item
+              v-for="log in logs"
+              :key="log.id"
+              :type="log.status === 'success' ? 'success' : 'danger'"
+              :timestamp="fmtDateTime(log.createdAt)"
+            >
+              {{ log.source }} #{{ log.entityId }} — {{ log.message }}
+            </el-timeline-item>
+          </el-timeline>
+          <el-empty v-if="!logs.length" description="暂无同步记录" :image-size="60" />
+        </div>
+      </el-col>
+    </el-row>
+
+    <div class="panel" style="margin-top: 16px">
       <div class="panel-title">安全说明</div>
       <div class="sec-desc">
         1. 生产环境务必在 <code>.env</code> 中配置 <code>TOKEN_ENC_KEY</code>（32 字节 base64），否则重启后旧密文无法解密。<br />
         2. 敏感操作（打款、SRP 发放）均需管理员二次确认。<br />
-        3. 日志保留策略与备份周期建议按组织规章配置。
+        3. 本页仅平台超级管理员可见；个人授权与 scope 勾选请前往「个人设置」。<br />
+        4. 日志保留策略与备份周期建议按组织规章配置。
       </div>
     </div>
   </div>
@@ -45,43 +113,166 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { systemApi } from '../api';
+import { systemApi, esiApi } from '../api';
+import { fmtDateTime } from '../utils/format';
 
 const backing = ref(false);
 const backupResult = ref<any>(null);
 const backups = ref<any[]>([]);
 const migrateResult = ref<any>(null);
+const health = ref<any>(null);
+const healthLoading = ref(false);
+const logs = ref<any[]>([]);
+const demoSeeded = ref(false);
+const seeding = ref(false);
+const clearing = ref(false);
 
 onMounted(async () => {
-  backups.value = await systemApi.backups();
+  const [bk, lg] = await Promise.all([systemApi.backups(), esiApi.logs()]);
+  backups.value = bk;
+  logs.value = lg;
+  demoSeeded.value = lg.some((l: any) => l.source === 'corporation');
+  loadHealth();
 });
+
+async function loadHealth() {
+  healthLoading.value = true;
+  try {
+    health.value = await esiApi.health();
+  } catch {
+    health.value = null;
+  } finally {
+    healthLoading.value = false;
+  }
+}
 
 async function doBackup() {
   backing.value = true;
   try {
     backupResult.value = await systemApi.backup();
-    ElMessage.success('备份完成');
     backups.value = await systemApi.backups();
+    ElMessage.success('备份完成');
   } finally {
     backing.value = false;
   }
 }
 
 async function encryptLegacy() {
-  await ElMessageBox.confirm('确认将历史明文 Token 迁移为 AES 加密存储？请先确认已配置 TOKEN_ENC_KEY。', 'Token 迁移');
-  migrateResult.value = await systemApi.encryptLegacyTokens();
-  ElMessage.success('迁移完成');
+  try {
+    const r = await systemApi.encryptLegacyTokens();
+    migrateResult.value = r;
+    ElMessage.success(`迁移完成：${r.migrated} 条`);
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || '迁移失败');
+  }
+}
+
+async function seedDemo() {
+  seeding.value = true;
+  try {
+    const res = await esiApi.seedDemo();
+    ElMessage.success(`演示数据已导入：${res.orgs} 个组织，${res.members} 名成员`);
+    demoSeeded.value = true;
+    logs.value = await esiApi.logs();
+  } finally {
+    seeding.value = false;
+  }
+}
+
+async function clearDemo() {
+  await ElMessageBox.confirm('确认清空所有示例数据（演示组织、成员、税单、资产、钱包）？真实数据不受影响。', '提示', {
+    type: 'warning',
+  });
+  clearing.value = true;
+  try {
+    const res = await esiApi.clearDemo();
+    ElMessage.success(
+      `已清空：组织 ${res.deletedOrgs}、成员 ${res.deletedMembers}、税单 ${res.deletedTaxes}、钱包 ${res.deletedBalances}、资产 ${res.deletedAssets}`,
+    );
+    demoSeeded.value = false;
+    logs.value = await esiApi.logs();
+  } finally {
+    clearing.value = false;
+  }
 }
 </script>
 
 <style scoped>
-.panel { background: #111834; border: 1px solid #1e2942; border-radius: 12px; padding: 16px; }
-.panel-title { font-size: 14px; font-weight: 600; color: #c6cfe8; margin-bottom: 12px; }
-.sec-item { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
-.sec-desc { font-size: 13px; color: #7d89a8; line-height: 1.7; }
-.sec-result { font-size: 13px; color: #46a758; }
-.backup-list { margin-top: 16px; display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; }
-.backup-item { display: flex; justify-content: space-between; font-size: 12px; color: #c6cfe8; background: #0f1630; padding: 8px 12px; border-radius: 6px; }
-.muted { color: #5b6780; }
-code { background: #0f1630; padding: 1px 6px; border-radius: 4px; color: #4f7cff; }
+.panel {
+  background: #111834;
+  border: 1px solid #1e2942;
+  border-radius: 12px;
+  padding: 16px;
+}
+.panel-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #c6cfe8;
+  margin-bottom: 12px;
+}
+.panel-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.health-summary {
+  font-size: 12px;
+  color: #7d89a8;
+  margin-bottom: 10px;
+}
+.health-summary .ok {
+  color: #67c23a;
+}
+.sec-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.sec-desc {
+  font-size: 12px;
+  color: #7d89a8;
+  line-height: 1.8;
+}
+.sec-desc code {
+  background: #16203c;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: #8fa8ff;
+}
+.sec-result {
+  font-size: 12px;
+  color: #67c23a;
+}
+.hint {
+  font-size: 12px;
+  color: #5b6780;
+  line-height: 1.6;
+}
+.muted {
+  font-size: 12px;
+  color: #5b6780;
+}
+.backup-list {
+  margin-top: 12px;
+}
+.backup-item {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #9aa5c1;
+  padding: 6px 0;
+  border-bottom: 1px solid #1e2942;
+}
+.dark-table {
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-header-bg-color: #151d3a;
+  --el-table-border-color: #1e2942;
+  --el-table-text-color: #c6cfe8;
+  --el-table-header-text-color: #7d89a8;
+  --el-table-row-hover-bg-color: #16203c;
+}
 </style>

@@ -23,7 +23,7 @@ export class UserController {
 
   /** 用户列表（仅超管/管理员）；EVE 角色身份附带角色名及其归属平台账号 */
   @Get()
-  @Roles('super_admin', 'admin')
+  @Roles('super_admin')
   async list() {
     const users = await this.users.find({ order: { id: 'ASC' } });
     const ids = users.map((u) => u.id);
