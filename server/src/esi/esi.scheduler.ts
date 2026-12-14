@@ -41,6 +41,17 @@ export class EsiSchedulerService {
     }
   }
 
+  /** 每天同步公开领域数据（战争/主权/势力战争/入侵事件） */
+  @Cron(CronExpression.EVERY_DAY_AT_4AM)
+  async syncPublicIntel() {
+    try {
+      const counts = await this.sync.syncPublicExtras();
+      this.logger.log(`公开情报同步完成：${JSON.stringify(counts)}`);
+    } catch (e: any) {
+      this.logger.warn(`公开情报同步失败：${e.message}`);
+    }
+  }
+
   @Cron(CronExpression.EVERY_HOUR)
   async autoSync() {
     if (this.syncing) return;

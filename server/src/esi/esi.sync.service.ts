@@ -25,6 +25,7 @@ import { Transfer } from '../diplomacy/transfer.entity';
 import { IndustryJob } from '../industry/job.entity';
 import { MiningLedger } from '../industry/mining-ledger.entity';
 import { MarketOrder } from '../market/order.entity';
+import { EsiRecord } from '../common/entities/esi-record.entity';
 import { Recruit } from '../members/recruit.entity';
 import { RecruitGate } from '../members/recruit-gate.entity';
 import { MembersService } from '../members/members.service';
@@ -62,6 +63,16 @@ export const ESI_SCOPES = {
   CORP_INDUSTRY: 'esi-industry.read_corporation_jobs.v1',
   CORP_CONTACTS: 'esi-corporations.read_contacts.v1',
   ALLIANCE_CONTACTS: 'esi-alliances.read_contacts.v1',
+  // A/B/C 新增领域
+  CHAR_MAIL: 'esi-mail.read_mail.v1',
+  CHAR_MINING: 'esi-industry.read_character_mining.v1',
+  CHAR_CONTRACTS: 'esi-contracts.read_character_contracts.v1',
+  CHAR_ORDERS: 'esi-markets.read_character_orders.v1',
+  CHAR_CALENDAR: 'esi-calendar.read_calendar_events.v1',
+  CHAR_NOTIFICATIONS: 'esi-characters.read_notifications.v1',
+  CHAR_FW_STATS: 'esi-characters.read_fw_stats.v1',
+  CORP_MINING: 'esi-industry.read_corporation_mining.v1',
+  CORP_CONTRACTS: 'esi-contracts.read_corporation_contracts.v1',
 };
 
 /** 网易 ESI 的军团描述偶以 Python repr 文本（如 u'...\u8fd9...'）存储，这里还原成可读文本 */
@@ -352,6 +363,7 @@ export class EsiSyncService {
     @InjectRepository(WalletJournal) private readonly journals: Repository<WalletJournal>,
     @InjectRepository(WalletBalance) private readonly balances: Repository<WalletBalance>,
     @InjectRepository(CharacterSnapshot) private readonly snapshots: Repository<CharacterSnapshot>,
+    @InjectRepository(EsiRecord) private readonly records: Repository<EsiRecord>,
     private readonly structures: StructuresService,
     private readonly notify: NotifyService,
     private readonly dataSource: DataSource,
@@ -739,6 +751,134 @@ export class EsiSyncService {
     }
   }
 
+  /** 通用扩展记录 upsert：按 domain+ownerId+externalId 幂等写入 */
+  private async saveEsiRecords(domain: string, ownerType: string, ownerId: number, ownerName: string, rows: any[]): Promise<number> {
+    if (!Array.isArray(rows) || !rows.length) return 0;
+    let saved = 0;
+    for (const raw of rows) {
+      const externalId = String(
+        raw.mail_id ?? raw.contract_id ?? raw.observer_id ?? raw.event_id ?? raw.war_id ??
+        raw.planet_id ?? raw.fleet_id ?? raw.type_id ?? raw.date ?? raw.time ?? raw.id ?? '',
+      );
+      const occurredRaw = raw.timestamp ?? raw.date ?? raw.issued ?? raw.start_date ?? raw.expires_date ?? raw.time ?? raw.last_seen ?? null;
+      const occurredAt = occurredRaw ? new Date(occurredRaw) : null;
+      let title: string | null = null;
+      let relatedId: number | null = null;
+      let value = 0;
+      if (domain === 'mail') { title = raw.subject ?? null; relatedId = raw.from ?? null; }
+      else if (domain === 'mining' || domain === 'mining-observation' || domain === 'order') {
+        relatedId = raw.type_id ?? null;
+        value = Number(raw.price ?? 0) * Number(raw.volume_remain ?? 1) || Number(raw.quantity ?? raw.amount ?? 0);
+      } else if (domain === 'contract') {
+        title = raw.title ?? raw.description ?? null;
+        relatedId = raw.issuer_id ?? raw.assignee_id ?? null;
+        value = Number(raw.price ?? raw.reward ?? 0);
+      } else if (domain === 'fleet') { title = raw.fleet_name ?? raw.role ?? null; relatedId = raw.character_id ?? null; }
+      else if (domain === 'calendar') { title = raw.title ?? null; }
+      else if (domain === 'planet') { title = raw.planet_id ? `行星 ${raw.planet_id}` : null; relatedId = raw.planet_id ?? null; }
+      else if (domain === 'wallet-transaction') { relatedId = raw.client_id ?? null; value = Number(raw.unit_price ?? 0) * Number(raw.quantity ?? 0); }
+      else if (domain === 'corp-history') { relatedId = raw.corporation_id ?? null; }
+      else if (domain === 'notification') { title = raw.type ?? null; }
+      else if (domain === 'war') {
+        title = raw.id ? `战争 #${raw.id}` : null;
+        relatedId = raw.aggressor?.corporation_id ?? raw.defender?.corporation_id ?? null;
+        value = Number(raw.id || 0);
+      } else if (domain === 'sovereignty') {
+        title = raw.solar_system_id ? `星系 ${raw.solar_system_id}` : null;
+        value = Number(raw.campaign_score ?? 0);
+      } else if (domain === 'fw') {
+        title = raw.faction_id ? `势力 ${raw.faction_id}` : null;
+      } else if (domain === 'incursion') {
+        title = raw.facility_id ? `设施 ${raw.facility_id}` : null;
+      }
+
+      const patch: Partial<EsiRecord> = {
+        domain, externalId: externalId || null, ownerType, ownerId, ownerName,
+        title, relatedId, value: Number.isFinite(value) ? value : 0,
+        occurredAt: occurredAt && !isNaN(occurredAt.getTime()) ? occurredAt : null,
+        raw: JSON.stringify(raw),
+      };
+      const existing = externalId
+        ? await this.records.findOne({ where: { domain, ownerId, externalId } })
+        : null;
+      if (existing) await this.records.update(existing.id, patch);
+      else await this.records.save(this.records.create(patch));
+      saved++;
+    }
+    return saved;
+  }
+
+  /** 角色扩展领域同步（邮件/采矿/合同/订单/舰队/日历/通知/FW/军团履历/市场交易） */
+  private async syncCharacterExtras(account: EveAccount, scopes: string[]): Promise<Record<string, number>> {
+    const counts: Record<string, number> = {};
+    const cid = account.characterId;
+    const token = account.accessToken;
+    const tryFetch = async (domain: string, s: string, fn: () => Promise<any[]>, mapFn?: (r: any) => any[]) => {
+      if (!scopes.includes(s)) return;
+      try {
+        const rows = await this.withToken(account, () => fn());
+        const list = mapFn ? mapFn(rows) : rows;
+        counts[domain] = await this.saveEsiRecords(domain, 'character', cid, account.characterName, list || []);
+      } catch (e: any) {
+        if (e?.response?.status !== 404) this.logger.warn(`角色 ${cid} ${domain} 同步跳过: ${e?.message}`);
+      }
+    };
+    await tryFetch('mail', ESI_SCOPES.CHAR_MAIL, () => this.esi.getCharacterMail(cid, token));
+    await tryFetch('mining', ESI_SCOPES.CHAR_MINING, () => this.esi.getCharacterMining(cid, token));
+    await tryFetch('contract', ESI_SCOPES.CHAR_CONTRACTS, () => this.esi.getCharacterContracts(cid, token));
+    await tryFetch('order', ESI_SCOPES.CHAR_ORDERS, () => this.esi.getCharacterOrders(cid, token));
+    await tryFetch('calendar', ESI_SCOPES.CHAR_CALENDAR, () => this.esi.getCalendar(cid, token));
+    await tryFetch('notification', ESI_SCOPES.CHAR_NOTIFICATIONS, () => this.esi.getCharacterNotifications(cid, token));
+    await tryFetch('fleet', 'esi-fleets.read_fleet.v1', () => this.esi.getCharacterFleet(cid, token), (r) => (r ? [r] : []));
+    await tryFetch('corp-history', 'public', () => this.esi.getCharacterCorporationHistory(cid));
+    await tryFetch('fw-stats', ESI_SCOPES.CHAR_FW_STATS, () => this.esi.getCharacterFwStats(cid, token), (r) => (r ? [r] : []));
+    await tryFetch('wallet-transaction', ESI_SCOPES.CHAR_WALLET, () => this.esi.getCharacterWalletTransactions(cid, token));
+    return counts;
+  }
+
+  /** 组织扩展领域同步（军团合同/订单/月球开采/交易明细；联盟战争/主权为公开数据） */
+  private async syncOrgExtras(orgId: number, orgType: string, token: string, scopes: string[]): Promise<Record<string, number>> {
+    const counts: Record<string, number> = {};
+    const tryFetch = async (domain: string, s: string | null, fn: () => Promise<any[]>, mapFn?: (r: any) => any[]) => {
+      if (s && !scopes.includes(s) && !this.esi.hasCorpAuth(scopes.join(' '))) return;
+      try {
+        const rows = await fn();
+        const list = mapFn ? mapFn(rows) : rows;
+        counts[domain] = await this.saveEsiRecords(domain, orgType, orgId, '', list || []);
+      } catch (e: any) {
+        if (e?.response?.status !== 404) this.logger.warn(`组织 ${orgId} ${domain} 同步跳过: ${e?.message}`);
+      }
+    };
+    if (orgType === 'corporation') {
+      await tryFetch('contract', ESI_SCOPES.CORP_CONTRACTS, () => this.esi.getCorpContracts(orgId, token));
+      await tryFetch('order', 'esi-markets.read_corporation_orders.v1', () => this.esi.getCorpOrders(orgId, token));
+      await tryFetch('mining-extraction', ESI_SCOPES.CORP_MINING, () => this.esi.getCorpMiningExtractions(orgId, token));
+      await tryFetch('mining-observation', ESI_SCOPES.CORP_MINING, () => this.esi.getCorpMiningObservers(orgId, token));
+    }
+    return counts;
+  }
+
+  /** 公开领域同步（战争/主权/FW/入侵/忠诚店等，无需授权） */
+  async syncPublicExtras(): Promise<Record<string, number>> {
+    const counts: Record<string, number> = {};
+    const tasks: Array<[string, () => Promise<any>, number]> = [
+      ['war', () => this.esi.getWars(), 0],
+      ['sovereignty', () => this.esi.getSovereigntyCampaigns(), 0],
+      ['fw', () => this.esi.getFwLeaderboards(), 0],
+      ['incursion', () => this.esi.getIncursions(), 0],
+    ];
+    for (const [domain, fn, ownerId] of tasks) {
+      try {
+        const r = await fn();
+        const list = Array.isArray(r) ? r : (r ? [r] : []);
+        counts[domain] = await this.saveEsiRecords(domain, 'alliance', ownerId, '', list);
+      } catch (e: any) {
+        this.logger.warn(`公开领域 ${domain} 同步跳过: ${e?.message}`);
+      }
+    }
+    return counts;
+  }
+
   private async syncCharacterFromEsi(account: EveAccount, force: boolean): Promise<Record<string, number>> {
     const counts: Record<string, number> = {};
     const cid = account.characterId;
@@ -911,6 +1051,14 @@ export class EsiSyncService {
         this.logger.warn(`角色 ${cid} 名称对照解析失败: ${e.message}`);
       }
       await this.snapshot('character', cid, misc);
+    }
+
+    // A/B/C 扩展领域：邮件/采矿/合同/订单/舰队/日历/通知/FW/军团履历/钱包交易
+    try {
+      const extra = await this.syncCharacterExtras(account, scopes);
+      Object.assign(counts, extra);
+    } catch (e: any) {
+      this.logger.warn(`角色 ${cid} 扩展领域同步失败: ${e?.message}`);
     }
 
     return counts;
@@ -1126,6 +1274,14 @@ export class EsiSyncService {
     }
     if (Object.keys(corpExtra).length) {
       await this.snapshot('corporation', id, corpExtra);
+    }
+
+    // 扩展领域：军团合同/订单/月球开采/采矿观察/钱包交易明细
+    try {
+      const extra = await this.syncOrgExtras(id, String(org.type), director.accessToken, scopes);
+      Object.assign(counts, extra);
+    } catch (e: any) {
+      this.logger.warn(`军团 ${id} 扩展领域同步失败: ${e?.message}`);
     }
   }
 

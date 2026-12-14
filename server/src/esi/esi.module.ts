@@ -13,6 +13,7 @@ import { SyncLog } from '../common/entities/sync-log.entity';
 import { WalletJournal } from '../common/entities/wallet-journal.entity';
 import { WalletBalance } from '../common/entities/wallet-balance.entity';
 import { CharacterSnapshot } from '../common/entities/character-snapshot.entity';
+import { EsiRecord } from '../common/entities/esi-record.entity';
 import { StructuresModule } from '../structures/structures.module';
 import { NotifyModule } from '../notify/notify.module';
 
@@ -30,6 +31,7 @@ import { NotifyModule } from '../notify/notify.module';
       WalletJournal,
       WalletBalance,
       CharacterSnapshot,
+      EsiRecord,
     ]),
   ],
   controllers: [EsiController],

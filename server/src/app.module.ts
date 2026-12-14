@@ -11,6 +11,7 @@ import { AuthModule } from './auth/auth.module';
 import { OrgsModule } from './orgs/orgs.module';
 import { MembersModule } from './members/members.module';
 import { EsiModule } from './esi/esi.module';
+import { EsiExtraModule } from './esi-extra/esi-extra.module';
 import { AssetsModule } from './assets/assets.module';
 import { TaxesModule } from './taxes/taxes.module';
 import { DashboardModule } from './dashboard/dashboard.module';
@@ -63,6 +64,7 @@ import entities from './common/entities';
     OrgsModule,
     MembersModule,
     EsiModule,
+    EsiExtraModule,
     AssetsModule,
     TaxesModule,
     DashboardModule,

@@ -77,6 +77,13 @@ export class EsiController {
     return this.sync.clearDemoData();
   }
 
+  /** 手动同步公开情报（战争/主权/FW/入侵，无需授权） */
+  @Post('sync-public')
+  @Roles('admin')
+  syncPublic() {
+    return this.sync.syncPublicExtras();
+  }
+
   /** 最近同步日志 */
   @Get('logs')
   logs() {

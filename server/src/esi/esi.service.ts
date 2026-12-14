@@ -390,6 +390,28 @@ export class EsiService {
     }
   }
 
+  /** PUT 请求（日历响应、舰队调整、联系人编辑等写操作） */
+  async put<T = any>(path: string, body: any, token?: string): Promise<T> {
+    await this.acquire();
+    try {
+      const resp = await this.http.put(this.urlFor(path), body, { headers: this.langHeaders(token) });
+      return resp.data;
+    } finally {
+      this.release();
+    }
+  }
+
+  /** DELETE 请求（删除邮件标签、配装、舰队成员等写操作） */
+  async delete<T = any>(path: string, token?: string): Promise<T> {
+    await this.acquire();
+    try {
+      const resp = await this.http.delete(this.urlFor(path), { headers: this.langHeaders(token) });
+      return resp.data;
+    } finally {
+      this.release();
+    }
+  }
+
   // ------------------------------------------------------------ 名称解析 ----
 
   /**
@@ -722,5 +744,160 @@ export class EsiService {
   }
   getSovereigntyMap() {
     return this.getAll<any>(`/sovereignty/map/`);
+  }
+
+  // ------------------------------------------------ A/B/C 类新增 ESI 端点 ----
+
+  // 邮件 Mail
+  getCharacterMail(characterId: number, token: string) {
+    return this.getAll<any>(`/characters/${characterId}/mail/`, token);
+  }
+  getMailDetail(characterId: number, mailId: number, token: string) {
+    return this.get<any>(`/characters/${characterId}/mail/${mailId}/`, token);
+  }
+  getMailLabels(characterId: number, token: string) {
+    return this.get<any>(`/characters/${characterId}/mail/labels/`, token);
+  }
+  getMailLists(characterId: number, token: string) {
+    return this.getAll<any>(`/characters/${characterId}/mail/lists/`, token);
+  }
+  sendMail(characterId: number, token: string, body: any) {
+    return this.post<any>(`/characters/${characterId}/mail/`, body, token);
+  }
+
+  // 采矿 Mining
+  getCharacterMining(characterId: number, token: string) {
+    return this.getAll<any>(`/characters/${characterId}/mining/`, token);
+  }
+  getCorpMiningExtractions(corporationId: number, token: string) {
+    return this.getAll<any>(`/corporation/${corporationId}/mining/extractions/`, token);
+  }
+  getCorpMiningObservers(corporationId: number, token: string) {
+    return this.getAll<any>(`/corporation/${corporationId}/mining/observers/`, token);
+  }
+  getCorpMiningObserver(observerId: number, corporationId: number, token: string) {
+    return this.getAll<any>(`/corporation/${corporationId}/mining/observers/${observerId}/`, token);
+  }
+
+  // 合同 Contracts
+  getCharacterContracts(characterId: number, token: string) {
+    return this.getAll<any>(`/characters/${characterId}/contracts/`, token);
+  }
+  getCharacterContractItems(characterId: number, contractId: number, token: string) {
+    return this.getAll<any>(`/characters/${characterId}/contracts/${contractId}/items/`, token);
+  }
+  getCharacterContractBids(characterId: number, contractId: number, token: string) {
+    return this.getAll<any>(`/characters/${characterId}/contracts/${contractId}/bids/`, token);
+  }
+  getCorpContracts(corporationId: number, token: string) {
+    return this.getAll<any>(`/corporations/${corporationId}/contracts/`, token);
+  }
+
+  // 市场订单（角色/军团）
+  getCharacterOrders(characterId: number, token: string, history = false) {
+    return this.getAll<any>(`/characters/${characterId}/orders${history ? '/history' : ''}/`, token);
+  }
+  getCorpOrders(corporationId: number, token: string, history = false) {
+    return this.getAll<any>(`/corporations/${corporationId}/orders${history ? '/history' : ''}/`, token);
+  }
+
+  // 舰队 Fleets（角色视角 + 舰队管理）
+  getCharacterFleet(characterId: number, token: string) {
+    return this.get<any>(`/characters/${characterId}/fleet/`, token);
+  }
+  getFleet(fleetId: number, token: string) {
+    return this.get<any>(`/fleets/${fleetId}/`, token);
+  }
+  getFleetMembers(fleetId: number, token: string) {
+    return this.getAll<any>(`/fleets/${fleetId}/members/`, token);
+  }
+  getFleetWings(fleetId: number, token: string) {
+    return this.getAll<any>(`/fleets/${fleetId}/wings/`, token);
+  }
+
+  // 日历 Calendar
+  getCalendar(characterId: number, token: string) {
+    return this.getAll<any>(`/characters/${characterId}/calendar/`, token);
+  }
+  getCalendarEvent(characterId: number, eventId: number, token: string) {
+    return this.get<any>(`/characters/${characterId}/calendar/${eventId}/`, token);
+  }
+  respondCalendar(characterId: number, eventId: number, token: string, response: 'accepted' | 'declined' | 'tentative') {
+    return this.put<any>(`/characters/${characterId}/calendar/${eventId}/`, { response }, token);
+  }
+
+  // 战争 / 主权 / FW / 事件
+  getWars() {
+    return this.getAll<any>(`/wars/`);
+  }
+  getWar(warId: number) {
+    return this.get<any>(`/wars/${warId}/`);
+  }
+  getSovereigntyCampaigns() {
+    return this.getAll<any>(`/sovereignty/campaigns/`);
+  }
+  getSovereigntyStructures() {
+    return this.getAll<any>(`/sovereignty/structures/`);
+  }
+  getFwStats() {
+    return this.get<any>(`/fw/stats/`);
+  }
+  getFwLeaderboards() {
+    return this.get<any>(`/fw/leaderboards/`);
+  }
+  getIncursions() {
+    return this.getAll<any>(`/incursions/`);
+  }
+
+  // 行星工业
+  getCharacterPlanets(characterId: number, token: string) {
+    return this.getAll<any>(`/characters/${characterId}/planets/`, token);
+  }
+  getPlanetLayout(characterId: number, planetId: number, token: string) {
+    return this.get<any>(`/characters/${characterId}/planets/${planetId}/`, token);
+  }
+
+  // 角色统计类
+  getCharacterAttributes(characterId: number, token: string) {
+    return this.get<any>(`/characters/${characterId}/attributes/`, token);
+  }
+  getCharacterCorporationHistory(characterId: number) {
+    return this.getAll<any>(`/characters/${characterId}/corporationhistory/`);
+  }
+  getCharacterNotifications(characterId: number, token: string) {
+    return this.getAll<any>(`/characters/${characterId}/notifications/`, token);
+  }
+  getCharacterFwStats(characterId: number, token: string) {
+    return this.get<any>(`/characters/${characterId}/fw/stats/`, token);
+  }
+  getCharacterOpportunities(characterId: number, token: string) {
+    return this.getAll<any>(`/characters/${characterId}/opportunities/`, token);
+  }
+
+  // 忠诚店 / Dogma
+  getLoyaltyOffers(corporationId: number) {
+    return this.getAll<any>(`/loyalty/stores/${corporationId}/offers/`);
+  }
+  getDogmaAttributes() {
+    return this.getAll<any>(`/dogma/attributes/`);
+  }
+  getDogmaEffects() {
+    return this.getAll<any>(`/dogma/effects/`);
+  }
+
+  // 钱包交易明细（角色 + 军团）
+  getCharacterWalletTransactions(characterId: number, token: string) {
+    return this.getAll<any>(`/characters/${characterId}/wallet/transactions/`, token);
+  }
+  getCorpWalletTransactions(corporationId: number, division: number, token: string) {
+    return this.getAll<any>(`/corporations/${corporationId}/wallets/${division}/transactions/`, token);
+  }
+
+  // UI 交互（写操作，需谨慎授权）
+  setAutopilotWaypoint(token: string, body: any) {
+    return this.post<any>(`/ui/autopilot/waypoint/`, body, token);
+  }
+  openWindow(token: string, window: 'information' | 'contract' | 'marketdetails' | 'newmail', body: any) {
+    return this.post<any>(`/ui/openwindow/${window}/`, body, token);
   }
 }

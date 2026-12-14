@@ -1,0 +1,21 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { EsiExtraService } from './esi-extra.service';
+import { EsiExtraController } from './esi-extra.controller';
+import { EsiRecord } from '../common/entities/esi-record.entity';
+import { EveAccount } from '../common/entities/eve-account.entity';
+import { Membership } from '../common/entities/membership.entity';
+import { WalletJournal } from '../common/entities/wallet-journal.entity';
+import { Asset } from '../common/entities/asset.entity';
+import { EsiModule } from '../esi/esi.module';
+
+@Module({
+  imports: [
+    TypeOrmModule.forFeature([EsiRecord, EveAccount, Membership, WalletJournal, Asset]),
+    EsiModule,
+  ],
+  controllers: [EsiExtraController],
+  providers: [EsiExtraService],
+  exports: [EsiExtraService],
+})
+export class EsiExtraModule {}
