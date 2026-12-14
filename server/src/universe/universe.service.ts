@@ -29,16 +29,21 @@ export class UniverseService {
     }
     if (missing.length) {
       const live = await this.esi.resolveNames(missing);
-      const batch: UniverseName[] = [];
+      const batch: any[] = [];
       for (const id of missing) {
         const item = live[id];
         if (!item?.name) continue;
         result[id] = item.name;
-        batch.push(this.names.create({
-          entityId: id, category: item.category, name: item.name,
-        }));
+        batch.push({ entityId: id, category: item.category, name: item.name, meta: null, syncedAt: new Date() });
       }
-      if (batch.length) await this.names.save(batch, { chunk: 500 });
+      if (batch.length) {
+        for (let i = 0; i < batch.length; i += 500) {
+          await this.names.createQueryBuilder().insert().into(UniverseName)
+            .values(batch.slice(i, i + 500))
+            .orIgnore()
+            .execute();
+        }
+      }
     }
     return result;
   }
@@ -57,51 +62,63 @@ export class UniverseService {
     if (this.syncing) return { systems: 0, constellations: 0, regions: 0, names: 0 };
     this.syncing = true;
     try {
-      const [systems, constellations, regions] = await Promise.all([
-        this.esi.getAll<any>('/universe/systems/'),
-        this.esi.getAll<any>('/universe/constellations/'),
-        this.esi.getAll<any>('/universe/regions/'),
+      // 列表端点只返回 ID 数组，需逐个拉详情（详情自带 name/security/stargates 等）
+      const [systemIds, constellationIds, regionIds] = await Promise.all([
+        this.esi.getAll<number>('/universe/systems/'),
+        this.esi.getAll<number>('/universe/constellations/'),
+        this.esi.getAll<number>('/universe/regions/'),
       ]);
-      const ids = [...systems.map((s) => s.system_id), ...constellations.map((c) => c.constellation_id), ...regions.map((r) => r.region_id)];
-      const live = await this.esi.resolveNames(ids);
+      const syncedAt = new Date();
 
-      const constMap = new Map(constellations.map((c) => [c.constellation_id, c]));
-      const sysBatch: UniverseSystem[] = systems.map((s) => {
+      const knownConst = new Set((await this.names.find({ where: { category: 'constellation' }, select: ['entityId'] })).map((n) => n.entityId));
+      const knownRegion = new Set((await this.names.find({ where: { category: 'region' }, select: ['entityId'] })).map((n) => n.entityId));
+      const constDetails = await this.fetchAll((id) => this.esi.getUniverseConstellation(id), constellationIds.filter((id) => !knownConst.has(id)));
+      const regionDetails = await this.fetchAll((id) => this.esi.getUniverseRegion(id), regionIds.filter((id) => !knownRegion.has(id)));
+      const storedConst = await this.names.find({ where: { category: 'constellation' } });
+      const constMap = new Map<any, any>();
+      for (const row of storedConst) {
+        try { const o = JSON.parse(row.meta || 'null'); if (o?.region_id) constMap.set(row.entityId, o); } catch { /* ignore */ }
+      }
+      for (const c of constDetails) constMap.set(c.constellation_id, c);
+      const nameBatch: any[] = [];
+      for (const c of constDetails) {
+        nameBatch.push({ entityId: c.constellation_id, category: 'constellation', name: c.name || `#${c.constellation_id}`, meta: JSON.stringify(c), syncedAt });
+      }
+      for (const r of regionDetails) {
+        nameBatch.push({ entityId: r.region_id, category: 'region', name: r.name || `#${r.region_id}`, meta: JSON.stringify(r), syncedAt });
+      }
+
+      const knownSystems = new Set((await this.systems.find({ select: ['systemId'] })).map((s) => s.systemId));
+      const pendingSystemIds = systemIds.filter((id) => !knownSystems.has(id));
+      this.logger.log(`星系全量 ${systemIds.length}，已存 ${knownSystems.size}，待拉详情 ${pendingSystemIds.length}`);
+      const systemDetails = await this.fetchAll((id) => this.esi.getUniverseSystem(id), pendingSystemIds);
+      const sysBatch = systemDetails.map((s) => {
         const c = constMap.get(s.constellation_id);
-        return this.systems.create({
+        nameBatch.push({ entityId: s.system_id, category: 'system', name: s.name || `#${s.system_id}`, meta: JSON.stringify(s), syncedAt });
+        return {
           systemId: s.system_id,
-          name: live[s.system_id]?.name || `System ${s.system_id}`,
+          name: s.name || `System ${s.system_id}`,
           constellationId: s.constellation_id ?? null,
           regionId: c?.region_id ?? null,
           security: Number(s.security ?? 0),
           stargates: JSON.stringify(s.stargates ?? []),
-          planets: JSON.stringify(s.planets ?? []),
-          syncedAt: new Date(),
-        });
+          planets: JSON.stringify([...(s.planets ?? [])].map((p: any) => p.planet_id)),
+          syncedAt,
+        };
       });
-      await this.systems.save(sysBatch, { chunk: 500 });
-
-      const nameBatch: UniverseName[] = [];
-      for (const [category, list, idKey] of [
-        ['system', systems, 'system_id'],
-        ['constellation', constellations, 'constellation_id'],
-        ['region', regions, 'region_id'],
-      ] as const) {
-        for (const item of list as any[]) {
-          const id = item[idKey];
-          nameBatch.push(this.names.create({
-            entityId: id, category,
-            name: live[id]?.name || `#${id}`,
-            meta: JSON.stringify(item),
-            syncedAt: new Date(),
-          }));
-        }
+      for (let i = 0; i < sysBatch.length; i += 500) {
+        await this.systems.createQueryBuilder().insert().into(UniverseSystem)
+          .values(sysBatch.slice(i, i + 500))
+          .orIgnore()
+          .execute();
       }
-      await this.names.delete({ category: 'system' });
-      await this.names.delete({ category: 'constellation' });
-      await this.names.delete({ category: 'region' });
-      await this.names.save(nameBatch, { chunk: 500 });
-      return { systems: sysBatch.length, constellations: constellations.length, regions: regions.length, names: nameBatch.length };
+      for (let i = 0; i < nameBatch.length; i += 500) {
+        await this.names.createQueryBuilder().insert().into(UniverseName)
+          .values(nameBatch.slice(i, i + 500))
+          .orIgnore()
+          .execute();
+      }
+      return { systems: sysBatch.length, constellations: constDetails.length, regions: regionDetails.length, names: nameBatch.length };
     } catch (e) {
       this.logger.error(`同步 Universe 失败: ${(e as Error).message}`);
       throw e;
@@ -113,5 +130,18 @@ export class UniverseService {
   async stats() {
     const [nameCount, systemCount] = await Promise.all([this.names.count(), this.systems.count()]);
     return { names: nameCount, systems: systemCount };
+  }
+
+  /** 限并发批量拉取详情，出错的 ID 跳过 */
+  private async fetchAll<T>(fn: (id: number) => Promise<T>, ids: number[]): Promise<T[]> {
+    const out: T[] = [];
+    const concurrency = 15;
+    for (let i = 0; i < ids.length; i += concurrency) {
+      const chunk = ids.slice(i, i + concurrency);
+      const results = await Promise.all(chunk.map((id) => fn(id).catch(() => null)));
+      for (const r of results) if (r) out.push(r);
+      if (i % 300 === 0) this.logger.log(`Universe 同步进度 ${i}/${ids.length}`);
+    }
+    return out;
   }
 }

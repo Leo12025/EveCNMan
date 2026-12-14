@@ -1,4 +1,4 @@
-import { Column, Entity, Index, PrimaryColumn, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 
 /**
  * EVE Universe 统一字典：星系 / 星座 / 区域 / 类型 / 分组 / 类别 / 空间站 / 建筑 / 种族 / 势力等。
@@ -7,13 +7,10 @@ import { Column, Entity, Index, PrimaryColumn, PrimaryGeneratedColumn } from 'ty
 @Entity('universe_names')
 @Index(['category', 'name'])
 export class UniverseName {
-  @PrimaryGeneratedColumn()
-  id: number;
-
-  @Column({ type: 'varchar', length: 24 })
+  @PrimaryColumn({ type: 'varchar', length: 24 })
   category: string;
 
-  @Column({ type: 'bigint' })
+  @PrimaryColumn({ type: 'bigint' })
   @Index()
   entityId: number;
 

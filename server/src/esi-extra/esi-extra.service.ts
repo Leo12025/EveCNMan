@@ -135,8 +135,9 @@ export class EsiExtraService {
           aggressorName: systemNames[raw.aggressor?.corporation_id ?? raw.aggressor?.alliance_id] || null,
           defender: raw.defender?.corporation_id ?? raw.defender?.alliance_id,
           defenderName: systemNames[raw.defender?.corporation_id ?? raw.defender?.alliance_id] || null,
-          kills: raw.kills?.length ?? raw.killmails?.length ?? 0,
-          startedAt: raw.start_time ?? null,
+          shipsKilled: (raw.aggressor?.ships_killed ?? 0) + (raw.defender?.ships_killed ?? 0),
+          iskDestroyed: (raw.aggressor?.isk_destroyed ?? 0) + (raw.defender?.isk_destroyed ?? 0),
+          startedAt: raw.started ?? raw.start_time ?? raw.declared ?? null,
         } : null;
         return { ...r, title, raw, systemName: systemId ? systemNames[systemId] || null : null, warDetail };
       }),
@@ -351,7 +352,9 @@ export class EsiExtraService {
           title: aggr && def ? `${names[aggr] || aggr} vs ${names[def] || def}` : w.title,
           aggressorName: aggr ? names[aggr] || null : null,
           defenderName: def ? names[def] || null : null,
-          kills: raw?.kills?.length ?? raw?.killmails?.length ?? 0,
+          shipsKilled: (raw?.aggressor?.ships_killed ?? 0) + (raw?.defender?.ships_killed ?? 0),
+          iskDestroyed: (raw?.aggressor?.isk_destroyed ?? 0) + (raw?.defender?.isk_destroyed ?? 0),
+          startedAt: raw?.started ?? null,
         };
       }),
       sovereignty: sov.map((s) => ({ ...s, raw: s.raw ? JSON.parse(s.raw) : null })),

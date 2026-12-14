@@ -768,7 +768,7 @@ export class EsiSyncService {
         raw.campaign_id ?? raw.faction_id ?? raw.facility_id ?? raw.planet_id ?? raw.fleet_id ??
         raw.incursion_id ?? raw.type_id ?? raw.date ?? raw.time ?? raw.id ?? '',
       );
-      const occurredRaw = raw.timestamp ?? raw.date ?? raw.issued ?? raw.start_date ?? raw.start_time ?? raw.expires_date ?? raw.time ?? raw.last_seen ?? null;
+      const occurredRaw = raw.timestamp ?? raw.date ?? raw.issued ?? raw.start_date ?? raw.start_time ?? raw.started ?? raw.declared ?? raw.finished ?? raw.expires_date ?? raw.time ?? raw.last_seen ?? null;
       const occurredAt = occurredRaw ? new Date(occurredRaw) : null;
       let title: string | null = null;
       let relatedId: number | null = null;
@@ -792,7 +792,7 @@ export class EsiSyncService {
         const def = raw.defender?.corporation_id ?? raw.defender?.alliance_id;
         title = aggr && def ? `战争 #${raw.war_id ?? raw.id} · ${aggr} vs ${def}` : `战争 #${raw.war_id ?? raw.id ?? ''}`;
         relatedId = aggr ?? def ?? null;
-        value = Number(raw.kills?.length ?? raw.killmails?.length ?? 0);
+        value = Number(raw.aggressor?.isk_destroyed ?? 0) + Number(raw.defender?.isk_destroyed ?? 0);
       } else if (domain === 'sovereignty') {
         title = raw.solar_system_id ? `${raw.event_type ?? '主权战事'} · 星系 ${raw.solar_system_id}` : null;
         relatedId = raw.solar_system_id ?? raw.structure_id ?? null;
@@ -945,20 +945,19 @@ export class EsiSyncService {
   private async syncWarsDetailed(): Promise<any[]> {
     const ids: number[] = await this.esi.getWars();
     const existing = await this.records.find({ where: { domain: 'war' }, select: ['externalId', 'raw'] });
-    const detailed = new Set(
-      existing.filter((e) => {
-        try { return !!(e.raw && JSON.parse(e.raw)?.aggressor); } catch { return false; }
-      }).map((e) => e.externalId),
-    );
-    const pending = ids.filter((id) => !detailed.has(String(id))).slice(-300);
-    const results = new Map<number, any>();
+    const localRaw = new Map<string, any>();
+    for (const e of existing) {
+      try { const o = e.raw ? JSON.parse(e.raw) : null; if (o?.aggressor) localRaw.set(e.externalId, o); } catch { /* ignore */ }
+    }
+    const pending = ids.filter((id) => !localRaw.has(String(id))).slice(-500);
+    const results = new Map<string, any>(localRaw);
     for (let i = 0; i < pending.length; i += 10) {
       const chunk = pending.slice(i, i + 10);
       await Promise.all(chunk.map(async (id) => {
-        try { results.set(id, await this.esi.getWar(id)); } catch { /* 战争可能已关闭 */ }
+        try { results.set(String(id), await this.esi.getWar(id)); } catch { /* 战争可能已关闭 */ }
       }));
     }
-    return ids.map((id) => results.get(id) || { war_id: id });
+    return ids.map((id) => results.get(String(id)) || { war_id: id });
   }
 
   /** 公开领域同步（战争/主权/FW/入侵/忠诚店等，无需授权） */

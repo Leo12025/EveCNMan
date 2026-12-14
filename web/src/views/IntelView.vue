@@ -142,7 +142,7 @@
                   </template>
                 </el-table-column>
                 <el-table-column label="击杀" width="80" align="center">
-                  <template #default="{ row }">{{ row.kills || row.value || '—' }}</template>
+                  <template #default="{ row }">{{ row.shipsKilled != null ? row.shipsKilled : '—' }}</template>
                 </el-table-column>
                 <el-table-column prop="occurredAt" label="开始" width="140">
                   <template #default="{ row }">{{ row.occurredAt ? fmtDate(row.occurredAt) : '—' }}</template>
