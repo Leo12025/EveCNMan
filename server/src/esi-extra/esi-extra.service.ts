@@ -7,6 +7,7 @@ import { Membership } from '../common/entities/membership.entity';
 import { WalletJournal } from '../common/entities/wallet-journal.entity';
 import { Asset } from '../common/entities/asset.entity';
 import { EsiService } from '../esi/esi.service';
+import { UniverseService } from '../universe/universe.service';
 
 export interface ExtraActor {
   sub: number;
@@ -49,6 +50,7 @@ export class EsiExtraService {
     @InjectRepository(WalletJournal) private readonly journals: Repository<WalletJournal>,
     @InjectRepository(Asset) private readonly assets: Repository<Asset>,
     private readonly esi: EsiService,
+    private readonly universe: UniverseService,
   ) {}
 
   domains() {
@@ -104,9 +106,19 @@ export class EsiExtraService {
     qb.orderBy('r.occurredAt', 'DESC').addOrderBy('r.id', 'DESC')
       .skip((page - 1) * pageSize).take(pageSize);
     const [items, total] = await qb.getManyAndCount();
+    const parsed = items.map((r) => {
+      let raw: any = null;
+      try { raw = r.raw ? JSON.parse(r.raw) : null; } catch { raw = null; }
+      return { r, raw };
+    });
+    const refIds = [...new Set(parsed.flatMap(({ raw }) => [
+      raw?.solar_system_id, raw?.staging_solar_system_id, raw?.constellation_id, raw?.structure_id,
+      raw?.aggressor?.corporation_id, raw?.aggressor?.alliance_id,
+      raw?.defender?.corporation_id, raw?.defender?.alliance_id,
+    ]).filter((id) => Number.isFinite(id) && id > 0))] as number[];
+    const systemNames = refIds.length ? await this.universe.resolve(refIds) : {};
     return {
-      items: items.map((r) => {
-        const raw = r.raw ? JSON.parse(r.raw) : null;
+      items: parsed.map(({ r, raw }) => {
         let title = r.title;
         if (!title && raw) {
           title = raw.subject ?? raw.title ?? raw.description ??
@@ -115,7 +127,18 @@ export class EsiExtraService {
             (raw.solar_system_id != null ? `星系 ${raw.solar_system_id}` : null) ??
             (raw.type_id != null ? `类型 ${raw.type_id}` : null);
         }
-        return { ...r, title, raw };
+        const systemId = raw?.solar_system_id ?? raw?.staging_solar_system_id ?? null;
+        if (systemId && systemNames[systemId]) title = `${systemNames[systemId]}（${systemId}）`;
+        else if (raw?.constellation_id && systemNames[raw.constellation_id]) title = `${systemNames[raw.constellation_id]} 星座`;
+        const warDetail = raw?.aggressor || raw?.defender ? {
+          aggressor: raw.aggressor?.corporation_id ?? raw.aggressor?.alliance_id,
+          aggressorName: systemNames[raw.aggressor?.corporation_id ?? raw.aggressor?.alliance_id] || null,
+          defender: raw.defender?.corporation_id ?? raw.defender?.alliance_id,
+          defenderName: systemNames[raw.defender?.corporation_id ?? raw.defender?.alliance_id] || null,
+          kills: raw.kills?.length ?? raw.killmails?.length ?? 0,
+          startedAt: raw.start_time ?? null,
+        } : null;
+        return { ...r, title, raw, systemName: systemId ? systemNames[systemId] || null : null, warDetail };
       }),
       total, page, pageSize,
     };
@@ -308,6 +331,30 @@ export class EsiExtraService {
       this.records.find({ where: { domain: 'war' }, order: { occurredAt: 'DESC' }, take: 30 }),
       this.records.find({ where: { domain: 'sovereignty' }, order: { occurredAt: 'DESC' }, take: 30 }),
     ]);
-    return { wars, sovereignty: sov };
+    const parsed = wars.map((w) => {
+      let raw: any = null;
+      try { raw = w.raw ? JSON.parse(w.raw) : null; } catch { raw = null; }
+      return { w, raw };
+    });
+    const orgIds = [...new Set(parsed.flatMap(({ raw }) => [
+      raw?.aggressor?.corporation_id, raw?.aggressor?.alliance_id,
+      raw?.defender?.corporation_id, raw?.defender?.alliance_id,
+    ]).filter((id) => Number.isFinite(id) && id > 0))] as number[];
+    const names = orgIds.length ? await this.universe.resolve(orgIds) : {};
+    return {
+      wars: parsed.map(({ w, raw }) => {
+        const aggr = raw?.aggressor?.corporation_id ?? raw?.aggressor?.alliance_id;
+        const def = raw?.defender?.corporation_id ?? raw?.defender?.alliance_id;
+        return {
+          ...w,
+          raw,
+          title: aggr && def ? `${names[aggr] || aggr} vs ${names[def] || def}` : w.title,
+          aggressorName: aggr ? names[aggr] || null : null,
+          defenderName: def ? names[def] || null : null,
+          kills: raw?.kills?.length ?? raw?.killmails?.length ?? 0,
+        };
+      }),
+      sovereignty: sov.map((s) => ({ ...s, raw: s.raw ? JSON.parse(s.raw) : null })),
+    };
   }
 }

@@ -120,6 +120,7 @@ import {
   Fold,
   Grid,
   House,
+  Location,
   Money,
   Odometer,
   OfficeBuilding,
@@ -193,6 +194,7 @@ const allGroups: MenuGroup[] = [
       { path: '/diplomacy', title: '外交关系', icon: Connection, roles: ['super_admin', 'admin', 'member', 'viewer'] },
       { path: '/notify', title: '通知中心', icon: Bell, roles: ['super_admin', 'admin', 'member', 'viewer'] },
       { path: '/intel', title: '情报中心', icon: Compass, roles: ['super_admin', 'admin', 'member', 'viewer'] },
+      { path: '/map', title: 'EVE 星图', icon: Location, roles: ['super_admin', 'admin', 'member', 'viewer'] },
     ],
   },
   {

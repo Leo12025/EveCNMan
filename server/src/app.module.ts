@@ -13,6 +13,7 @@ import { MembersModule } from './members/members.module';
 import { EsiModule } from './esi/esi.module';
 import { EsiExtraModule } from './esi-extra/esi-extra.module';
 import { EsiWriteModule } from './esi/esi-write.module';
+import { UniverseModule } from './universe/universe.module';
 import { AssetsModule } from './assets/assets.module';
 import { TaxesModule } from './taxes/taxes.module';
 import { DashboardModule } from './dashboard/dashboard.module';
@@ -67,6 +68,7 @@ import entities from './common/entities';
     EsiModule,
     EsiExtraModule,
     EsiWriteModule,
+    UniverseModule,
     AssetsModule,
     TaxesModule,
     DashboardModule,

@@ -8,11 +8,13 @@ import { Membership } from '../common/entities/membership.entity';
 import { WalletJournal } from '../common/entities/wallet-journal.entity';
 import { Asset } from '../common/entities/asset.entity';
 import { EsiModule } from '../esi/esi.module';
+import { UniverseModule } from '../universe/universe.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([EsiRecord, EveAccount, Membership, WalletJournal, Asset]),
     EsiModule,
+    UniverseModule,
   ],
   controllers: [EsiExtraController],
   providers: [EsiExtraService],

@@ -220,6 +220,21 @@ export const esiWriteApi = {
   moveAsset: (id: number, data: any) => client.post(`/esi/write/assets/${id}/move`, data),
 };
 
+/** EVE Universe 字典与星图 */
+export const universeApi = {
+  resolve: (ids: number[]) => client.get('/universe/resolve', { params: { ids: ids.join(',') } }),
+  search: (q: string, category?: string) => client.get('/universe/search', { params: { q, category } }),
+  stats: () => client.get('/universe/stats'),
+  sync: () => client.post('/universe/sync', undefined, { timeout: 180000 }),
+  topology: () => client.get('/universe/map/topology'),
+  hierarchy: () => client.get('/universe/map/hierarchy'),
+  sovereignty: () => client.get('/universe/map/sovereignty'),
+  activity: () => client.get('/universe/map/activity'),
+  route: (origin: number, destination: number, flag = 'shortest') =>
+    client.get('/universe/map/route', { params: { origin, destination, flag } }),
+  detail: (id: number) => client.get(`/universe/map/${id}`),
+};
+
 export const esiApi = {
   syncOrg: (id: number) => client.post(`/esi/orgs/${id}/sync`),
   syncAlliance: (id: number) => client.post(`/esi/orgs/${id}/sync-alliance`),

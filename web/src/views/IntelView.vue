@@ -135,8 +135,15 @@
             <div class="panel">
               <div class="panel-title">EVE 战争状态</div>
               <el-table :data="coalition.wars" size="small" class="dark-table" style="width: 100%">
-                <el-table-column prop="title" label="战争" min-width="180" />
-                <el-table-column prop="value" label="ID" width="100" />
+                <el-table-column label="战争" min-width="200">
+                  <template #default="{ row }">
+                    <span>{{ row.title }}</span>
+                    <span class="muted"> #{{ row.value }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="击杀" width="80" align="center">
+                  <template #default="{ row }">{{ row.kills || row.value || '—' }}</template>
+                </el-table-column>
                 <el-table-column prop="occurredAt" label="开始" width="140">
                   <template #default="{ row }">{{ row.occurredAt ? fmtDate(row.occurredAt) : '—' }}</template>
                 </el-table-column>

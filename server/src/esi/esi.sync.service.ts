@@ -788,9 +788,11 @@ export class EsiSyncService {
       else if (domain === 'corp-history') { relatedId = raw.corporation_id ?? null; }
       else if (domain === 'notification') { title = raw.type ?? null; }
       else if (domain === 'war') {
-        title = `战争 #${raw.war_id ?? raw.id ?? ''}`;
-        relatedId = raw.aggressor?.corporation_id ?? raw.defender?.corporation_id ?? null;
-        value = Number(raw.war_id ?? raw.id ?? 0);
+        const aggr = raw.aggressor?.corporation_id ?? raw.aggressor?.alliance_id;
+        const def = raw.defender?.corporation_id ?? raw.defender?.alliance_id;
+        title = aggr && def ? `战争 #${raw.war_id ?? raw.id} · ${aggr} vs ${def}` : `战争 #${raw.war_id ?? raw.id ?? ''}`;
+        relatedId = aggr ?? def ?? null;
+        value = Number(raw.kills?.length ?? raw.killmails?.length ?? 0);
       } else if (domain === 'sovereignty') {
         title = raw.solar_system_id ? `${raw.event_type ?? '主权战事'} · 星系 ${raw.solar_system_id}` : null;
         relatedId = raw.solar_system_id ?? raw.structure_id ?? null;
@@ -939,11 +941,31 @@ export class EsiSyncService {
     return counts;
   }
 
+  /** 战争详情同步：/wars/ 仅返回 ID，逐个拉详情；已有详情的不重复拉取，控制并发 */
+  private async syncWarsDetailed(): Promise<any[]> {
+    const ids: number[] = await this.esi.getWars();
+    const existing = await this.records.find({ where: { domain: 'war' }, select: ['externalId', 'raw'] });
+    const detailed = new Set(
+      existing.filter((e) => {
+        try { return !!(e.raw && JSON.parse(e.raw)?.aggressor); } catch { return false; }
+      }).map((e) => e.externalId),
+    );
+    const pending = ids.filter((id) => !detailed.has(String(id))).slice(-300);
+    const results = new Map<number, any>();
+    for (let i = 0; i < pending.length; i += 10) {
+      const chunk = pending.slice(i, i + 10);
+      await Promise.all(chunk.map(async (id) => {
+        try { results.set(id, await this.esi.getWar(id)); } catch { /* 战争可能已关闭 */ }
+      }));
+    }
+    return ids.map((id) => results.get(id) || { war_id: id });
+  }
+
   /** 公开领域同步（战争/主权/FW/入侵/忠诚店等，无需授权） */
   async syncPublicExtras(): Promise<Record<string, number>> {
     const counts: Record<string, number> = {};
     const tasks: Array<[string, () => Promise<any>, number]> = [
-      ['war', () => this.esi.getWars(), 0],
+      ['war', () => this.syncWarsDetailed(), 0],
       ['sovereignty', () => this.esi.getSovereigntyCampaigns(), 0],
       // FW 排行榜是单一对象且无顶层 ID，注入固定 id 保证幂等（否则每次同步新增一条）
       ['fw', async () => {
