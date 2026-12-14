@@ -150,7 +150,12 @@
             </div>
             <div class="scope-groups">
               <div v-for="(items, category) in groupedScopes" :key="category" class="scope-group">
-                <div class="scope-group-title">{{ categoryLabel(category) }}（{{ items.length }}）</div>
+                <div class="scope-group-title">
+                  {{ categoryLabel(category) }}（{{ items.length }}）
+                  <span v-if="items.filter((s: any) => isAuthorized(s.id)).length" class="authorized-count">
+                    已授权 {{ items.filter((s: any) => isAuthorized(s.id)).length }}
+                  </span>
+                </div>
                 <el-checkbox
                   v-for="s in items"
                   :key="s.id"
@@ -161,6 +166,9 @@
                   <span class="scope-name">{{ s.label }}</span>
                   <el-tag :type="riskType(s.risk)" size="small" effect="plain" class="risk-tag">
                     {{ riskLabel(s.risk) }}风险
+                  </el-tag>
+                  <el-tag v-if="isAuthorized(s.id)" type="success" size="small" effect="dark" class="authorized-tag">
+                    已授权
                   </el-tag>
                   <span class="scope-desc">{{ s.description }}</span>
                 </el-checkbox>
@@ -306,6 +314,20 @@ const groupedScopes = computed(() => {
 const highRiskCount = computed(() =>
   selectedScopes.value.filter((id) => scopeCatalog.value.scopes?.find((s: any) => s.id === id)?.risk === 'high').length,
 );
+/** 当前账号名下所有角色已授予的 scope 并集（用于标注「已授权」） */
+const authorizedScopes = computed(() => {
+  const set = new Set<string>();
+  for (const a of accounts.value || []) {
+    const raw = a.scopes || '';
+    for (const s of (typeof raw === 'string' ? raw.split(/\s+/) : [])) {
+      if (s) set.add(s);
+    }
+  }
+  return set;
+});
+function isAuthorized(id: string) {
+  return authorizedScopes.value.has(id);
+}
 function categoryLabel(c: string) {
   return scopeCatalog.value.categoryLabels?.[c] || c;
 }
@@ -717,6 +739,15 @@ async function unbind(row: any) {
 }
 .risk-tag {
   margin-left: 2px;
+}
+.authorized-tag {
+  margin-left: 2px;
+}
+.authorized-count {
+  color: #67c23a;
+  font-size: 11px;
+  font-weight: 400;
+  margin-left: 6px;
 }
 .scope-desc {
   color: #5b6780;

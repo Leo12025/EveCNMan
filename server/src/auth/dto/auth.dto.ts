@@ -29,7 +29,13 @@ export class CallbackUrlDto {
 export class SwitchToPlatformDto {
   @IsString()
   @IsNotEmpty()
-  @MaxLength(256)
+  @Matches(/^\S+$/, { message: '用户名不能包含空白字符' })
+  @MaxLength(64)
+  username: string;
+
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
   password: string;
 }
 

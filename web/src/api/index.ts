@@ -28,7 +28,8 @@ export const authApi = {
   setPassword: (currentPassword: string | undefined, newPassword: string) =>
     client.post('/auth/set-password', { currentPassword, newPassword }),
   /** EVE 角色身份验证平台密码后切换到平台账号 */
-  switchToPlatform: (password: string) => client.post('/auth/switch-to-platform', { password }),
+  switchToPlatform: (username: string, password: string) =>
+    client.post('/auth/switch-to-platform', { username, password }),
 };
 
 export const userApi = {

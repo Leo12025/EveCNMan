@@ -493,39 +493,59 @@ export class AuthService {
    * 角色持有者可在身份更新/授权后，通过验证平台账号密码「切换」到平台账号会话，获得平台权限
    * （名下所有聚合角色的并集）。当前若已是平台账号则无需切换。
    */
-  async switchToPlatform(userId: number, password: string): Promise<{ token: string; user: any }> {
+  async switchToPlatform(userId: number, username: string, password: string): Promise<{ token: string; user: any; created: boolean }> {
     const identity = await this.users.findOne({ where: { id: userId } });
     if (!identity) throw new UnauthorizedException('用户不存在');
     if (identity.kind === 'platform') {
       throw new BadRequestException('当前已是平台账号，无需切换');
     }
 
-    // 找到该 EVE 角色身份对应的账号（user=角色独立身份），取其归属平台账号
+    const name = normalizeUsername(username);
+    if (name.length < 3 || name.length > 64) throw new BadRequestException('用户名长度需为 3-64 个字符');
+    if (isReservedUsername(name)) throw new BadRequestException('用户名前缀 eve: / eve_ 为系统保留');
+    if (String(password || '').length < 8) throw new BadRequestException('密码至少 8 位');
+
+    // 找到该 EVE 角色身份对应的账号（user=角色独立身份）
     const account = await this.accounts.findOne({
       where: { user: { id: userId } },
       relations: ['user', 'platformUser'],
     });
-    const platform = account?.platformUser ?? null;
-    if (!platform || platform.kind !== 'platform') {
-      throw new BadRequestException('当前 EVE 角色未绑定平台账号，无法切换到平台账号（请先由平台账号绑定该角色）');
+    if (!account) throw new BadRequestException('当前角色身份无对应账号，请重新授权绑定');
+
+    // 用户名存在 → 视为登录（校验密码）；不存在 → 注册新平台账号
+    const existing = await this.users.findOne({ where: { username: name } });
+    let platform: User;
+    let created = false;
+    if (existing) {
+      platform = await this.findPlatformForCredentials(name, password);
+    } else {
+      platform = await this.users.save(
+        this.users.create({ username: name, kind: 'platform', role: 'member', passwordHash: hashPassword(password) }),
+      );
+      created = true;
     }
 
-    // 显式加载平台账号密码哈希（passwordHash 标记为 select:false，不会随普通查询返回）
-    const platformWithSecret = await this.users
-      .createQueryBuilder('u')
-      .addSelect('u.passwordHash')
-      .where('u.id = :id', { id: platform.id })
-      .getOne();
-    if (!platformWithSecret?.passwordHash) {
-      throw new BadRequestException('该平台账号尚未设置密码，无法切换（请先在「平台账号密码」中设置）');
+    // 若角色已归属其他平台账号，拒绝（避免静默改归属）；自动生成的 eve_ 空密码账号允许被覆盖
+    if (account.platformUser && account.platformUser.id !== platform.id) {
+      const bound = await this.users
+        .createQueryBuilder('u')
+        .addSelect('u.passwordHash')
+        .where('u.id = :id', { id: account.platformUser.id })
+        .getOne();
+      if (bound?.passwordHash) {
+        throw new BadRequestException(
+          `角色「${account.characterName}」已绑定到平台账号「${account.platformUser.username}」，请先解绑后再升级`,
+        );
+      }
     }
-    if (!platformWithSecret.isActive) throw new UnauthorizedException('平台账号已停用，无法切换');
-    if (!verifyPassword(password || '', platformWithSecret.passwordHash)) {
-      throw new UnauthorizedException('平台账号密码错误，切换失败');
+
+    if (account.platformUser?.id !== platform.id) {
+      account.platformUser = platform;
+      await this.accounts.save(account);
     }
 
     const token = this.sign(platform);
-    return { token, user: await this.me(platform.id) };
+    return { token, user: await this.me(platform.id), created };
   }
 
   /** 演示登录（未配置 SSO 时用于本地体验）；演示账号为平台账号，可聚合多个角色 */

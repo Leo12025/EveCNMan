@@ -68,21 +68,34 @@
       </main>
     </div>
 
-    <el-dialog v-model="switchVisible" title="切换到平台账号" width="380px">
+    <el-dialog v-model="switchVisible" title="升级为平台账号" width="520px">
       <p class="switch-tip">
         当前为 EVE 角色「{{ displayName }}」，仅拥有该角色的数据权限。<br />
-        输入归属平台账号密码后，将获得名下所有角色的权限并集。
+        输入平台账号的用户名和密码：账号已存在则视为登录并绑定该角色，不存在则自动注册并绑定。绑定后即获得名下所有角色的权限并集。
       </p>
-      <el-input
-        v-model="platformPassword"
-        type="password"
-        show-password
-        placeholder="平台账号密码"
-        @keyup.enter="confirmSwitch"
-      />
+      <el-form label-width="84px">
+        <el-form-item label="用户名">
+          <el-input
+            v-model="platformUsername"
+            placeholder="已有账号直接登录，新用户名将自动注册"
+            autocomplete="username"
+            @keyup.enter="confirmSwitch"
+          />
+        </el-form-item>
+        <el-form-item label="密码">
+          <el-input
+            v-model="platformPassword"
+            type="password"
+            show-password
+            placeholder="至少 8 位"
+            autocomplete="current-password"
+            @keyup.enter="confirmSwitch"
+          />
+        </el-form-item>
+      </el-form>
       <template #footer>
         <el-button @click="switchVisible = false">取消</el-button>
-        <el-button type="primary" :loading="switching" @click="confirmSwitch">切换</el-button>
+        <el-button type="primary" :loading="switching" @click="confirmSwitch">确认升级</el-button>
       </template>
     </el-dialog>
   </div>
@@ -242,24 +255,30 @@ const roleLabel = computed(() => {
 });
 const isEveSession = computed(() => store.user?.kind === 'eve');
 const switchVisible = ref(false);
+const platformUsername = ref('');
 const platformPassword = ref('');
 const switching = ref(false);
 
 async function confirmSwitch() {
+  if (!platformUsername.value.trim()) {
+    ElMessage.warning('请输入平台账号用户名');
+    return;
+  }
   if (!platformPassword.value) {
-    ElMessage.warning('请输入平台账号密码');
+    ElMessage.warning('请输入密码（至少 8 位）');
     return;
   }
   switching.value = true;
   try {
-    const res = await authApi.switchToPlatform(platformPassword.value);
+    const res = await authApi.switchToPlatform(platformUsername.value.trim(), platformPassword.value);
     store.setToken(res.token);
     await store.fetchMe();
     switchVisible.value = false;
+    platformUsername.value = '';
     platformPassword.value = '';
-    ElMessage.success('已切换到平台账号');
+    ElMessage.success(res.created ? '平台账号已创建，角色已绑定并切换' : '已登录平台账号并绑定角色');
   } catch (e: any) {
-    ElMessage.error(e?.message || '切换失败');
+    ElMessage.error(e?.response?.data?.message || e?.message || '升级失败');
   } finally {
     switching.value = false;
   }
@@ -283,6 +302,7 @@ onMounted(async () => {
 
 function onCommand(cmd: string) {
   if (cmd === 'switch-platform') {
+    platformUsername.value = '';
     platformPassword.value = '';
     switchVisible.value = true;
   } else if (cmd === 'logout') {

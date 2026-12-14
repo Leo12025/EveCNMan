@@ -107,7 +107,7 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @Post('switch-to-platform')
   switchToPlatform(@CurrentUser() user: AuthUser, @Body() dto: SwitchToPlatformDto) {
-    return this.auth.switchToPlatform(user.sub, dto.password);
+    return this.auth.switchToPlatform(user.sub, dto.username, dto.password);
   }
 
   /** 未登录 SSO 登录：可附平台账号密码，把角色关联到已有账号 */
