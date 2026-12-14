@@ -140,10 +140,10 @@ const treeProps = { children: 'children', label: 'name' };
 watch(filterText, (v) => treeRef.value?.filter(v));
 
 const matchedCount = computed(() => {
-  if (!filterText.value) return treeData.value.reduce((n, r) => n + r.children.reduce((m: number, c: any) => m + c.systems.length, 0), 0);
+  if (!filterText.value) return treeData.value.reduce((n, r) => n + r.children.reduce((m: number, c: any) => m + (c.children?.length || 0), 0), 0);
   let n = 0;
   const kw = filterText.value.toLowerCase();
-  for (const r of treeData.value) for (const c of r.children) for (const s of c.systems) {
+  for (const r of treeData.value) for (const c of r.children) for (const s of (c.children || [])) {
     if (s.name.toLowerCase().includes(kw) || String(s.id).includes(kw) || c.name.toLowerCase().includes(kw) || r.name.toLowerCase().includes(kw)) n++;
   }
   return n;
@@ -227,7 +227,7 @@ async function jumpTo(id: number) {
   treeRef.value?.filter('');
   let targetKey = '';
   let parentKeys: string[] = [];
-  outer: for (const r of treeData.value) for (const c of r.children) for (const s of c.systems) {
+  outer: for (const r of treeData.value) for (const c of r.children) for (const s of (c.children || [])) {
     if (s.id === id) { targetKey = s.key; parentKeys = [r.key, c.key]; break outer; }
   }
   if (targetKey) {
@@ -257,7 +257,7 @@ function constellationName(id: number) {
 }
 function systemName(id: number) {
   if (routeNames.value[id]) return routeNames.value[id];
-  for (const r of treeData.value) for (const c of r.children) { const s = c.systems.find((x: any) => x.id === id); if (s) return s.name; }
+  for (const r of treeData.value) for (const c of r.children) { const s = (c.children || []).find((x: any) => x.id === id); if (s) return s.name; }
   return String(id);
 }
 
