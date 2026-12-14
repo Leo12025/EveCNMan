@@ -66,8 +66,29 @@ export class UniverseController {
   }
 
   @Get('map/graph')
-  graph(@Query('regionId') regionId?: number, @Query('constellationId') constellationId?: number) {
-    return this.map.graph(regionId ? Number(regionId) : undefined, constellationId ? Number(constellationId) : undefined);
+  graph(
+    @Query('regionId') regionId?: number,
+    @Query('constellationId') constellationId?: number,
+    @Query('systemIds') systemIds?: string,
+  ) {
+    const ids = (systemIds || '').split(/[,\s]+/).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+    return this.map.graph(
+      regionId ? Number(regionId) : undefined,
+      constellationId ? Number(constellationId) : undefined,
+      ids.length ? ids : undefined,
+    );
+  }
+
+  @Get('map/plan-route')
+  planRoute(
+    @Query('origin') origin: number,
+    @Query('destination') destination: number,
+    @Query('via') via?: string,
+    @Query('avoid') avoid?: string,
+  ) {
+    const viaIds = (via || '').split(/[,\s]+/).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+    const avoidIds = (avoid || '').split(/[,\s]+/).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+    return this.map.planRoute(Number(origin), Number(destination), viaIds, avoidIds);
   }
 
   @Get('map/:id')

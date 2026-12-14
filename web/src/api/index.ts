@@ -239,7 +239,19 @@ export const universeApi = {
   sync: () => client.post('/universe/sync', undefined, { timeout: 600000 }),
   topology: () => client.get('/universe/map/topology'),
   tree: () => client.get('/universe/map/tree'),
-  graph: (params: { regionId?: number; constellationId?: number } = {}) => client.get('/universe/map/graph', { params }),
+  graph: (params: { regionId?: number; constellationId?: number; systemIds?: number[] } = {}) =>
+    client.get('/universe/map/graph', {
+      params: { ...params, ...(params.systemIds?.length ? { systemIds: params.systemIds.join(',') } : { systemIds: undefined }) },
+    }),
+  planRoute: (params: { origin: number; destination: number; via?: number[]; avoid?: number[] }) =>
+    client.get('/universe/map/plan-route', {
+      params: {
+        origin: params.origin,
+        destination: params.destination,
+        via: params.via?.length ? params.via.join(',') : undefined,
+        avoid: params.avoid?.length ? params.avoid.join(',') : undefined,
+      },
+    }),
   hierarchy: () => client.get('/universe/map/hierarchy'),
   sovereignty: () => client.get('/universe/map/sovereignty'),
   activity: () => client.get('/universe/map/activity'),

@@ -756,8 +756,11 @@ export class EsiService {
   getIndustryRates() {
     return this.getAll<any>(`/industry/rates/`);
   }
-  getRoute(origin: number, destination: number, flag = 'shortest') {
-    return this.get<any[]>(`/route/${origin}/${destination}/`, undefined, { flag });
+  getRoute(origin: number, destination: number, flag = 'shortest', avoid?: number[]) {
+    return this.get<any[]>(`/route/${origin}/${destination}/`, undefined, {
+      flag,
+      ...(avoid?.length ? { avoid: avoid.join(',') } : {}),
+    });
   }
   getSovereigntyMap() {
     return this.getAll<any>(`/sovereignty/map/`);

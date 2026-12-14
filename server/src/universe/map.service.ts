@@ -40,12 +40,14 @@ export class MapService {
    * 可视化图数据：节点（含三维真实坐标）+ 星门连线，支持按区域/星座下钻。
    * 坐标归一化到 [-1000,1000]，供 2D 平面布局与 3D 视图共用。
    */
-  async graph(regionId?: number, constellationId?: number) {
-    const [systems, gates, nameRows] = await Promise.all([
+  async graph(regionId?: number, constellationId?: number, systemIds?: number[]) {
+    const [allSystems, gates, nameRows] = await Promise.all([
       this.systems.find(),
       this.stargates.find(),
       this.names.find({ where: { category: 'system' } }),
     ]);
+    const sysMap = new Map(allSystems.map((s) => [s.systemId, s]));
+    const nameMap = new Map(nameRows.map((n) => [n.entityId, n.name]));
     const posMap = new Map<number, { x: number; y: number; z: number }>();
     for (const n of nameRows) {
       try {
@@ -53,35 +55,97 @@ export class MapService {
         if (o?.position) posMap.set(n.entityId, o.position);
       } catch { /* ignore */ }
     }
-    const scoped = systems.filter((s) =>
+
+    // 选择节点集：显式星系集合（路线/搜索）优先，否则按区域/星座筛选
+    let scoped = allSystems.filter((s) =>
       (regionId ? s.regionId === regionId : true) &&
       (constellationId ? s.constellationId === constellationId : true),
     );
-    // 按当前视图节点集归一化坐标：下钻到区域/星座时坐标铺满画布，避免全宇宙尺度下挤成一点
-    const rawPos = scoped.map((s) => posMap.get(s.systemId)).filter(Boolean) as { x: number; y: number; z: number }[];
+    if (systemIds?.length) {
+      scoped = systemIds.map((id) => sysMap.get(id)).filter(Boolean) as typeof allSystems;
+    }
+    // 防止「全部区域」一次性渲染 8590 节点卡死：无筛选时限制为高安核心区样本
+    const unlimited = !!systemIds?.length || !!regionId || !!constellationId;
+    const truncated = !unlimited && scoped.length > 1200;
+    if (truncated) scoped = scoped.slice(0, 1200);
+
+    const scopedIds = new Set(scoped.map((s) => s.systemId));
+    // 边界星门：一端在当前视图内，另一端在外部（跨星域连接指引）
+    const boundaryIds = new Set<number>();
+    for (const g of gates) {
+      if (scopedIds.has(g.systemId) && !scopedIds.has(g.destinationSystemId)) boundaryIds.add(g.destinationSystemId);
+    }
+    const viewIds = [...scopedIds, ...boundaryIds];
+    const rawPos = viewIds.map((id) => posMap.get(id)).filter(Boolean) as { x: number; y: number; z: number }[];
     const min = { x: Math.min(...rawPos.map((p) => p.x)), y: Math.min(...rawPos.map((p) => p.y)), z: Math.min(...rawPos.map((p) => p.z)) };
     const max = { x: Math.max(...rawPos.map((p) => p.x)), y: Math.max(...rawPos.map((p) => p.y)), z: Math.max(...rawPos.map((p) => p.z)) };
     const span = (k: 'x' | 'y' | 'z') => (max[k] - min[k]) || 1;
     const norm = (v: number, k: 'x' | 'y' | 'z') => Number((((v - min[k]) / span(k)) * 2000 - 1000).toFixed(2));
 
-    const nodeIds = new Set(scoped.map((s) => s.systemId));
-    const nodes = scoped.map((s) => {
-      const p = posMap.get(s.systemId);
+    const makeNode = (id: number, boundary: boolean) => {
+      const s = sysMap.get(id);
+      const p = posMap.get(id);
       return {
-        id: s.systemId,
-        name: s.name,
-        security: s.security,
-        regionId: s.regionId,
-        constellationId: s.constellationId,
+        id,
+        name: nameMap.get(id) || s?.name || `#${id}`,
+        security: s?.security ?? 0,
+        regionId: s?.regionId ?? null,
+        constellationId: s?.constellationId ?? null,
+        boundary,
         x: p ? norm(p.x, 'x') : 0,
         y: p ? norm(p.y, 'y') : 0,
         z: p ? norm(p.z, 'z') : 0,
       };
-    });
+    };
+    const nodes = [
+      ...scoped.map((s) => makeNode(s.systemId, false)),
+      ...[...boundaryIds].map((id) => makeNode(id, true)),
+    ];
+    // 连线含星门 ID 与目的地名称：支持悬停指引和点击跳转
     const links = gates
-      .filter((g) => nodeIds.has(g.systemId) && nodeIds.has(g.destinationSystemId))
-      .map((g) => ({ source: g.systemId, target: g.destinationSystemId }));
-    return { nodes, links };
+      .filter((g) => scopedIds.has(g.systemId))
+      .map((g) => ({
+        source: g.systemId,
+        target: g.destinationSystemId,
+        stargateId: g.stargateId,
+        targetName: nameMap.get(g.destinationSystemId) || `#${g.destinationSystemId}`,
+        boundary: !scopedIds.has(g.destinationSystemId),
+      }));
+    return { nodes, links, truncated, total: allSystems.length };
+  }
+
+  /**
+   * 交通规划：起点 → 途径点... → 终点，规避指定星系。
+   * 分段调用 ESI route（每段支持 avoid），拼接成完整路径；跨星域由 ESI 自动计算。
+   */
+  async planRoute(origin: number, destination: number, via: number[] = [], avoid: number[] = []) {
+    if (!origin || !destination) return { path: [], segments: [], error: '缺少起点或终点' };
+    const points = [origin, ...via.filter((n) => Number.isFinite(n) && n > 0), destination];
+    const away = new Set(avoid.filter((n) => Number.isFinite(n) && n > 0));
+    away.delete(origin); away.delete(destination);
+    const segments: Array<{ from: number; to: number; path: number[] }> = [];
+    const full: number[] = [];
+    for (let i = 0; i < points.length - 1; i++) {
+      const from = points[i];
+      const to = points[i + 1];
+      if (from === to) continue;
+      let path: number[] = [];
+      try { path = await this.esi.getRoute(from, to, 'shortest', [...away]); }
+      catch { path = []; }
+      segments.push({ from, to, path });
+      if (!path.length) return { path: [], segments, error: `第 ${i + 1} 段（${from} → ${to}）无可用航线` };
+      for (const id of path) if (full[full.length - 1] !== id) full.push(id);
+    }
+    // 途经点与规避点名称
+    const nameIds = [...new Set([...full, ...away])];
+    const names = nameIds.length ? await this.universeResolve(nameIds) : {};
+    return {
+      path: full,
+      segments,
+      avoid: [...away],
+      names,
+      length: full.length,
+    };
   }
 
   /**
