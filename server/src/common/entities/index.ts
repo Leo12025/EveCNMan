@@ -32,6 +32,7 @@ import { StructureAlert } from '../../structures/structure-alert.entity';
 import { EsiRecord } from './esi-record.entity';
 import { EsiWriteFlag } from './esi-write-flag.entity';
 import { EsiWriteAudit } from './esi-write-audit.entity';
+import { VisitorAlert } from '../../visitor-alerts/visitor-alert.entity';
 
 export { User } from './user.entity';
 export { EveAccount } from './eve-account.entity';
@@ -66,6 +67,7 @@ export { StructureAlert } from '../../structures/structure-alert.entity';
 export { EsiRecord } from './esi-record.entity';
 export { EsiWriteFlag } from './esi-write-flag.entity';
 export { EsiWriteAudit } from './esi-write-audit.entity';
+export { VisitorAlert } from '../../visitor-alerts/visitor-alert.entity';
 export { UniverseName, UniverseSystem, UniverseStargate } from './universe.entity';
 
 export default [
@@ -105,4 +107,5 @@ export default [
   UniverseName,
   UniverseSystem,
   UniverseStargate,
+  VisitorAlert,
 ];

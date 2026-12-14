@@ -221,6 +221,13 @@ export const esiWriteApi = {
 };
 
 /** EVE Universe 字典与星图 */
+/** 来人预警（本地客户端提交 → 识别身份 → 外交许可判定 → 推送） */
+export const visitorApi = {
+  submit: (data: { name: string; note?: string }) => client.post('/visitor-alerts/submit', data),
+  list: (limit = 50) => client.get('/visitor-alerts', { params: { limit } }),
+  updateStatus: (id: number, status: string) => client.put(`/visitor-alerts/${id}/status`, { status }),
+};
+
 export const universeApi = {
   resolve: (ids: number[]) => client.get('/universe/resolve', { params: { ids: ids.join(',') } }),
   search: (q: string, category?: string) => client.get('/universe/search', { params: { q, category } }),
