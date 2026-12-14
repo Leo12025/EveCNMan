@@ -89,6 +89,15 @@ export const structureAlertApi = {
   resolve: (id: number) => client.post(`/structure-alerts/${id}/resolve`),
 };
 
+export const skillApi = {
+  groups: () => client.get('/skills/groups'),
+  my: (params: any = {}) => client.get('/skills/my', { params }),
+  stats: (params: any = {}) => client.get('/skills/stats', { params }),
+  queue: (params: any = {}) => client.get('/skills/queue', { params }),
+  matrix: (params: any = {}) => client.get('/skills/matrix', { params }),
+  catalog: (params: any = {}) => client.get('/skills/catalog', { params }),
+};
+
 export const assetApi = {
   list: (params: any = {}) => client.get('/assets', { params }),
   my: (params: any = {}) => client.get('/assets/my', { params }),

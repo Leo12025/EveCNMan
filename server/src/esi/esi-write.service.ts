@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { EsiService } from './esi.service';
+import { EsiSyncService } from './esi.sync.service';
 import { WRITE_FEATURES, isWriteFeature } from './write-features';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { EsiWriteAudit, EsiWriteFlag, EveAccount, Membership } from '../common/entities';
@@ -28,6 +29,7 @@ export class EsiWriteService {
     @InjectRepository(EsiWriteAudit) private readonly audits: Repository<EsiWriteAudit>,
     @InjectRepository(EveAccount) private readonly accounts: Repository<EveAccount>,
     @InjectRepository(Membership) private readonly memberships: Repository<Membership>,
+    private readonly sync: EsiSyncService,
   ) {}
 
   /** 管理员：列出全部功能及开关状态 */
@@ -280,20 +282,24 @@ export class EsiWriteService {
   }
 
   // ---- 技能队列 ----
-  skills(user: AuthUser, account: EveAccount, dto: SkillQueueActionDto) {
+  async skills(user: AuthUser, account: EveAccount, dto: SkillQueueActionDto) {
     const id = account.characterId;
+    let result: any;
     if (dto.action === 'remove') {
       if (dto.queuePosition === undefined) throw new ForbiddenException('缺少队列位置');
-      return this.execute(user, account, 'skills.queue', dto.action, dto, (token) =>
+      result = await this.execute(user, account, 'skills.queue', dto.action, dto, (token) =>
         this.esi.delete(`/characters/${id}/skillqueue/${dto.queuePosition}/`, token),
       );
+    } else {
+      if (!dto.skillId || !dto.level) throw new ForbiddenException('缺少技能 ID 或等级');
+      const body: Record<string, number> = { skill_id: dto.skillId, level: dto.level };
+      if (dto.queuePosition !== undefined) body.queue_position = dto.queuePosition;
+      result = await this.execute(user, account, 'skills.queue', dto.action, dto, (token) =>
+        this.esi.post(`/characters/${id}/skillqueue/`, body, token),
+      );
     }
-    if (!dto.skillId || !dto.level) throw new ForbiddenException('缺少技能 ID 或等级');
-    const body: Record<string, number> = { skill_id: dto.skillId, level: dto.level };
-    if (dto.queuePosition !== undefined) body.queue_position = dto.queuePosition;
-    return this.execute(user, account, 'skills.queue', dto.action, dto, (token) =>
-      this.esi.post(`/characters/${id}/skillqueue/`, body, token),
-    );
+    await this.sync.refreshCharacterQueue(id).catch(() => undefined);
+    return result;
   }
 
   // ---- 克隆 ----

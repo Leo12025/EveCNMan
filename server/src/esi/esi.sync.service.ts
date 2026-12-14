@@ -26,6 +26,8 @@ import { IndustryJob } from '../industry/job.entity';
 import { MiningLedger } from '../industry/mining-ledger.entity';
 import { MarketOrder } from '../market/order.entity';
 import { EsiRecord } from '../common/entities/esi-record.entity';
+import { CharacterSkill, CharacterSkillQueue } from '../common/entities/skill.entity';
+import { UniverseType, UniverseGroup } from '../common/entities/universe.entity';
 import { Recruit } from '../members/recruit.entity';
 import { RecruitGate } from '../members/recruit-gate.entity';
 import { MembersService } from '../members/members.service';
@@ -364,10 +366,88 @@ export class EsiSyncService {
     @InjectRepository(WalletBalance) private readonly balances: Repository<WalletBalance>,
     @InjectRepository(CharacterSnapshot) private readonly snapshots: Repository<CharacterSnapshot>,
     @InjectRepository(EsiRecord) private readonly records: Repository<EsiRecord>,
+    @InjectRepository(CharacterSkill) private readonly charSkills: Repository<CharacterSkill>,
+    @InjectRepository(CharacterSkillQueue) private readonly skillQueues: Repository<CharacterSkillQueue>,
+    @InjectRepository(UniverseType) private readonly universeTypes: Repository<UniverseType>,
+    @InjectRepository(UniverseGroup) private readonly universeGroups: Repository<UniverseGroup>,
     private readonly structures: StructuresService,
     private readonly notify: NotifyService,
     private readonly dataSource: DataSource,
   ) {}
+
+  /** 从物品字典批量解析技能 type_id -> {name, groupId, categoryId}，字典缺失时回退空名称 */
+  private async skillLabels(skillIds: number[]): Promise<Record<number, { name: string; groupId: number | null; categoryId: number | null }>> {
+    const out: Record<number, { name: string; groupId: number | null; categoryId: number | null }> = {};
+    const ids = [...new Set(skillIds.filter((id) => id > 0))];
+    if (!ids.length) return out;
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      const rows = await this.universeTypes.createQueryBuilder('t')
+        .select('t.typeId', 'typeId')
+        .addSelect('t.name', 'name')
+        .addSelect('t.groupId', 'groupId')
+        .addSelect('g.categoryId', 'categoryId')
+        .leftJoin(UniverseGroup, 'g', 'g.groupId = t.groupId')
+        .where('t.typeId IN (:...ids)', { ids: chunk })
+        .getRawMany();
+      for (const r of rows) {
+        out[Number(r.typeId)] = {
+          name: r.name,
+          groupId: r.groupId == null ? null : Number(r.groupId),
+          categoryId: r.categoryId == null ? null : Number(r.categoryId),
+        };
+      }
+    }
+    return out;
+  }
+
+  /** 全量覆盖角色技能表 */
+  private async saveCharacterSkills(characterId: number, skills: any[]): Promise<void> {
+    await this.charSkills.delete({ characterId });
+    if (!skills.length) return;
+    const labels = await this.skillLabels(skills.map((s) => s.skill_id));
+    const rows = skills.map((s) => ({
+      characterId,
+      skillId: s.skill_id,
+      name: labels[s.skill_id]?.name || s.name || `技能 #${s.skill_id}`,
+      groupId: labels[s.skill_id]?.groupId ?? null,
+      categoryId: labels[s.skill_id]?.categoryId ?? null,
+      trainedLevel: s.trained_skill_level ?? 0,
+      skillpoints: s.skillpoints_in_skill ?? 0,
+    }));
+    for (let i = 0; i < rows.length; i += 500) {
+      await this.charSkills.createQueryBuilder().insert().into(CharacterSkill).values(rows.slice(i, i + 500)).orIgnore().execute();
+    }
+  }
+
+  /** 全量覆盖技能队列表 */
+  private async saveSkillQueue(characterId: number, queue: any[]): Promise<void> {
+    await this.skillQueues.delete({ characterId });
+    if (!queue.length) return;
+    const labels = await this.skillLabels(queue.map((q) => q.skill_id));
+    const rows = queue.map((q: any, idx: number) => ({
+      characterId,
+      skillId: q.skill_id,
+      name: labels[q.skill_id]?.name || q.name || `技能 #${q.skill_id}`,
+      queuePosition: q.queue_position ?? idx,
+      finishDate: q.finish_date ? new Date(q.finish_date) : null,
+      levelStart: q.level_start ?? 0,
+      levelEnd: q.level_end ?? 1,
+    }));
+    for (let i = 0; i < rows.length; i += 500) {
+      await this.skillQueues.createQueryBuilder().insert().into(CharacterSkillQueue).values(rows.slice(i, i + 500)).orIgnore().execute();
+    }
+  }
+
+  /** 队列写操作后刷新本地队列（含快照），供 ESI 写服务调用 */
+  async refreshCharacterQueue(characterId: number): Promise<number> {
+    const account = await this.accounts.findOne({ where: { characterId } });
+    if (!account?.scopes?.includes(ESI_SCOPES.CHAR_SKILLQUEUE) || !account.accessToken) return 0;
+    const queue = await this.withToken(account, (t) => this.esi.getCharacterSkillQueue(characterId, t));
+    await this.saveSkillQueue(characterId, queue || []);
+    await this.snapshot('character', characterId, { skillQueue: queue || [] });
+    return queue?.length || 0;
+  }
 
   /** 校验当前用户是否可按角色身份或平台归属访问该 EVE 账号 */
   async assertOwnedAccount(accountId: number, userId: number): Promise<void> {
@@ -1024,20 +1104,23 @@ export class EsiSyncService {
       }
     }
 
-    // 技能（附带类型名解析，便于详情页直接展示）
+    // 技能（结构化落表 + 快照兼容，SP 同步回写 membership）
     if (scopes.includes(ESI_SCOPES.CHAR_SKILLS)) {
       try {
         const skills = await this.withToken(account, (t) => this.esi.getCharacterSkills(cid, t));
         if (skills) {
-          const labels = skills.skills?.length ? await this.itemLabels(skills.skills.map((s: any) => s.skill_id)) : {};
-          const list = (skills.skills || []).map((s: any) => ({
+          const rawList = skills.skills || [];
+          const labels = await this.skillLabels(rawList.map((s: any) => s.skill_id));
+          const list = rawList.map((s: any) => ({
             ...s,
             name: labels[s.skill_id]?.name ?? null,
-            category: labels[s.skill_id]?.category ?? null,
+            category: labels[s.skill_id]?.groupId ?? null,
           }));
           await this.snapshot('character', cid, {
             skills: { totalSp: skills.total_sp, unallocatedSp: skills.unallocated_sp, count: list.length, skills: list },
           });
+          await this.saveCharacterSkills(cid, rawList);
+          await this.memberships.update({ characterId: cid }, { sp: skills.total_sp ?? 0 });
           counts.skills = list.length;
         }
       } catch (e) {
@@ -1048,17 +1131,18 @@ export class EsiSyncService {
       try {
         const queue = await this.withToken(account, (t) => this.esi.getCharacterSkillQueue(cid, t));
         if (queue?.length) {
-          const labels = await this.itemLabels(queue.map((q: any) => q.skill_id));
+          const labels = await this.skillLabels(queue.map((q: any) => q.skill_id));
           await this.snapshot('character', cid, {
             skillQueue: queue.map((q: any) => ({
               ...q,
               name: labels[q.skill_id]?.name ?? null,
-              category: labels[q.skill_id]?.category ?? null,
+              category: labels[q.skill_id]?.groupId ?? null,
             })),
           });
         } else {
           await this.snapshot('character', cid, { skillQueue: queue || [] });
         }
+        await this.saveSkillQueue(cid, queue || []);
         counts.skillQueue = queue?.length || 0;
       } catch (e) {
         this.logger.warn(`角色 ${cid} 技能队列失败: ${e.message}`);

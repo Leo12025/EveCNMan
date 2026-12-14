@@ -28,6 +28,7 @@ import { Notification } from '../../notify/notification.entity';
 import { NotifyConfig } from '../../notify/notify-config.entity';
 import { Structure } from './structure.entity';
 import { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory } from './universe.entity';
+import { CharacterSkill, CharacterSkillQueue } from './skill.entity';
 import { StructureAlert } from '../../structures/structure-alert.entity';
 import { EsiRecord } from './esi-record.entity';
 import { EsiWriteFlag } from './esi-write-flag.entity';
@@ -69,6 +70,7 @@ export { EsiWriteFlag } from './esi-write-flag.entity';
 export { EsiWriteAudit } from './esi-write-audit.entity';
 export { VisitorAlert } from '../../visitor-alerts/visitor-alert.entity';
 export { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory } from './universe.entity';
+export { CharacterSkill, CharacterSkillQueue } from './skill.entity';
 
 export default [
   User,
@@ -110,5 +112,7 @@ export default [
   UniverseType,
   UniverseGroup,
   UniverseCategory,
+  CharacterSkill,
+  CharacterSkillQueue,
   VisitorAlert,
 ];

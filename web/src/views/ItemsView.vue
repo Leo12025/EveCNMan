@@ -81,7 +81,7 @@
         <div class="detail-row"><span class="k">体积 / 质量</span><span class="v">{{ detail.volume ?? '—' }} / {{ detail.mass ?? '—' }}</span></div>
         <div class="detail-row"><span class="k">半径</span><span class="v">{{ detail.radius ?? '—' }}</span></div>
         <div class="detail-row"><span class="k">市场组 ID</span><span class="v">{{ detail.marketGroupId ?? '—' }}</span></div>
-        <div class="detail-row desc"><span class="k">描述</span><span class="v">{{ detail.description || '暂无描述' }}</span></div>
+        <div class="detail-row desc"><span class="k">描述</span><span class="v">{{ cleanDescription(detail.description) }}</span></div>
       </div>
 
       <div class="drawer-section">
@@ -270,6 +270,21 @@ async function loadHolders(typeId?: number) {
   }
 }
 
+function cleanDescription(text?: string | null) {
+  if (!text) return '暂无描述';
+  return text
+    .replace(/<a\s+[^>]*>([\s\S]*?)<\/a>/gi, '$1')
+    .replace(/<br\s*\/?\s*>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function goAssets(holder: any) {
   const typeId = String(currentType.value?.typeId || '');
   router.push({
@@ -359,6 +374,12 @@ function goAssets(holder: any) {
 }
 .detail-row.desc {
   align-items: flex-start;
+}
+.detail-row.desc .v {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  max-height: 180px;
+  overflow-y: auto;
 }
 .drawer-section {
   margin-top: 24px;

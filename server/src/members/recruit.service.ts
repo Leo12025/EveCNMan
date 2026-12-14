@@ -74,16 +74,20 @@ export class RecruitService {
     return this.recruits.save(recruit);
   }
 
-  /** 比对角色快照与门槛 */
+  /** 比对角色快照与门槛（快照结构：skills.skills[] / skills.totalSp；securityStatus 不在快照中时按 -10 处理） */
   private async evaluateGate(characterId: number, gate: RecruitGate) {
-    const snap = await this.snapshots.findOne({ where: { ownerType: 'character', ownerId: characterId } });
+    const [snap, membership] = await Promise.all([
+      this.snapshots.findOne({ where: { ownerType: 'character', ownerId: characterId } }),
+      this.memberships.findOne({ where: { characterId } }),
+    ]);
     const p = snap ? JSON.parse(snap.payload) : {};
     const required = JSON.parse(gate.requiredSkills || '[]');
-    const hasSkills = Array.isArray(p.skillTypeIds) ? p.skillTypeIds : [];
+    const skillRows = Array.isArray(p.skills?.skills) ? p.skills.skills : [];
+    const hasSkills = new Set<number>(skillRows.map((s: any) => Number(s.skill_id ?? s.typeId ?? s.type_id)).filter(Number.isFinite));
     const missingSkills: number[] = [];
-    for (const s of required) if (!hasSkills.includes(s)) missingSkills.push(s);
-    const sp = p.totalSp ?? 0;
-    const sec = p.securityStatus ?? -10;
+    for (const s of required) if (!hasSkills.has(Number(s))) missingSkills.push(Number(s));
+    const sp = Number(p.skills?.totalSp ?? p.totalSp ?? 0) || 0;
+    const sec = Number(p.securityStatus ?? membership?.securityStatus ?? -10);
     const passed = sp >= gate.minSp && sec >= gate.minSecurity && missingSkills.length === 0;
     return { passed, sp, minSp: gate.minSp, security: sec, minSecurity: gate.minSecurity, missingSkills };
   }

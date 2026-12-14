@@ -108,6 +108,10 @@ describe('数据完整性与分页', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
       dataSource as any,
     );
 

@@ -16,6 +16,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'recruits', name: 'recruits', component: () => import('../views/RecruitsView.vue'), meta: { title: '入团审核' } },
       { path: 'assets', name: 'assets', component: () => import('../views/AssetsView.vue'), meta: { title: '资产管理' } },
       { path: 'items', name: 'items', component: () => import('../views/ItemsView.vue'), meta: { title: '物品查询' } },
+      { path: 'skills', name: 'skills', component: () => import('../views/SkillsView.vue'), meta: { title: '技能中心' } },
       { path: 'blueprints', name: 'blueprints', component: () => import('../views/BlueprintsView.vue'), meta: { title: '蓝图库' } },
       { path: 'asset-logs', name: 'asset-logs', component: () => import('../views/AssetLogsView.vue'), meta: { title: '资产流水' } },
       { path: 'structures', name: 'structures', component: () => import('../views/StructuresView.vue'), meta: { title: '建筑管理' } },
