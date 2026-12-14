@@ -7,6 +7,7 @@
       </div>
       <div style="display: flex; gap: 8px">
         <el-button size="small" :loading="syncing" @click="syncPublic">同步公开情报</el-button>
+        <el-button size="small" :loading="backfilling" @click="backfill">回填历史数据</el-button>
         <el-button size="small" :loading="loading" @click="loadAll">
           <el-icon><refresh /></el-icon>刷新
         </el-button>
@@ -267,6 +268,20 @@ async function loadInsights() {
 async function loadBackground() {
   if (!bgCharId.value) return;
   background.value = await esiExtraApi.backgroundCheck(Number(bgCharId.value)) as any;
+}
+
+const backfilling = ref(false);
+async function backfill() {
+  backfilling.value = true;
+  try {
+    const res: any = await esiApi.backfillExtras();
+    ElMessage.success(`回填完成：扫描 ${res.scanned} · 修复 ${res.filled} · 去重 ${res.removedDuplicates}`);
+    await loadAll();
+  } catch {
+    // 拦截器已提示
+  } finally {
+    backfilling.value = false;
+  }
 }
 
 async function syncPublic() {

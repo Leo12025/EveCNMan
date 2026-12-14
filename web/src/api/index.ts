@@ -231,6 +231,7 @@ export const esiApi = {
   status: () => client.get('/esi/status'),
   /** 公开情报同步涉及上千条记录批量写入，放宽超时 */
   syncPublic: () => client.post('/esi/sync-public', undefined, { timeout: 120000 }),
+  backfillExtras: () => client.post('/esi/backfill-extras', undefined, { timeout: 120000 }),
   health: () => client.get('/esi/health'),
   logs: () => client.get('/esi/logs'),
 };

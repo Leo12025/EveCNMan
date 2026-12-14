@@ -84,6 +84,13 @@ export class EsiController {
     return this.sync.syncPublicExtras();
   }
 
+  /** 回填历史扩展记录的 externalId/标题/数值并去重（修复旧数据显示为「—」与重复写入） */
+  @Post('backfill-extras')
+  @Roles('admin')
+  backfillExtras() {
+    return this.sync.backfillEsiRecords();
+  }
+
   /** 最近同步日志 */
   @Get('logs')
   logs() {

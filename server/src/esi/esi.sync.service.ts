@@ -758,13 +758,17 @@ export class EsiSyncService {
     const existingRows = await this.records.find({ where: { domain, ownerId } });
     const existingMap = new Map(existingRows.filter((e) => e.externalId).map((e) => [e.externalId as string, e]));
     const batch: EsiRecord[] = [];
-    for (const raw of rows) {
+    for (const item of rows) {
+      // war 端点返回的是战争 ID 数字数组，先归一化为对象，便于统一映射
+      const raw = domain === 'war' && (typeof item === 'number' || /^\d+$/.test(String(item)))
+        ? { war_id: Number(item) }
+        : item;
       const externalId = String(
         raw.mail_id ?? raw.contract_id ?? raw.observer_id ?? raw.event_id ?? raw.war_id ??
         raw.campaign_id ?? raw.faction_id ?? raw.facility_id ?? raw.planet_id ?? raw.fleet_id ??
-        raw.type_id ?? raw.date ?? raw.time ?? raw.id ?? '',
+        raw.incursion_id ?? raw.type_id ?? raw.date ?? raw.time ?? raw.id ?? '',
       );
-      const occurredRaw = raw.timestamp ?? raw.date ?? raw.issued ?? raw.start_date ?? raw.expires_date ?? raw.time ?? raw.last_seen ?? null;
+      const occurredRaw = raw.timestamp ?? raw.date ?? raw.issued ?? raw.start_date ?? raw.start_time ?? raw.expires_date ?? raw.time ?? raw.last_seen ?? null;
       const occurredAt = occurredRaw ? new Date(occurredRaw) : null;
       let title: string | null = null;
       let relatedId: number | null = null;
@@ -774,26 +778,30 @@ export class EsiSyncService {
         relatedId = raw.type_id ?? null;
         value = Number(raw.price ?? 0) * Number(raw.volume_remain ?? 1) || Number(raw.quantity ?? raw.amount ?? 0);
       } else if (domain === 'contract') {
-        title = raw.title ?? raw.description ?? null;
+        title = raw.title ?? raw.description ?? `合同 #${raw.contract_id ?? ''}`;
         relatedId = raw.issuer_id ?? raw.assignee_id ?? null;
         value = Number(raw.price ?? raw.reward ?? 0);
       } else if (domain === 'fleet') { title = raw.fleet_name ?? raw.role ?? null; relatedId = raw.character_id ?? null; }
-      else if (domain === 'calendar') { title = raw.title ?? null; }
+      else if (domain === 'calendar') { title = raw.title ?? raw.event_name ?? null; }
       else if (domain === 'planet') { title = raw.planet_id ? `行星 ${raw.planet_id}` : null; relatedId = raw.planet_id ?? null; }
       else if (domain === 'wallet-transaction') { relatedId = raw.client_id ?? null; value = Number(raw.unit_price ?? 0) * Number(raw.quantity ?? 0); }
       else if (domain === 'corp-history') { relatedId = raw.corporation_id ?? null; }
       else if (domain === 'notification') { title = raw.type ?? null; }
       else if (domain === 'war') {
-        title = raw.id ? `战争 #${raw.id}` : null;
+        title = `战争 #${raw.war_id ?? raw.id ?? ''}`;
         relatedId = raw.aggressor?.corporation_id ?? raw.defender?.corporation_id ?? null;
-        value = Number(raw.id || 0);
+        value = Number(raw.war_id ?? raw.id ?? 0);
       } else if (domain === 'sovereignty') {
-        title = raw.solar_system_id ? `星系 ${raw.solar_system_id}` : null;
-        value = Number(raw.campaign_score ?? 0);
+        title = raw.solar_system_id ? `${raw.event_type ?? '主权战事'} · 星系 ${raw.solar_system_id}` : null;
+        relatedId = raw.solar_system_id ?? raw.structure_id ?? null;
+        value = Number(raw.attackers_score ?? raw.defender_score ?? 0);
       } else if (domain === 'fw') {
-        title = raw.faction_id ? `势力 ${raw.faction_id}` : null;
+        title = '势力战争排行榜';
+        value = Number(raw.amount ?? 0);
       } else if (domain === 'incursion') {
-        title = raw.facility_id ? `设施 ${raw.facility_id}` : null;
+        title = raw.staging_solar_system_id ? `入侵 · 星系 ${raw.staging_solar_system_id}` : (raw.constellation_id ? `入侵 · 星座 ${raw.constellation_id}` : null);
+        relatedId = raw.faction_id ?? null;
+        value = Number(raw.influence ?? 0);
       }
 
       const patch: Partial<EsiRecord> = {
@@ -808,6 +816,77 @@ export class EsiSyncService {
     // 批量写入（chunk 避免单条 SQL 过大）
     await this.records.save(batch, { chunk: 500 });
     return batch.length;
+  }
+
+  /**
+   * 回填历史扩展记录：旧版同步把 externalId/title/value/occurredAt 漏存为 null，
+   * 导致幂等失效（战争被重复写入 7000+ 条）且界面显示「—」。此处按 raw 重新解析并去重。
+   */
+  async backfillEsiRecords(): Promise<{ scanned: number; filled: number; removedDuplicates: number }> {
+    const all = await this.records.find({ order: { id: 'ASC' } });
+    const seen = new Set<string>();
+    const toRemove: number[] = [];
+    const toSave: EsiRecord[] = [];
+    let filled = 0;
+    for (const rec of all) {
+      let raw: any = null;
+      try { raw = typeof rec.raw === 'string' ? JSON.parse(rec.raw) : rec.raw; } catch { raw = rec.raw; }
+      // war 端点返回纯 ID；JSON.parse 后是 number 而非 object，需按 domain 归一化
+      if (typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw))) {
+        raw = rec.domain === 'war' ? { war_id: Number(raw) } : { id: Number(raw) };
+      }
+      if (!raw || typeof raw !== 'object') raw = {};
+      const externalId = String(
+        raw.war_id ?? raw.mail_id ?? raw.contract_id ?? raw.observer_id ?? raw.event_id ??
+        raw.campaign_id ?? raw.planet_id ?? raw.staging_solar_system_id ?? raw.constellation_id ??
+        raw.type_id ?? raw.id ?? rec.externalId ?? '',
+      ) || null;
+      const occurredRaw = raw.timestamp ?? raw.date ?? raw.issued ?? raw.start_date ?? raw.start_time ?? raw.time ?? null;
+      const occurredAt = occurredRaw ? new Date(occurredRaw) : null;
+      let title: string | null = rec.title;
+      let value: number = rec.value ?? 0;
+      let relatedId: number | null = rec.relatedId ?? null;
+      if (rec.domain === 'war' && (raw.war_id || raw.id)) {
+        const wid = raw.war_id ?? raw.id;
+        title = `战争 #${wid}`; value = Number(wid);
+      } else if (rec.domain === 'sovereignty' && raw.solar_system_id) {
+        title = `${raw.event_type ?? '主权战事'} · 星系 ${raw.solar_system_id}`;
+        relatedId = raw.solar_system_id; value = Number(raw.attackers_score ?? raw.defender_score ?? 0);
+      } else if (rec.domain === 'incursion' && (raw.staging_solar_system_id || raw.constellation_id)) {
+        title = `入侵 · 星系 ${raw.staging_solar_system_id ?? raw.constellation_id}`;
+        relatedId = raw.faction_id ?? null; value = Number(raw.influence ?? 0);
+      } else if (rec.domain === 'fw') {
+        title = title || '势力战争排行榜';
+      } else if (rec.domain === 'mail' && raw.subject) {
+        title = raw.subject;
+      } else if (rec.domain === 'notification' && raw.type) {
+        title = raw.type;
+      } else if (rec.domain === 'contract' && !title) {
+        title = `合同 #${raw.contract_id ?? ''}`;
+      }
+
+      const key = `${rec.domain}|${rec.ownerId}|${externalId ?? rec.id}`;
+      if (seen.has(key)) { toRemove.push(rec.id); continue; }
+      seen.add(key);
+
+      const needFill = !rec.externalId || !rec.title || (!rec.value && value) || (!rec.occurredAt && occurredAt);
+      if (needFill) {
+        rec.externalId = externalId;
+        rec.title = title;
+        rec.value = Number.isFinite(value) ? value : 0;
+        rec.relatedId = relatedId;
+        rec.occurredAt = occurredAt && !isNaN(occurredAt.getTime()) ? occurredAt : null;
+        toSave.push(rec);
+        filled++;
+      }
+    }
+    if (toSave.length) await this.records.save(toSave, { chunk: 500 });
+    if (toRemove.length) {
+      for (let i = 0; i < toRemove.length; i += 500) {
+        await this.records.delete(toRemove.slice(i, i + 500));
+      }
+    }
+    return { scanned: all.length, filled, removedDuplicates: toRemove.length };
   }
 
   /** 角色扩展领域同步（邮件/采矿/合同/订单/舰队/日历/通知/FW/军团履历/市场交易） */
@@ -866,7 +945,11 @@ export class EsiSyncService {
     const tasks: Array<[string, () => Promise<any>, number]> = [
       ['war', () => this.esi.getWars(), 0],
       ['sovereignty', () => this.esi.getSovereigntyCampaigns(), 0],
-      ['fw', () => this.esi.getFwLeaderboards(), 0],
+      // FW 排行榜是单一对象且无顶层 ID，注入固定 id 保证幂等（否则每次同步新增一条）
+      ['fw', async () => {
+        const r: any = await this.esi.getFwLeaderboards();
+        return r ? [{ ...r, id: 'leaderboard' }] : [];
+      }, 0],
       ['incursion', () => this.esi.getIncursions(), 0],
     ];
     for (const [domain, fn, ownerId] of tasks) {
