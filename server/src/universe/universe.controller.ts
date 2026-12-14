@@ -60,6 +60,11 @@ export class UniverseController {
     return this.map.route(Number(origin), Number(destination), flag || 'shortest');
   }
 
+  @Get('map/tree')
+  tree() {
+    return this.map.hierarchyTree();
+  }
+
   @Get('map/:id')
   detail(@Param('id') id: number) {
     return this.map.detail(Number(id));

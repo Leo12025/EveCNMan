@@ -3,7 +3,7 @@
     <div class="toolbar">
       <div>
         <div class="page-title">EVE 星图</div>
-        <div class="page-sub">完整宇宙星系拓扑、安全等级、主权归属与最短航线；数据来自 EVE ESI 公开接口。</div>
+        <div class="page-sub">区域 → 星座 → 星系 完整层级，含安全等级、主权归属与星门目的地；点击星门目的地可跳转到对应星系。</div>
       </div>
       <div style="display:flex;gap:8px">
         <el-button size="small" type="primary" plain :loading="syncing" @click="sync">同步星图数据</el-button>
@@ -14,107 +14,108 @@
     <el-row :gutter="16" class="stat-row">
       <el-col :span="6"><div class="stat-card"><div class="stat-num">{{ stats.names || 0 }}</div><div class="stat-label">名称字典</div></div></el-col>
       <el-col :span="6"><div class="stat-card"><div class="stat-num">{{ stats.systems || 0 }}</div><div class="stat-label">星系</div></div></el-col>
-      <el-col :span="6"><div class="stat-card"><div class="stat-num">{{ regions.length }}</div><div class="stat-label">区域</div></div></el-col>
-      <el-col :span="6"><div class="stat-card"><div class="stat-num">{{ sovereignty.size }}</div><div class="stat-label">有主权星系</div></div></el-col>
+      <el-col :span="6"><div class="stat-card"><div class="stat-num">{{ stats.stargates || 0 }}</div><div class="stat-label">星门连接</div></div></el-col>
+      <el-col :span="6"><div class="stat-card"><div class="stat-num">{{ treeData.length }}</div><div class="stat-label">区域</div></div></el-col>
     </el-row>
 
-    <div class="panel">
-      <div class="panel-header">
-        <div>
-          <div class="panel-title">星系浏览</div>
-          <div class="hint">共 {{ filteredSystems.length }} 个星系；点击星系查看详情与航线。</div>
+    <div class="panel map-panel">
+      <div class="tree-col">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">星系层级</div>
+            <div class="hint">区域 / 星座 / 星系，共 {{ matchedCount }} 个匹配星系</div>
+          </div>
         </div>
-        <div style="display:flex;gap:8px">
-          <el-select v-model="regionFilter" size="small" clearable placeholder="全部区域" style="width:180px" @change="applyFilter">
-            <el-option v-for="r in regions" :key="r.id" :label="r.name" :value="r.id" />
-          </el-select>
-          <el-select v-model="secFilter" size="small" clearable placeholder="安全等级" style="width:150px" @change="applyFilter">
-            <el-option label="高安 (≥0.5)" value="high" />
-            <el-option label="低安 (0.1-0.5)" value="low" />
-            <el-option label="00区 (<0.1)" value="null" />
-          </el-select>
-          <el-input v-model="keyword" size="small" clearable placeholder="搜索星系名称/ID" style="width:200px" @keyup.enter="applyFilter" />
-        </div>
+        <el-input v-model="filterText" size="small" clearable placeholder="搜索星系 / 星座 / 区域名称或 ID" style="margin-bottom:10px" />
+        <el-tree
+          ref="treeRef"
+          :data="treeData"
+          :props="treeProps"
+          node-key="key"
+          :filter-node-method="filterNode"
+          :default-expanded-keys="defaultExpanded"
+          :expand-on-click-node="false"
+          highlight-current
+          class="dark-tree"
+          style="max-height:66vh;overflow:auto"
+          @node-click="onNodeClick"
+        >
+          <template #default="{ node, data }">
+            <span class="tree-node">
+              <span v-if="data.kind === 'system'" class="sec-dot" :style="{ background: secColor(data.security) }"></span>
+              <span :class="['node-label', data.kind]">{{ data.name }}</span>
+              <span v-if="data.kind === 'system'" class="node-sec" :style="{ color: secColor(data.security) }">{{ data.security.toFixed(1) }}</span>
+              <span v-if="data.kind === 'system' && data.sovereignty?.ownerName" class="node-sov">{{ data.sovereignty.ownerName }}</span>
+              <span v-if="data.kind === 'system' && data.stargates?.length" class="node-gates">✦{{ data.stargates.length }}</span>
+            </span>
+          </template>
+        </el-tree>
       </div>
 
-      <el-table :data="pagedSystems" size="small" class="dark-table" style="width:100%" v-loading="loading" @row-click="openDetail">
-        <el-table-column label="星系" min-width="180">
-          <template #default="{ row }">
-            <span class="sys-link">{{ row.name }}</span>
-            <span class="muted"> #{{ row.id }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="安全等级" width="100" align="center">
-          <template #default="{ row }">
-            <span :style="{ color: secColor(row.security) }">{{ row.security.toFixed(1) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="区域" min-width="150">
-          <template #default="{ row }">{{ regionName(row.regionId) }}</template>
-        </el-table-column>
-        <el-table-column label="主权" min-width="160">
-          <template #default="{ row }">
-            <span v-if="sovereignty.get(row.id)?.allianceId" class="muted">联盟 {{ sovereignty.get(row.id).allianceId }}</span>
-            <span v-else-if="sovereignty.get(row.id)?.factionId" class="muted">势力 {{ sovereignty.get(row.id).factionId }}</span>
-            <span v-else class="muted">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="星门" width="80" align="center">
-          <template #default="{ row }">{{ row.stargates.length }}</template>
-        </el-table-column>
-        <el-table-column label="击杀/跃迁" width="130" align="center">
-          <template #default="{ row }">
-            <span v-if="activityMap.get(row.id)">{{ (activityMap.get(row.id).shipKills||0)+(activityMap.get(row.id).podKills||0) }} / {{ activityMap.get(row.id).jumps||0 }}</span>
-            <span v-else class="muted">—</span>
-          </template>
-        </el-table-column>
-      </el-table>
-      <div class="pager">
-        <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="filteredSystems.length"
-          layout="total, prev, pager, next" small background />
+      <div class="detail-col">
+        <div v-if="!selected" class="detail-empty">
+          <el-empty description="点击左侧星系查看详情、星门目的地与航线" :image-size="80" />
+        </div>
+        <template v-else>
+          <div class="detail-head">
+            <div>
+              <div class="detail-title">{{ selected.name }} <span class="muted">#{{ selected.id }}</span></div>
+              <div class="hint">{{ regionName(selected.regionId) }} / {{ constellationName(selected.constellationId) }}</div>
+            </div>
+            <el-tag :type="secTagType(selected.security)" size="small" effect="plain">安全 {{ selected.security.toFixed(1) }}</el-tag>
+          </div>
+
+          <el-descriptions :column="1" border size="small" class="detail-desc">
+            <el-descriptions-item label="主权">
+              <span v-if="detail?.sovereignty">{{ detail.sovereignty.ownerName || '—' }}</span>
+              <span v-else-if="selected.sovereignty">{{ selected.sovereignty.ownerName || '—' }}</span>
+              <span v-else class="muted">无主权 / 未占领</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="活动">
+              <span v-if="detail?.activity">舰船击杀 {{ detail.activity.shipKills }} · 胶囊击杀 {{ detail.activity.podKills }} · 跃迁 {{ detail.activity.jumps }}</span>
+              <span v-else class="muted">—</span>
+            </el-descriptions-item>
+          </el-descriptions>
+
+          <div class="gate-box">
+            <div class="panel-title">星门目的地 <span class="muted">({{ detail?.stargates?.length || 0 }})</span></div>
+            <div class="hint">点击目的地名称跳转到对应星系详情。</div>
+            <div v-if="detail?.stargates?.length" class="gate-list">
+              <div v-for="g in detail.stargates" :key="g.stargateId" class="gate-row">
+                <span class="muted">星门 {{ g.stargateId }}</span>
+                <span class="gate-arrow">→</span>
+                <span class="gate-link" @click="jumpTo(g.destinationSystemId)">{{ g.destinationName }}</span>
+                <span class="muted">#{{ g.destinationSystemId }}</span>
+              </div>
+            </div>
+            <el-empty v-else description="该星系无星门" :image-size="40" />
+          </div>
+
+          <div class="route-box">
+            <div class="panel-title">航线规划</div>
+            <div class="hint">计算从当前星系到目标星系的最短星门航线。</div>
+            <div class="route-form">
+              <el-input v-model="routeFrom" size="small" placeholder="起点星系ID" style="width:130px" />
+              <el-input v-model="routeTo" size="small" placeholder="终点星系ID" style="width:130px" />
+              <el-button size="small" type="primary" :loading="routing" @click="planRoute">规划</el-button>
+            </div>
+            <div v-if="routeResult.length" class="route-result">
+              <div v-for="(id, i) in routeResult" :key="id" class="route-node">
+                <span class="muted">{{ i + 1 }}.</span>
+                <span class="gate-link" @click="jumpTo(id)">{{ systemName(id) }}</span>
+                <span class="muted">#{{ id }}</span>
+              </div>
+            </div>
+            <el-empty v-else-if="routeSearched" description="未找到航线" :image-size="40" />
+          </div>
+        </template>
       </div>
     </div>
-
-    <el-drawer v-model="detailVisible" :title="detail?.name || '星系详情'" size="46%">
-      <template v-if="detail">
-        <el-descriptions :column="1" border size="small">
-          <el-descriptions-item label="星系ID">{{ detail.id }}</el-descriptions-item>
-          <el-descriptions-item label="安全等级"><span :style="{ color: secColor(detail.security) }">{{ detail.security.toFixed(1) }}</span></el-descriptions-item>
-          <el-descriptions-item label="星座">{{ detail.constellationId }}</el-descriptions-item>
-          <el-descriptions-item label="区域">{{ regionName(detail.regionId) }}</el-descriptions-item>
-          <el-descriptions-item label="主权">
-            <span v-if="detail.sovereignty">联盟 {{ detail.sovereignty.allianceId }} / 军团 {{ detail.sovereignty.corporationId }}</span>
-            <span v-else>无主权</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="活动">
-            <span v-if="detail.activity">舰船击杀 {{ detail.activity.shipKills }} · 胶囊击杀 {{ detail.activity.podKills }} · 跃迁 {{ detail.activity.jumps }}</span>
-            <span v-else>—</span>
-          </el-descriptions-item>
-        </el-descriptions>
-
-        <div class="route-box">
-          <div class="panel-title">航线规划</div>
-          <div class="hint">从当前星系出发，计算到目标星系的最短星门航线。</div>
-          <div class="route-form">
-            <el-input v-model="routeFrom" size="small" placeholder="起点星系ID" style="width:140px" />
-            <el-input v-model="routeTo" size="small" placeholder="终点星系ID" style="width:140px" />
-            <el-button size="small" type="primary" :loading="routing" @click="planRoute">规划</el-button>
-          </div>
-          <div v-if="routeResult.length" class="route-result">
-            <div v-for="(id, i) in routeResult" :key="id" class="route-node">
-              <span class="muted">{{ i + 1 }}.</span> {{ systemName(id) }}
-              <span class="muted">#{{ id }}</span>
-            </div>
-          </div>
-          <el-empty v-else-if="routeSearched" description="未找到航线" :image-size="40" />
-        </div>
-      </template>
-    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { Refresh } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { universeApi } from '../api';
@@ -122,51 +123,48 @@ import { universeApi } from '../api';
 const loading = ref(false);
 const syncing = ref(false);
 const routing = ref(false);
-const stats = ref<any>({ names: 0, systems: 0 });
-const topology = ref<any[]>([]);
-const regions = ref<{ id: number; name: string }[]>([]);
-const sovereignty = ref<Map<number, any>>(new Map());
-const activityMap = ref<Map<number, any>>(new Map());
-const regionFilter = ref<number | null>(null);
-const secFilter = ref('');
-const keyword = ref('');
-const page = ref(1);
-const pageSize = ref(50);
-const detailVisible = ref(false);
+const stats = ref<any>({ names: 0, systems: 0, stargates: 0 });
+const treeData = ref<any[]>([]);
+const filterText = ref('');
+const treeRef = ref<any>(null);
+const defaultExpanded = ref<string[]>([]);
+const selected = ref<any>(null);
 const detail = ref<any>(null);
 const routeFrom = ref('');
 const routeTo = ref('');
 const routeResult = ref<number[]>([]);
 const routeNames = ref<Record<number, string>>({});
 const routeSearched = ref(false);
+const treeProps = { children: 'children', label: 'name' };
 
-const filteredSystems = computed(() => topology.value.filter((s) => {
-  if (regionFilter.value && s.regionId !== regionFilter.value) return false;
-  if (secFilter.value === 'high' && s.security < 0.5) return false;
-  if (secFilter.value === 'low' && (s.security < 0.1 || s.security >= 0.5)) return false;
-  if (secFilter.value === 'null' && s.security >= 0.1) return false;
-  if (keyword.value) {
-    const k = keyword.value.toLowerCase();
-    if (!s.name.toLowerCase().includes(k) && !String(s.id).includes(k)) return false;
+watch(filterText, (v) => treeRef.value?.filter(v));
+
+const matchedCount = computed(() => {
+  if (!filterText.value) return treeData.value.reduce((n, r) => n + r.children.reduce((m: number, c: any) => m + c.systems.length, 0), 0);
+  let n = 0;
+  const kw = filterText.value.toLowerCase();
+  for (const r of treeData.value) for (const c of r.children) for (const s of c.systems) {
+    if (s.name.toLowerCase().includes(kw) || String(s.id).includes(kw) || c.name.toLowerCase().includes(kw) || r.name.toLowerCase().includes(kw)) n++;
   }
-  return true;
-}));
-const pagedSystems = computed(() => filteredSystems.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value));
+  return n;
+});
 
 onMounted(loadAll);
 
 async function loadAll() {
   loading.value = true;
   try {
-    const [st, topo, hier, sov, act] = await Promise.all([
-      universeApi.stats(), universeApi.topology(), universeApi.hierarchy(),
-      universeApi.sovereignty(), universeApi.activity(),
-    ]);
+    const [st, tree] = await Promise.all([universeApi.stats(), universeApi.tree()]);
     stats.value = st as any;
-    topology.value = (topo as any[]).map((s) => ({ ...s, name: s.name || `星系 ${s.id}` }));
-    regions.value = (hier as any).regions || [];
-    sovereignty.value = new Map((sov as any[]).map((s) => [s.systemId, s]));
-    activityMap.value = new Map((act as any[]).map((a) => [a.systemId, a]));
+    const rawTree = tree as any[];
+    treeData.value = rawTree.map((r) => ({
+      key: `r-${r.id}`, id: r.id, name: r.name, kind: 'region',
+      children: r.constellations.map((c: any) => ({
+        key: `c-${c.id}`, id: c.id, name: c.name, kind: 'constellation',
+        children: c.systems.map((s: any) => ({ key: `s-${s.id}`, ...s, kind: 'system' })),
+      })),
+    }));
+    if (!defaultExpanded.value.length && treeData.value.length) defaultExpanded.value = [treeData.value[0].key];
   } catch {
     // 拦截器已提示
   } finally {
@@ -178,7 +176,7 @@ async function sync() {
   syncing.value = true;
   try {
     const res: any = await universeApi.sync();
-    ElMessage.success(`星图同步完成：${res.systems} 星系 / ${res.constellations} 星座 / ${res.regions} 区域`);
+    ElMessage.success(`同步完成：${res.systems} 星系 / ${res.stargates} 星门 / ${res.regions} 区域`);
     await loadAll();
   } catch {
     // 拦截器已提示
@@ -187,27 +185,80 @@ async function sync() {
   }
 }
 
-function applyFilter() { page.value = 1; }
-
-function secColor(sec: number) {
-  if (sec >= 0.5) return '#4ade80';
-  if (sec >= 0.1) return '#fbbf24';
-  return '#f87171';
+function filterNode(value: string, data: any) {
+  if (!value) return true;
+  const kw = value.toLowerCase();
+  if (data.name?.toLowerCase().includes(kw) || String(data.id || '').includes(kw)) return true;
+  return (data.children || []).some((c: any) => filterNode(value, c));
 }
-function regionName(id: number) { return regions.value.find((r) => r.id === id)?.name || String(id || '—'); }
-function systemName(id: number) { return routeNames.value[id] || topology.value.find((s) => s.id === id)?.name || String(id); }
 
-async function openDetail(row: any) {
+function onNodeClick(data: any) {
+  if (data.kind !== 'system') return;
+  selected.value = data;
+  routeFrom.value = String(data.id);
+  routeTo.value = '';
   routeResult.value = [];
   routeSearched.value = false;
-  routeFrom.value = String(row.id);
-  routeTo.value = '';
-  detailVisible.value = true;
+  loadDetail(data.id);
+}
+
+async function loadDetail(id: number) {
+  detail.value = null;
   try {
-    detail.value = await universeApi.detail(row.id);
+    detail.value = await universeApi.detail(id);
+    if (!selected.value || selected.value.id !== id) selected.value = {
+      ...selected.value,
+      id,
+      name: detail.value.name || selected.value?.name,
+      security: detail.value.security ?? selected.value?.security ?? 0,
+      regionId: detail.value.regionId,
+      constellationId: detail.value.constellationId,
+      sovereignty: detail.value.sovereignty || selected.value?.sovereignty,
+    };
   } catch {
-    detail.value = { id: row.id, name: row.name, security: row.security, regionId: row.regionId, constellationId: row.constellationId };
+    detail.value = null;
   }
+}
+
+/** 跳转到目标星系：清空过滤、展开其区域/星座、选中并加载详情 */
+async function jumpTo(id: number) {
+  filterText.value = '';
+  await nextTick();
+  treeRef.value?.filter('');
+  let targetKey = '';
+  let parentKeys: string[] = [];
+  outer: for (const r of treeData.value) for (const c of r.children) for (const s of c.systems) {
+    if (s.id === id) { targetKey = s.key; parentKeys = [r.key, c.key]; break outer; }
+  }
+  if (targetKey) {
+    defaultExpanded.value = [...new Set([...defaultExpanded.value, ...parentKeys])] as string[];
+    await nextTick();
+    treeRef.value?.setCurrentKey(targetKey);
+    const node = treeRef.value?.getNode(targetKey);
+    if (node) {
+      node.expanded = true;
+      if (node.parent) node.parent.expanded = true;
+      if (node.parent?.parent) node.parent.parent.expanded = true;
+    }
+  }
+  selected.value = { id, name: routeNames.value[id] || systemName(id), security: 0, regionId: null, constellationId: null };
+  await loadDetail(id);
+}
+
+function secColor(sec: number) { return sec >= 0.5 ? '#4ade80' : sec >= 0.1 ? '#fbbf24' : '#f87171'; }
+function secTagType(sec: number) { return sec >= 0.5 ? 'success' : sec >= 0.1 ? 'warning' : 'danger'; }
+function regionName(id: number) {
+  const r = treeData.value.find((x) => x.id === id);
+  return r?.name || String(id || '—');
+}
+function constellationName(id: number) {
+  for (const r of treeData.value) { const c = r.children.find((x: any) => x.id === id); if (c) return c.name; }
+  return String(id || '—');
+}
+function systemName(id: number) {
+  if (routeNames.value[id]) return routeNames.value[id];
+  for (const r of treeData.value) for (const c of r.children) { const s = c.systems.find((x: any) => x.id === id); if (s) return s.name; }
+  return String(id);
 }
 
 async function planRoute() {
@@ -219,10 +270,7 @@ async function planRoute() {
   try {
     const ids: number[] = await universeApi.route(from, to) as any;
     routeResult.value = ids || [];
-    if (ids?.length) {
-      const names = await universeApi.resolve(ids);
-      routeNames.value = names as any;
-    }
+    if (ids?.length) routeNames.value = await universeApi.resolve(ids) as any;
   } catch {
     routeResult.value = [];
   } finally {
@@ -240,15 +288,34 @@ async function planRoute() {
 .stat-num { font-size:22px; font-weight:700; color:#8fa8ff; }
 .stat-label { font-size:12px; color:#7d89a8; margin-top:4px; }
 .panel { background:#111834; border:1px solid #1e2942; border-radius:12px; padding:16px; }
-.panel-header { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:12px; }
+.map-panel { display:flex; gap:16px; min-height:70vh; }
+.tree-col { width:44%; min-width:340px; border-right:1px solid #1e2942; padding-right:16px; }
+.detail-col { flex:1; min-width:0; }
+.detail-empty { display:flex; align-items:center; justify-content:center; height:100%; }
 .panel-title { font-size:14px; font-weight:600; color:#c6cfe8; margin-bottom:6px; }
+.panel-header { margin-bottom:12px; }
 .hint { font-size:12px; color:#7d89a8; }
-.sys-link { color:#8fa8ff; cursor:pointer; font-weight:600; }
 .muted { color:#7d89a8; font-size:11px; }
-.pager { display:flex; justify-content:flex-end; margin-top:12px; }
-.dark-table { --el-table-bg-color:transparent; --el-table-tr-bg-color:transparent; --el-table-header-bg-color:#151d3a; --el-table-border-color:#1e2942; --el-table-text-color:#c6cfe8; --el-table-header-text-color:#7d89a8; --el-table-row-hover-bg-color:#16203c; }
-.route-box { margin-top:24px; padding-top:16px; border-top:1px solid #1e2942; }
+.dark-tree { --el-tree-node-hover-bg-color:#16203c; --el-tree-text-color:#c6cfe8; --el-tree-node-content-height:30px; background:transparent; }
+.tree-node { display:flex; align-items:center; gap:6px; width:100%; font-size:12px; }
+.sec-dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; }
+.node-label.region { color:#eef2ff; font-weight:600; }
+.node-label.constellation { color:#b9c6e8; font-weight:500; }
+.node-label.system { color:#c6cfe8; }
+.node-sec { font-size:11px; }
+.node-sov { font-size:10px; color:#9aa8cc; background:#1a2440; border-radius:4px; padding:1px 5px; }
+.node-gates { font-size:10px; color:#fbbf24; }
+.detail-head { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:14px; }
+.detail-title { font-size:17px; font-weight:600; color:#eef2ff; }
+.detail-desc { margin-bottom:18px; }
+.gate-box, .route-box { margin-top:16px; padding-top:14px; border-top:1px solid #1e2942; }
+.gate-list { margin-top:10px; max-height:260px; overflow:auto; background:#0b1024; border-radius:8px; padding:6px 12px; }
+.gate-row { display:flex; align-items:center; gap:10px; padding:6px 0; font-size:12px; color:#c6cfe8; border-bottom:1px solid #1e2942; }
+.gate-arrow { color:#4f7cff; }
+.gate-link { color:#8fa8ff; cursor:pointer; font-weight:600; }
+.gate-link:hover { text-decoration:underline; }
 .route-form { display:flex; gap:8px; margin:12px 0; }
 .route-result { max-height:300px; overflow:auto; background:#0b1024; border-radius:8px; padding:8px 12px; }
-.route-node { padding:4px 0; font-size:12px; color:#c6cfe8; border-bottom:1px solid #1e2942; }
+.route-node { display:flex; gap:8px; align-items:center; padding:4px 0; font-size:12px; color:#c6cfe8; border-bottom:1px solid #1e2942; }
+@media (max-width: 1100px) { .map-panel { flex-direction:column; } .tree-col { width:100%; border-right:none; padding-right:0; } }
 </style>

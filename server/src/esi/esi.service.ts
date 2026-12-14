@@ -672,6 +672,9 @@ export class EsiService {
   getUniverseSystem(systemId: number) {
     return this.get<any>(`/universe/systems/${systemId}/`);
   }
+  getUniverseStargate(stargateId: number) {
+    return this.get<any>(`/universe/stargates/${stargateId}/`);
+  }
   getUniverseConstellation(constellationId: number) {
     return this.get<any>(`/universe/constellations/${constellationId}/`);
   }

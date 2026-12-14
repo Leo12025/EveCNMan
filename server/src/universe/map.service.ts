@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { EsiService } from '../esi/esi.service';
-import { UniverseName, UniverseSystem } from '../common/entities';
+import { UniverseName, UniverseSystem, UniverseStargate } from '../common/entities';
 
 @Injectable()
 export class MapService {
@@ -10,6 +10,7 @@ export class MapService {
     private readonly esi: EsiService,
     @InjectRepository(UniverseSystem) private readonly systems: Repository<UniverseSystem>,
     @InjectRepository(UniverseName) private readonly names: Repository<UniverseName>,
+    @InjectRepository(UniverseStargate) private readonly stargates: Repository<UniverseStargate>,
   ) {}
 
   /** 完整星系拓扑（含名称、安全等级、星门、行星、所属星座/区域） */
@@ -33,6 +34,66 @@ export class MapService {
       regions: rows.filter((r) => r.category === 'region').map((r) => ({ id: r.entityId, name: r.name })),
       constellations: rows.filter((r) => r.category === 'constellation').map((r) => ({ id: r.entityId, name: r.name, meta: this.parse(r.meta) })),
     };
+  }
+
+  /**
+   * 完整层级树：区域 → 星座 → 星系。
+   * 每个星系带安全等级、主权（中文名）、星门连接（目的地星系 ID + 名称，供点击跳转）。
+   */
+  async hierarchyTree() {
+    const [systems, allGates, sovRows] = await Promise.all([
+      this.systems.find(),
+      this.stargates.find(),
+      this.esi.getSovereigntyMap().catch(() => []),
+    ]);
+    const [regionNames, constellationNames, systemNames, orgNames] = await Promise.all([
+      this.names.find({ where: { category: 'region' } }),
+      this.names.find({ where: { category: 'constellation' } }),
+      this.names.find({ where: { category: 'system' } }),
+      this.esi.resolveNames([...new Set(sovRows.flatMap((s: any) => [s.alliance_id, s.corporation_id].filter(Boolean)))]).catch(() => ({})),
+    ]);
+    const regMap = new Map(regionNames.map((n) => [n.entityId, n.name]));
+    const conMap = new Map(constellationNames.map((n) => [n.entityId, n.name]));
+    const sysNameMap = new Map(systemNames.map((n) => [n.entityId, n.name]));
+    const sovMap = new Map(sovRows.map((s: any) => [s.solar_system_id, s]));
+    const gatesBySystem = new Map<number, any[]>();
+    for (const g of allGates) {
+      if (!gatesBySystem.has(g.systemId)) gatesBySystem.set(g.systemId, []);
+      gatesBySystem.get(g.systemId)!.push({
+        stargateId: g.stargateId,
+        destinationSystemId: g.destinationSystemId,
+        destinationName: sysNameMap.get(g.destinationSystemId) || `#${g.destinationSystemId}`,
+      });
+    }
+    const tree = new Map<number, { id: number; name: string; regions: Map<number, any> }>();
+    for (const s of systems) {
+      const regionId = s.regionId ?? 0;
+      const constellationId = s.constellationId ?? 0;
+      if (!tree.has(regionId)) tree.set(regionId, { id: regionId, name: regMap.get(regionId) || `区域 ${regionId}`, regions: new Map() });
+      const region = tree.get(regionId)!;
+      if (!region.regions.has(constellationId)) {
+        region.regions.set(constellationId, { id: constellationId, name: conMap.get(constellationId) || `星座 ${constellationId}`, systems: [] });
+      }
+      const sov: any = sovMap.get(s.systemId);
+      const ownerId = sov?.alliance_id ?? sov?.corporation_id;
+      region.regions.get(constellationId).systems.push({
+        id: s.systemId,
+        name: s.name,
+        security: s.security,
+        stargates: gatesBySystem.get(s.systemId) || [],
+        sovereignty: sov ? {
+          allianceId: sov.alliance_id ?? null,
+          corporationId: sov.corporation_id ?? null,
+          factionId: sov.faction_id ?? null,
+          ownerName: ownerId ? (orgNames[ownerId]?.name || `#${ownerId}`) : null,
+        } : null,
+      });
+    }
+    return [...tree.values()].map((r) => ({
+      id: r.id,
+      name: r.name,
+      constellations: [...r.regions.values()].map((c) => ({ id: c.id, name: c.name, systems: c.systems })),
+    })).sort((a, b) => a.name.localeCompare(b.name, 'zh'));
   }
 
   /** 主权地图：星系 → 占领联盟/军团 */
@@ -71,26 +132,36 @@ export class MapService {
   async detail(systemId: number) {
     const sys = await this.systems.findOne({ where: { systemId } });
     if (!sys) return null;
-    const [sovereignty, kills, jumps] = await Promise.all([
-      this.esi.getSovereigntyMap(),
-      this.esi.getUniverseSystemKills(),
-      this.esi.getUniverseSystemJumps(),
+    const [sovereignty, kills, jumps, gates] = await Promise.all([
+      this.esi.getSovereigntyMap().catch(() => []),
+      this.esi.getUniverseSystemKills().catch(() => []),
+      this.esi.getUniverseSystemJumps().catch(() => []),
+      this.stargates.find({ where: { systemId } }),
     ]);
     const sov = sovereignty.find((s: any) => s.solar_system_id === systemId);
     const kill = kills.find((k: any) => k.system_id === systemId);
     const jump = jumps.find((j: any) => j.system_id === systemId);
+    const destIds = gates.map((g) => g.destinationSystemId);
+    const destNames = destIds.length ? await this.universeResolve(destIds) : {};
+    const ownerId = sov?.alliance_id ?? sov?.corporation_id;
+    const ownerName = ownerId ? (await this.universeResolve([ownerId]))[ownerId] || null : null;
     return {
       id: sys.systemId,
       name: sys.name,
       security: sys.security,
       constellationId: sys.constellationId,
       regionId: sys.regionId,
-      stargates: this.parse(sys.stargates),
+      stargates: gates.map((g) => ({
+        stargateId: g.stargateId,
+        destinationSystemId: g.destinationSystemId,
+        destinationName: destNames[g.destinationSystemId] || `#${g.destinationSystemId}`,
+      })),
       planets: this.parse(sys.planets),
       sovereignty: sov ? {
         allianceId: sov.alliance_id ?? null,
         corporationId: sov.corporation_id ?? null,
         factionId: sov.faction_id ?? null,
+        ownerName,
       } : null,
       activity: kill ? {
         kills: kill.npc_kills ?? 0, podKills: kill.pod_kills ?? 0,
@@ -102,5 +173,24 @@ export class MapService {
   private parse(v: string | null): any[] {
     if (!v) return [];
     try { const r = JSON.parse(v); return Array.isArray(r) ? r : []; } catch { return []; }
+  }
+
+  /** 本地字典优先的名称解析（缺失回源 ESI） */
+  private async universeResolve(ids: number[]): Promise<Record<number, string>> {
+    const unique = [...new Set(ids.filter((n) => Number.isFinite(n) && n > 0))];
+    if (!unique.length) return {};
+    const result: Record<number, string> = {};
+    const stored = await this.names.find({ where: unique.map((id) => ({ entityId: id })) });
+    const known = new Map(stored.map((n) => [n.entityId, n.name]));
+    const missing: number[] = [];
+    for (const id of unique) {
+      if (known.has(id)) result[id] = known.get(id)!;
+      else missing.push(id);
+    }
+    if (missing.length) {
+      const live = await this.esi.resolveNames(missing).catch(() => ({}));
+      for (const id of missing) if (live[id]?.name) result[id] = live[id].name;
+    }
+    return result;
   }
 }

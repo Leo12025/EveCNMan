@@ -53,3 +53,24 @@ export class UniverseSystem {
   @Column({ type: 'datetime', default: () => 'CURRENT_TIMESTAMP' })
   syncedAt: Date;
 }
+
+/** 星门连接：记录星门 → 目的地星系，用于星图中显示「星门通向哪个星系」及点击跳转 */
+@Entity('universe_stargates')
+@Index(['systemId'])
+@Index(['destinationSystemId'])
+export class UniverseStargate {
+  @PrimaryColumn({ type: 'integer' })
+  stargateId: number;
+
+  @Column({ type: 'integer' })
+  systemId: number;
+
+  @Column({ type: 'integer' })
+  destinationSystemId: number;
+
+  @Column({ type: 'integer', nullable: true })
+  destinationStargateId: number | null;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  name: string | null;
+}

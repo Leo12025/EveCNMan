@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { EsiService } from '../esi/esi.service';
-import { UniverseName, UniverseSystem } from '../common/entities';
+import { UniverseName, UniverseSystem, UniverseStargate } from '../common/entities';
 
 @Injectable()
 export class UniverseService {
@@ -13,6 +13,7 @@ export class UniverseService {
     private readonly esi: EsiService,
     @InjectRepository(UniverseName) private readonly names: Repository<UniverseName>,
     @InjectRepository(UniverseSystem) private readonly systems: Repository<UniverseSystem>,
+    @InjectRepository(UniverseStargate) private readonly stargates: Repository<UniverseStargate>,
   ) {}
 
   /** 批量 ID → 名称：优先本地字典，缺失回源 ESI 并落库缓存 */
@@ -58,8 +59,8 @@ export class UniverseService {
   }
 
   /** 同步全部星系/星座/区域字典与拓扑（ESI 公开数据，无需授权） */
-  async syncUniverse(): Promise<{ systems: number; constellations: number; regions: number; names: number }> {
-    if (this.syncing) return { systems: 0, constellations: 0, regions: 0, names: 0 };
+  async syncUniverse(): Promise<{ systems: number; constellations: number; regions: number; names: number; stargates: number }> {
+    if (this.syncing) return { systems: 0, constellations: 0, regions: 0, names: 0, stargates: 0 };
     this.syncing = true;
     try {
       // 列表端点只返回 ID 数组，需逐个拉详情（详情自带 name/security/stargates 等）
@@ -118,7 +119,10 @@ export class UniverseService {
           .orIgnore()
           .execute();
       }
-      return { systems: sysBatch.length, constellations: constDetails.length, regions: regionDetails.length, names: nameBatch.length };
+
+      // 星门连接：拉详情得到 destination.system_id，落库供地图显示目的地与点击跳转
+      const gateCount = await this.syncStargates();
+      return { systems: sysBatch.length, constellations: constDetails.length, regions: regionDetails.length, names: nameBatch.length, stargates: gateCount };
     } catch (e) {
       this.logger.error(`同步 Universe 失败: ${(e as Error).message}`);
       throw e;
@@ -127,9 +131,50 @@ export class UniverseService {
     }
   }
 
+  /** 拉取星门目的地并落库（增量：已存在的星门跳过） */
+  private async syncStargates(): Promise<number> {
+    const allSystems = await this.systems.find({ select: ['systemId', 'stargates'] });
+    const known = new Set((await this.stargates.find({ select: ['stargateId'] })).map((g) => g.stargateId));
+    const pairs: { gate: number; system: number }[] = [];
+    const seen = new Set<number>();
+    for (const s of allSystems) {
+      let gates: number[] = [];
+      try { gates = JSON.parse(s.stargates || '[]'); } catch { /* ignore */ }
+      for (const g of gates) {
+        if (!known.has(g) && !seen.has(g)) { pairs.push({ gate: g, system: s.systemId }); seen.add(g); }
+      }
+    }
+    this.logger.log(`星门全量 ${seen.size + known.size}，已存 ${known.size}，待拉 ${pairs.length}`);
+    const rows: any[] = [];
+    for (let i = 0; i < pairs.length; i += 15) {
+      const chunk = pairs.slice(i, i + 15);
+      const details = await Promise.all(chunk.map((p) => this.esi.getUniverseStargate(p.gate).catch(() => null)));
+      for (const d of details) {
+        if (!d?.destination?.system_id) continue;
+        rows.push({
+          stargateId: d.stargate_id,
+          systemId: d.system_id,
+          destinationSystemId: d.destination.system_id,
+          destinationStargateId: d.destination.stargate_id ?? null,
+          name: d.name ?? null,
+        });
+      }
+      if (i % 600 === 0) this.logger.log(`星门同步进度 ${i}/${pairs.length}`);
+    }
+    for (let i = 0; i < rows.length; i += 500) {
+      await this.stargates.createQueryBuilder().insert().into(UniverseStargate)
+        .values(rows.slice(i, i + 500))
+        .orIgnore()
+        .execute();
+    }
+    return rows.length;
+  }
+
   async stats() {
-    const [nameCount, systemCount] = await Promise.all([this.names.count(), this.systems.count()]);
-    return { names: nameCount, systems: systemCount };
+    const [nameCount, systemCount, stargateCount] = await Promise.all([
+      this.names.count(), this.systems.count(), this.stargates.count(),
+    ]);
+    return { names: nameCount, systems: systemCount, stargates: stargateCount };
   }
 
   /** 限并发批量拉取详情，出错的 ID 跳过 */
