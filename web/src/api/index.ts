@@ -228,6 +228,7 @@ export const universeApi = {
   sync: () => client.post('/universe/sync', undefined, { timeout: 600000 }),
   topology: () => client.get('/universe/map/topology'),
   tree: () => client.get('/universe/map/tree'),
+  graph: (params: { regionId?: number; constellationId?: number } = {}) => client.get('/universe/map/graph', { params }),
   hierarchy: () => client.get('/universe/map/hierarchy'),
   sovereignty: () => client.get('/universe/map/sovereignty'),
   activity: () => client.get('/universe/map/activity'),

@@ -37,6 +37,54 @@ export class MapService {
   }
 
   /**
+   * 可视化图数据：节点（含三维真实坐标）+ 星门连线，支持按区域/星座下钻。
+   * 坐标归一化到 [-1000,1000]，供 2D 平面布局与 3D 视图共用。
+   */
+  async graph(regionId?: number, constellationId?: number) {
+    const [systems, gates, nameRows] = await Promise.all([
+      this.systems.find(),
+      this.stargates.find(),
+      this.names.find({ where: { category: 'system' } }),
+    ]);
+    const posMap = new Map<number, { x: number; y: number; z: number }>();
+    for (const n of nameRows) {
+      try {
+        const o = JSON.parse(n.meta || 'null');
+        if (o?.position) posMap.set(n.entityId, o.position);
+      } catch { /* ignore */ }
+    }
+    const scoped = systems.filter((s) =>
+      (regionId ? s.regionId === regionId : true) &&
+      (constellationId ? s.constellationId === constellationId : true),
+    );
+    // 按当前视图节点集归一化坐标：下钻到区域/星座时坐标铺满画布，避免全宇宙尺度下挤成一点
+    const rawPos = scoped.map((s) => posMap.get(s.systemId)).filter(Boolean) as { x: number; y: number; z: number }[];
+    const min = { x: Math.min(...rawPos.map((p) => p.x)), y: Math.min(...rawPos.map((p) => p.y)), z: Math.min(...rawPos.map((p) => p.z)) };
+    const max = { x: Math.max(...rawPos.map((p) => p.x)), y: Math.max(...rawPos.map((p) => p.y)), z: Math.max(...rawPos.map((p) => p.z)) };
+    const span = (k: 'x' | 'y' | 'z') => (max[k] - min[k]) || 1;
+    const norm = (v: number, k: 'x' | 'y' | 'z') => Number((((v - min[k]) / span(k)) * 2000 - 1000).toFixed(2));
+
+    const nodeIds = new Set(scoped.map((s) => s.systemId));
+    const nodes = scoped.map((s) => {
+      const p = posMap.get(s.systemId);
+      return {
+        id: s.systemId,
+        name: s.name,
+        security: s.security,
+        regionId: s.regionId,
+        constellationId: s.constellationId,
+        x: p ? norm(p.x, 'x') : 0,
+        y: p ? norm(p.y, 'y') : 0,
+        z: p ? norm(p.z, 'z') : 0,
+      };
+    });
+    const links = gates
+      .filter((g) => nodeIds.has(g.systemId) && nodeIds.has(g.destinationSystemId))
+      .map((g) => ({ source: g.systemId, target: g.destinationSystemId }));
+    return { nodes, links };
+  }
+
+  /**
    * 完整层级树：区域 → 星座 → 星系。
    * 每个星系带安全等级、主权（中文名）、星门连接（目的地星系 ID + 名称，供点击跳转）。
    */

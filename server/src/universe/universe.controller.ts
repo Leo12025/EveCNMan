@@ -65,6 +65,11 @@ export class UniverseController {
     return this.map.hierarchyTree();
   }
 
+  @Get('map/graph')
+  graph(@Query('regionId') regionId?: number, @Query('constellationId') constellationId?: number) {
+    return this.map.graph(regionId ? Number(regionId) : undefined, constellationId ? Number(constellationId) : undefined);
+  }
+
   @Get('map/:id')
   detail(@Param('id') id: number) {
     return this.map.detail(Number(id));
