@@ -10,11 +10,13 @@ import { EveAccount } from '../common/entities/eve-account.entity';
 import { MiningLedger } from '../industry/mining-ledger.entity';
 import { SrpClaim } from '../srp/srp.entity';
 import { TaxesModule } from '../taxes/taxes.module';
+import { EsiModule } from '../esi/esi.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([Organization, Membership, Asset, TaxRecord, EveAccount, MiningLedger, SrpClaim]),
     TaxesModule,
+    EsiModule,
   ],
   controllers: [DashboardController],
   providers: [DashboardService],

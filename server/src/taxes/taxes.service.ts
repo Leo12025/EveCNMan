@@ -55,17 +55,34 @@ export class TaxesService {
     }));
   }
 
+  /** 可见范围过滤（总览等跨模块查询复用） */
+  applyVisibility(qb: import('typeorm').SelectQueryBuilder<TaxRecord>, scope: { unrestricted?: boolean; characterIds?: number[]; orgIds?: number[] }, alias = 't') {
+    if (scope.unrestricted) return;
+    const parts: string[] = [];
+    const params: Record<string, unknown> = {};
+    if (scope.characterIds?.length) {
+      parts.push(`${alias}.characterId IN (:...visCharIds)`);
+      params.visCharIds = scope.characterIds;
+    }
+    if (scope.orgIds?.length) {
+      parts.push(`${alias}.orgId IN (:...visOrgIds)`);
+      params.visOrgIds = scope.orgIds;
+    }
+    qb.andWhere(parts.length ? `(${parts.join(' OR ')})` : '1 = 0', params);
+  }
+
   /** 成员税收排行（当月） */
-  async memberRanking(limit = 20) {
-    const rows = await this.taxes.createQueryBuilder('t')
+  async memberRanking(limit = 20, scope?: { unrestricted?: boolean; characterIds?: number[]; orgIds?: number[] }) {
+    const qb = this.taxes.createQueryBuilder('t')
       .select('t.characterId', 'characterId')
       .addSelect('t.characterName', 'characterName')
       .addSelect('SUM(t.amount)', 'total')
       .groupBy('t.characterId')
       .addGroupBy('t.characterName')
       .orderBy('total', 'DESC')
-      .limit(limit)
-      .getRawMany();
+      .limit(limit);
+    if (scope) this.applyVisibility(qb, scope);
+    const rows = await qb.getRawMany();
     return rows.map((r, i) => ({
       rank: i + 1,
       characterId: Number(r.characterId),
@@ -88,6 +105,11 @@ export class TaxesService {
       .addOrderBy('t.month', 'ASC')
       .getRawMany();
 
+    return this.buildTrendFromRows(rows, months);
+  }
+
+  /** 由已过滤的聚合行构造税收趋势（供总览按可见范围复用） */
+  buildTrendFromRows(rows: any[], months = 6) {
     const now = new Date();
     const keys: string[] = [];
     for (let back = months - 1; back >= 0; back--) {
