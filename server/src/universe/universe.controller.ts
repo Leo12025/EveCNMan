@@ -24,6 +24,11 @@ export class UniverseController {
     return this.universe.search(q, category);
   }
 
+  @Get('global-search')
+  globalSearch(@Query('q') q: string, @Query('limit') limit = '8') {
+    return this.universe.globalSearch(q || '', Number(limit));
+  }
+
   @Get('stats')
   stats() {
     return this.universe.stats();

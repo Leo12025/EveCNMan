@@ -275,6 +275,7 @@ export const visitorApi = {
 export const universeApi = {
   resolve: (ids: number[]) => client.get('/universe/resolve', { params: { ids: ids.join(',') } }),
   search: (q: string, category?: string) => client.get('/universe/search', { params: { q, category } }),
+  globalSearch: (q: string, limit = 8) => client.get('/universe/global-search', { params: { q, limit } }),
   types: (params: any = {}) => client.get('/universe/types', { params }),
   typeDetail: (id: number) => client.get(`/universe/types/${id}`),
   suggest: (q: string, limit = 10) => client.get('/universe/types/suggest', { params: { q, limit } }),

@@ -61,6 +61,61 @@ export class UniverseService {
     return qb.getMany();
   }
 
+  /**
+   * 全局搜索：一次请求聚合 EVE 静态字典（星系/星座/区域/角色/军团/联盟）与物品类型字典。
+   * 结果按 type 分组，前端命令面板直接渲染并跳转；纯本地字典查询，无外部 ESI 调用。
+   */
+  async globalSearch(keyword: string, limit = 8) {
+    const kw = (keyword || '').trim();
+    if (!kw) return [] as Array<{ type: string; id: number; name: string; meta?: any }>;
+    const cap = Math.min(Math.max(limit, 1), 20);
+    const like = `%${kw}%`;
+    const [names, types] = await Promise.all([
+      this.names.createQueryBuilder('n')
+        .where('lower(n.name) LIKE lower(:kw)', { kw: like })
+        .orderBy('LENGTH(n.name)', 'ASC')
+        .take(cap * 3)
+        .getMany(),
+      this.types.createQueryBuilder('t')
+        .select('t.typeId', 'typeId')
+        .addSelect('t.name', 'name')
+        .addSelect('t.groupId', 'groupId')
+        .where('lower(t.name) LIKE lower(:kw)', { kw: like })
+        .orderBy('LENGTH(t.name)', 'ASC')
+        .take(cap)
+        .getRawMany(),
+    ]);
+    // 数字 ID 精确命中：优先展示（如直接搜 30000142）
+    const numeric = /^\d+$/.test(kw) ? Number(kw) : null;
+    const byIdName = numeric != null
+      ? await this.names.find({ where: { entityId: numeric } })
+      : [];
+    const byIdType = numeric != null
+      ? await this.types.findOne({ where: { typeId: numeric } })
+      : null;
+
+    const seen = new Set<string>();
+    const out: Array<{ type: string; id: number; name: string; meta?: any }> = [];
+    const push = (type: string, id: number, name: string, meta?: any) => {
+      const k = `${type}:${id}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push({ type, id, name, ...(meta ? { meta } : {}) });
+    };
+    // ID 精确命中优先
+    for (const n of byIdName) push(n.category, Number(n.entityId), n.name);
+    if (byIdType) push('type', byIdType.typeId, byIdType.name);
+    // 名称模糊命中
+    for (const n of names) push(n.category, Number(n.entityId), n.name);
+    for (const t of types) push('type', Number(t.typeId), t.name, { groupId: t.groupId == null ? null : Number(t.groupId) });
+    // 每类限条数，保持顺序
+    const counts: Record<string, number> = {};
+    return out.filter((r) => {
+      counts[r.type] = (counts[r.type] || 0) + 1;
+      return counts[r.type] <= cap;
+    });
+  }
+
   /** 同步全部星系/星座/区域字典与拓扑（ESI 公开数据，无需授权） */
   async syncUniverse(): Promise<{ systems: number; constellations: number; regions: number; names: number; stargates: number }> {
     if (this.syncing) return { systems: 0, constellations: 0, regions: 0, names: 0, stargates: 0 };
