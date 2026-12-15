@@ -8,6 +8,7 @@ import { WalletJournal } from '../common/entities/wallet-journal.entity';
 import { Asset } from '../common/entities/asset.entity';
 import { EsiService } from '../esi/esi.service';
 import { UniverseService } from '../universe/universe.service';
+import { CorpAccessService } from '../access/corp-access.service';
 
 export interface ExtraActor {
   sub: number;
@@ -51,6 +52,7 @@ export class EsiExtraService {
     @InjectRepository(Asset) private readonly assets: Repository<Asset>,
     private readonly esi: EsiService,
     private readonly universe: UniverseService,
+    private readonly access: CorpAccessService,
   ) {}
 
   domains() {
@@ -58,20 +60,7 @@ export class EsiExtraService {
   }
 
   private async scopeFor(actor: ExtraActor): Promise<Scope> {
-    if (['super_admin', 'admin', 'officer'].includes(actor.role)) {
-      return { unrestricted: true, characterIds: [], orgIds: [] };
-    }
-    const accounts = await this.accounts.find({
-      where: [{ user: { id: actor.sub } }, { platformUser: { id: actor.sub } }],
-    });
-    const characterIds = accounts.map((a) => a.characterId);
-    const orgIds = new Set<number>();
-    for (const acc of accounts) {
-      if (!this.esi.hasCorpAuth(acc.scopes)) continue;
-      if (acc.corporationId) orgIds.add(acc.corporationId);
-      if (acc.allianceId) orgIds.add(acc.allianceId);
-    }
-    return { unrestricted: false, characterIds, orgIds: [...orgIds] };
+    return this.access.scopeFor(actor);
   }
 
   private applyScope(qb: SelectQueryBuilder<EsiRecord>, scope: Scope, alias = 'r') {
@@ -319,6 +308,8 @@ export class EsiExtraService {
 
   /** 入团背调：角色军团履历 + killmail + 通知 */
   async backgroundCheck(actor: ExtraActor, characterId: number) {
+    const scope = await this.scopeFor(actor);
+    if (!scope.unrestricted && !scope.characterIds.includes(Number(characterId))) return [];
     const qb = this.records.createQueryBuilder('r')
       .where('r.ownerId = :cid', { cid: characterId })
       .andWhere('r.domain IN (:...domains)', { domains: ['corp-history', 'killmail', 'notification'] })
@@ -328,15 +319,21 @@ export class EsiExtraService {
 
   /** 跨组织协同：战争 / 主权 / 外交联合体 */
   async coalition(actor: ExtraActor) {
+    const scope = await this.scopeFor(actor);
     const [wars, sov] = await Promise.all([
       this.records.find({ where: { domain: 'war' }, order: { occurredAt: 'DESC' }, take: 30 }),
       this.records.find({ where: { domain: 'sovereignty' }, order: { occurredAt: 'DESC' }, take: 30 }),
     ]);
+    const orgIdSet = new Set(scope.orgIds);
+    const idsIn = (ids: any[]) => ids.some((id) => Number.isFinite(Number(id)) && orgIdSet.has(Number(id)));
     const parsed = wars.map((w) => {
       let raw: any = null;
       try { raw = w.raw ? JSON.parse(w.raw) : null; } catch { raw = null; }
       return { w, raw };
-    });
+    }).filter(({ raw }) => scope.unrestricted || idsIn([
+      raw?.aggressor?.corporation_id, raw?.aggressor?.alliance_id,
+      raw?.defender?.corporation_id, raw?.defender?.alliance_id,
+    ]));
     const orgIds = [...new Set(parsed.flatMap(({ raw }) => [
       raw?.aggressor?.corporation_id, raw?.aggressor?.alliance_id,
       raw?.defender?.corporation_id, raw?.defender?.alliance_id,
@@ -357,7 +354,12 @@ export class EsiExtraService {
           startedAt: raw?.started ?? null,
         };
       }),
-      sovereignty: sov.map((s) => ({ ...s, raw: s.raw ? JSON.parse(s.raw) : null })),
+      sovereignty: sov
+        .map((s) => ({ s, raw: s.raw ? JSON.parse(s.raw) : null }))
+        .filter(({ raw }) => scope.unrestricted || idsIn([
+          raw?.corporation_id, raw?.alliance_id, raw?.location_id, raw?.solar_system_id,
+        ]))
+        .map(({ s, raw }) => ({ ...s, raw })),
     };
   }
 }

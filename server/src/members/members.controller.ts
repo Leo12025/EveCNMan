@@ -54,7 +54,6 @@ export class MembersController {
   }
 
   @Patch(':characterId')
-  @Roles('admin')
   update(
     @CurrentUser() user: AuthUser,
     @Param('characterId') characterId: string,

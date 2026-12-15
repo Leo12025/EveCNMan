@@ -6,9 +6,10 @@ import { StructureAlertScheduler } from './structure-alert.scheduler';
 import { StructureAlert } from './structure-alert.entity';
 import { Structure } from '../common/entities/structure.entity';
 import { Organization } from '../common/entities/organization.entity';
+import { CorpAccessModule } from '../access/corp-access.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([StructureAlert, Structure, Organization])],
+  imports: [TypeOrmModule.forFeature([StructureAlert, Structure, Organization]), CorpAccessModule],
   controllers: [StructureAlertController],
   providers: [StructureAlertService, StructureAlertScheduler],
   exports: [StructureAlertService],

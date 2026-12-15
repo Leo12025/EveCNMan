@@ -86,8 +86,14 @@ export class NotifyService {
     return qb.getManyAndCount();
   }
 
-  markRead(id: number) {
-    return this.notes.update(id, { read: true });
+  markRead(id: number, userId: number) {
+    return this.notes
+      .createQueryBuilder()
+      .update(Notification)
+      .set({ read: true })
+      .where('id = :id', { id })
+      .andWhere('(userId = :u OR userId IS NULL)', { u: userId })
+      .execute();
   }
 
   listConfigs() {

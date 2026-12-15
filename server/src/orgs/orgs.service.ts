@@ -5,6 +5,7 @@ import { Organization, OrgType } from '../common/entities/organization.entity';
 import { Membership } from '../common/entities/membership.entity';
 import { EveAccount } from '../common/entities/eve-account.entity';
 import { EsiService } from '../esi/esi.service';
+import { CorpAccessService } from '../access/corp-access.service';
 
 export interface CreateOrgDto {
   id: number;
@@ -34,61 +35,26 @@ export class OrgsService {
     @InjectRepository(Membership) private readonly memberships: Repository<Membership>,
     @InjectRepository(EveAccount) private readonly accounts: Repository<EveAccount>,
     private readonly esi: EsiService,
+    private readonly access: CorpAccessService,
   ) {}
 
   /**
-   * 组织可见范围（与成员模块一致）：
-   * - 管理员（super_admin/admin/officer）：全部组织；
-   * - 普通用户：自身角色所属军团/联盟；完成军团授权的角色额外放开其军团/联盟。
-   * 无可见组织时强制空集，绝不退化为全量。
+   * 组织可见范围统一由军团授权中心计算：
+   * - 平台 super_admin/admin（及历史 officer）：全量；
+   * - 普通用户：自身角色所属组织 + 经 ESI 验证且未过期的军团授权；
+   * - 联盟下属军团仅在授权显式开启 includeAlliance 时展开。
    */
   private async scopeFor(actor: OrgActor): Promise<OrgScope> {
-    if (['super_admin', 'admin', 'officer'].includes(actor.role)) {
-      return { unrestricted: true, orgIds: [] };
-    }
-    const accounts = await this.accounts.find({
-      where: [{ user: { id: actor.sub } }, { platformUser: { id: actor.sub } }],
-    });
-    const ids = new Set<number>();
-    for (const acc of accounts) {
-      const corpAuthed = this.esi.hasCorpAuth(acc.scopes);
-      // 自身角色所属军团/联盟始终可见（组织基础信息）
-      if (acc.corporationId) ids.add(acc.corporationId);
-      if (acc.allianceId) ids.add(acc.allianceId);
-      // 军团授权后，其军团下属军团也应可见（通过联盟归属推断）
-      if (corpAuthed && acc.allianceId) {
-        const childCorps = await this.orgs.find({
-          where: { type: OrgType.CORPORATION, allianceId: acc.allianceId },
-        });
-        childCorps.forEach((c) => ids.add(c.id));
-      }
-    }
-    return { unrestricted: false, orgIds: [...ids] };
+    return this.access.scopeFor(actor);
   }
 
   private applyScope<T>(qb: import('typeorm').SelectQueryBuilder<T>, scope: OrgScope, alias = 'o') {
-    if (scope.unrestricted) return;
-    qb.andWhere(scope.orgIds.length ? `${alias}.id IN (:...visibleOrgIds)` : '1 = 0', {
-      visibleOrgIds: scope.orgIds,
-    });
+    this.access.applyOrgScope(qb, { ...scope, characterIds: [] }, alias);
   }
 
-  /** 组织树成员范围：管理员全量；普通用户=自身角色 + 军团授权组织的全部成员 */
+  /** 组织树成员范围：与统一授权范围一致，军团级成员仅在有效授权下可见 */
   private async membershipScopeFor(actor: OrgActor): Promise<{ unrestricted: boolean; characterIds: number[]; orgIds: number[] }> {
-    if (['super_admin', 'admin', 'officer'].includes(actor.role)) {
-      return { unrestricted: true, characterIds: [], orgIds: [] };
-    }
-    const accounts = await this.accounts.find({
-      where: [{ user: { id: actor.sub } }, { platformUser: { id: actor.sub } }],
-    });
-    const characterIds = accounts.map((a) => a.characterId);
-    const orgIds = new Set<number>();
-    for (const acc of accounts) {
-      if (!this.esi.hasCorpAuth(acc.scopes)) continue;
-      if (acc.corporationId) orgIds.add(acc.corporationId);
-      if (acc.allianceId) orgIds.add(acc.allianceId);
-    }
-    return { unrestricted: false, characterIds, orgIds: [...orgIds] };
+    return this.access.scopeFor(actor);
   }
 
   async list(query: { managedOnly?: boolean; type?: OrgType; search?: string }, actor: OrgActor) {

@@ -10,6 +10,7 @@ import { TaxesService } from '../taxes/taxes.service';
 import { EsiService } from '../esi/esi.service';
 import { MiningLedger } from '../industry/mining-ledger.entity';
 import { SrpClaim } from '../srp/srp.entity';
+import { CorpAccessService } from '../access/corp-access.service';
 
 export interface DashboardActor {
   sub: number;
@@ -34,6 +35,7 @@ export class DashboardService {
     @InjectRepository(SrpClaim) private readonly claims: Repository<SrpClaim>,
     private readonly taxesService: TaxesService,
     private readonly esi: EsiService,
+    private readonly access: CorpAccessService,
   ) {}
 
   /**
@@ -41,20 +43,7 @@ export class DashboardService {
    * 与成员/组织模块保持同一口径。
    */
   private async scopeFor(actor: DashboardActor): Promise<VisibilityScope> {
-    if (['super_admin', 'admin', 'officer'].includes(actor.role)) {
-      return { unrestricted: true, characterIds: [], orgIds: [] };
-    }
-    const accounts = await this.accounts.find({
-      where: [{ user: { id: actor.sub } }, { platformUser: { id: actor.sub } }],
-    });
-    const characterIds = accounts.map((a) => a.characterId);
-    const orgIds = new Set<number>();
-    for (const acc of accounts) {
-      if (!this.esi.hasCorpAuth(acc.scopes)) continue;
-      if (acc.corporationId) orgIds.add(acc.corporationId);
-      if (acc.allianceId) orgIds.add(acc.allianceId);
-    }
-    return { unrestricted: false, characterIds, orgIds: [...orgIds] };
+    return this.access.scopeFor(actor);
   }
 
   /** 给「角色ID + 组织ID」双字段的查询加范围过滤 */

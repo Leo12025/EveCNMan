@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { TaxRecord } from '../common/entities/tax-record.entity';
+import { AccessActor, CorpAccessService } from '../access/corp-access.service';
 
 export interface TaxQuery {
   orgId?: number;
@@ -16,10 +17,12 @@ export interface TaxQuery {
 export class TaxesService {
   constructor(
     @InjectRepository(TaxRecord) private readonly taxes: Repository<TaxRecord>,
+    private readonly access: CorpAccessService,
   ) {}
 
-  async list(query: TaxQuery) {
+  async list(query: TaxQuery, actor: AccessActor) {
     const qb = this.taxes.createQueryBuilder('t');
+    this.applyVisibility(qb, await this.access.scopeFor(actor));
     if (query.orgId) qb.andWhere('t.orgId = :orgId', { orgId: query.orgId });
     if (query.year) qb.andWhere('t.year = :year', { year: query.year });
     if (query.month) qb.andWhere('t.month = :month', { month: query.month });
@@ -33,7 +36,7 @@ export class TaxesService {
   }
 
   /** 月度汇总：按组织×年月 */
-  async monthlySummary(orgId?: number) {
+  async monthlySummary(actor: AccessActor, orgId?: number) {
     const qb = this.taxes.createQueryBuilder('t')
       .select('t.orgId', 'orgId')
       .addSelect('t.orgName', 'orgName')
@@ -42,6 +45,7 @@ export class TaxesService {
       .addSelect('SUM(t.amount)', 'total')
       .addSelect('COUNT(DISTINCT t.characterId)', 'payers');
     if (orgId) qb.where('t.orgId = :orgId', { orgId });
+    this.applyVisibility(qb, await this.access.scopeFor(actor));
     qb.groupBy('t.orgId').addGroupBy('t.orgName').addGroupBy('t.year').addGroupBy('t.month')
       .orderBy('t.year', 'DESC').addOrderBy('t.month', 'DESC').addOrderBy('total', 'DESC');
     const rows = await qb.getRawMany();
@@ -72,7 +76,12 @@ export class TaxesService {
   }
 
   /** 成员税收排行（当月） */
-  async memberRanking(limit = 20, scope?: { unrestricted?: boolean; characterIds?: number[]; orgIds?: number[] }) {
+  async memberRanking(
+    limit = 20,
+    scope?: { unrestricted?: boolean; characterIds?: number[]; orgIds?: number[] },
+    actor?: AccessActor,
+  ) {
+    if (actor) scope = await this.access.scopeFor(actor);
     const qb = this.taxes.createQueryBuilder('t')
       .select('t.characterId', 'characterId')
       .addSelect('t.characterName', 'characterName')
@@ -92,8 +101,8 @@ export class TaxesService {
   }
 
   /** 近 N 月各组织税收趋势 */
-  async trend(months = 6) {
-    const rows = await this.taxes.createQueryBuilder('t')
+  async trend(months = 6, actor?: AccessActor) {
+    const qb = this.taxes.createQueryBuilder('t')
       .select('t.orgName', 'orgName')
       .addSelect('t.year', 'year')
       .addSelect('t.month', 'month')
@@ -102,8 +111,9 @@ export class TaxesService {
       .addGroupBy('t.year')
       .addGroupBy('t.month')
       .orderBy('t.year', 'ASC')
-      .addOrderBy('t.month', 'ASC')
-      .getRawMany();
+      .addOrderBy('t.month', 'ASC');
+    if (actor) this.applyVisibility(qb, await this.access.scopeFor(actor));
+    const rows = await qb.getRawMany();
 
     return this.buildTrendFromRows(rows, months);
   }

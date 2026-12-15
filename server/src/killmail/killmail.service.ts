@@ -12,6 +12,7 @@ import {
   UniverseType,
   UniverseSystem,
 } from '../common/entities';
+import { CorpAccessService } from '../access/corp-access.service';
 
 const CHARACTER_KILLMAIL_SCOPE = 'esi-killmails.read_killmails.v1';
 const CORPORATION_KILLMAIL_SCOPE = 'esi-killmails.read_corporation_killmails.v1';
@@ -37,12 +38,13 @@ export class KillmailService {
     @InjectRepository(UniverseSystem) private readonly systems: Repository<UniverseSystem>,
     private readonly esi: EsiService,
     private readonly auth: AuthService,
+    private readonly access: CorpAccessService,
   ) {}
 
   // ---------- 权限与 scope ----------
 
   private isPrivileged(actor: AuthUser): boolean {
-    return ['super_admin', 'admin', 'officer'].includes(actor.role);
+    return this.access.isPlatformPrivileged(actor.role);
   }
 
   private ownsAccount(account: EveAccount, actor: AuthUser): boolean {
@@ -74,7 +76,13 @@ export class KillmailService {
         corps.forEach((c) => orgIds.add(c.id));
       }
     }
-    return { unrestricted: false, characterIds, orgIds: [...orgIds] };
+    // 即使具备军团击杀 scope，也必须同时持有有效军团授权；授权撤销/过期后立即失效
+    const grantedOrgIds = new Set(await this.access.visibleOrgIds(actor.sub));
+    return {
+      unrestricted: false,
+      characterIds,
+      orgIds: [...orgIds].filter((id) => grantedOrgIds.has(id)),
+    };
   }
 
   /** 通过参与者表把查询收口到可见范围；side 可同时限定被害/攻击方 */

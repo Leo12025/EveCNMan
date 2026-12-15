@@ -14,6 +14,8 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
+import { CorpPermissionGuard } from '../access/corp-permission.guard';
+import { RequireCorpPermission } from '../access/corp-permission.decorator';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('orgs')
@@ -58,13 +60,15 @@ export class OrgsController {
   }
 
   @Patch(':id')
-  @Roles('admin')
+  @UseGuards(JwtAuthGuard, CorpPermissionGuard)
+  @RequireCorpPermission('org:update', { orgParam: 'id', orgSource: 'params' })
   update(@Param('id') id: string, @Body() patch: Partial<CreateOrgDto>) {
     return this.orgs.update(Number(id), patch);
   }
 
   @Delete(':id')
-  @Roles('admin')
+  @UseGuards(JwtAuthGuard, CorpPermissionGuard)
+  @RequireCorpPermission('org:update', { orgParam: 'id', orgSource: 'params' })
   remove(@Param('id') id: string) {
     return this.orgs.remove(Number(id));
   }

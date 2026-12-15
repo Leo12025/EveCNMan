@@ -1,21 +1,25 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThan } from 'typeorm';
 import { StructureAlert, StructureAlertType } from './structure-alert.entity';
 import { Structure } from '../common/entities/structure.entity';
+import { AccessActor, CorpAccessService } from '../access/corp-access.service';
 
 @Injectable()
 export class StructureAlertService {
   constructor(
     @InjectRepository(StructureAlert) private readonly alerts: Repository<StructureAlert>,
     @InjectRepository(Structure) private readonly structures: Repository<Structure>,
+    private readonly access: CorpAccessService,
   ) {}
 
   /** 生成燃料/易损窗口提醒（幂等：同类结构同类型当天只生成一次） */
-  async generateAlerts(filter: { corporationId?: number; allianceId?: number }) {
+  async generateAlerts(filter: { corporationId?: number; allianceId?: number }, actor?: AccessActor) {
+    const orgId = filter.corporationId ?? filter.allianceId ?? 0;
+    // 定时任务无 actor（遍历所有托管军团）；来自控制器的调用按目标组织校验军团权限
+    if (actor) await this.access.assertCan(actor, orgId, 'structure:alert');
     const list = await this.structures.find({ where: filter });
     const created: StructureAlert[] = [];
-    const orgId = filter.corporationId ?? filter.allianceId ?? 0;
     const today = new Date().toDateString();
     for (const s of list) {
       // 燃料不足（<24 小时提醒，<6 小时严重）
@@ -90,12 +94,18 @@ export class StructureAlertService {
     return a;
   }
 
-  list(corporationId?: number, limit = 50) {    const qb = this.alerts.createQueryBuilder('a').orderBy('a.createdAt', 'DESC').take(limit);
+  async list(corporationId?: number, limit = 50, actor?: AccessActor) {
+    const qb = this.alerts.createQueryBuilder('a').orderBy('a.createdAt', 'DESC').take(limit);
     if (corporationId) qb.andWhere('a.orgId = :o', { o: corporationId });
+    if (actor) this.access.applyOrgColumnScope(qb, await this.access.scopeFor(actor), 'a.orgId');
     return qb.getMany();
   }
 
-  async resolve(id: number) {
+  async resolve(id: number, actor: AccessActor) {
+    const alert = await this.alerts.findOne({ where: { id } });
+    if (!alert) throw new NotFoundException('结构告警不存在');
+    // 按告警真实归属校验，避免跨组织处理告警
+    await this.access.assertCan(actor, alert.orgId, 'structure:alert');
     return this.alerts.update(id, { resolved: true });
   }
 }

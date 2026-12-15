@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Expense, ExpenseStatus } from './expense.entity';
@@ -6,6 +6,7 @@ import { Payout } from './payout.entity';
 import { TaxRecord } from '../common/entities/tax-record.entity';
 import { Membership } from '../common/entities/membership.entity';
 import { User } from '../common/entities/user.entity';
+import { AccessActor, CorpAccessService } from '../access/corp-access.service';
 
 @Injectable()
 export class FinanceService {
@@ -14,6 +15,7 @@ export class FinanceService {
     @InjectRepository(Payout) private readonly payouts: Repository<Payout>,
     @InjectRepository(TaxRecord) private readonly taxRecords: Repository<TaxRecord>,
     @InjectRepository(Membership) private readonly memberships: Repository<Membership>,
+    private readonly access: CorpAccessService,
   ) {}
 
   // ---------- 支出审批流 ----------
@@ -21,14 +23,16 @@ export class FinanceService {
     return this.expenses.save(this.expenses.create({ ...dto, currency: dto.currency || 'ISK', status: 'pending', applicant }));
   }
 
-  listExpenses(query: { orgId?: number; status?: string; page?: number; pageSize?: number }) {
+  async listExpenses(query: { orgId?: number; status?: string; page?: number; pageSize?: number }, actor: AccessActor) {
     const qb = this.expenses.createQueryBuilder('e').orderBy('e.createdAt', 'DESC').leftJoinAndSelect('e.applicant', 'ap').leftJoinAndSelect('e.reviewer', 'rv');
+    this.access.applyOrgColumnScope(qb, await this.access.scopeFor(actor), 'e.orgId');
     if (query.orgId) qb.andWhere('e.orgId = :o', { o: query.orgId });
     if (query.status) qb.andWhere('e.status = :s', { s: query.status });
     const page = query.page || 1;
     const pageSize = query.pageSize || 50;
     qb.skip((page - 1) * pageSize).take(pageSize);
-    return qb.getManyAndCount().then(([items, total]) => ({ items, total, page, pageSize }));
+    const [items, total] = await qb.getManyAndCount();
+    return { items, total, page, pageSize };
   }
 
   async review(id: number, reviewer: User, approve: boolean, note?: string) {
@@ -86,13 +90,22 @@ export class FinanceService {
     return payout;
   }
 
-  listPayouts(orgId: number) {
-    return this.payouts.find({ where: { orgId }, order: { id: 'DESC' } });
+  async listPayouts(orgId: number, actor: AccessActor) {
+    const qb = this.payouts.createQueryBuilder('p').orderBy('p.id', 'DESC');
+    this.access.applyOrgColumnScope(qb, await this.access.scopeFor(actor), 'p.orgId');
+    if (!Number.isFinite(orgId)) qb.andWhere('1 = 0');
+    else qb.andWhere('p.orgId = :orgId', { orgId });
+    return qb.getMany();
   }
 
-  async finalizePayout(id: number, status: 'approved' | 'paid', note?: string) {
+  async finalizePayout(id: number, status: 'approved' | 'paid', note: string | undefined, actor: AccessActor, orgId?: number) {
     const p = await this.payouts.findOne({ where: { id } });
     if (!p) throw new NotFoundException('分红记录不存在');
+    // 守卫已校验 body.orgId，这里再核对目标分红记录确实属于该组织，避免跨组织操作
+    if (orgId != null && Number(orgId) !== Number(p.orgId)) {
+      throw new ForbiddenException('分红记录与目标组织不一致');
+    }
+    await this.access.assertCan(actor, p.orgId, 'payout:finalize');
     p.status = status;
     if (note) p.note = note;
     return this.payouts.save(p);

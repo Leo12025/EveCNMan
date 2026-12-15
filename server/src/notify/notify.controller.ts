@@ -12,13 +12,14 @@ export class NotifyController {
   @Get()
   @UseGuards(JwtAuthGuard)
   list(@CurrentUser() user: AuthUser, @Query('page') page = '1') {
-    return this.svc.list(user.role === 'admin' ? undefined : user.sub, Number(page)).then(([items, total]) => ({ items, total }));
+    const privileged = ['super_admin', 'admin', 'officer'].includes(user.role);
+    return this.svc.list(privileged ? undefined : user.sub, Number(page)).then(([items, total]) => ({ items, total }));
   }
 
   @Post(':id/read')
   @UseGuards(JwtAuthGuard)
-  read(@Param('id') id: string) {
-    return this.svc.markRead(Number(id));
+  read(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.svc.markRead(Number(id), user.sub);
   }
 
   // ---- 管理员：webhook 配置 ----

@@ -1,10 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Brackets, Repository } from 'typeorm';
+import { Brackets, In, Repository } from 'typeorm';
 import { createHash } from 'crypto';
 import { Structure } from '../common/entities/structure.entity';
 import { Organization } from '../common/entities/organization.entity';
 import { StructureAlertService } from './structure-alert.service';
+import { AccessActor, CorpAccessService } from '../access/corp-access.service';
 
 export interface StructureQuery {
   corporationId?: number;
@@ -38,7 +39,27 @@ export class StructuresService {
     @InjectRepository(Structure) private readonly repo: Repository<Structure>,
     @InjectRepository(Organization) private readonly orgs: Repository<Organization>,
     private readonly alertSvc: StructureAlertService,
+    private readonly access: CorpAccessService,
   ) {}
+
+  private isStructureIdConflict(error: unknown): boolean {
+    const code = (error as { code?: string })?.code;
+    const message = String((error as { message?: string })?.message || error || '');
+    return message.includes('UNIQUE constraint failed: structures.id') || code === 'SQLITE_CONSTRAINT_UNIQUE';
+  }
+
+  /** 保存建筑；即使并发或旧记录查询遗漏，也把主键冲突降级为按 ID 更新 */
+  private async persistStructure(entity: Structure, id: string): Promise<void> {
+    try {
+      await this.repo.save(entity);
+    } catch (error) {
+      if (!this.isStructureIdConflict(error)) throw error;
+      const existing = await this.repo.findOne({ where: { id } });
+      if (!existing) throw error;
+      this.repo.merge(existing, entity);
+      await this.repo.save(existing);
+    }
+  }
 
   /** 保存某军团的全部建筑；传入 allianceId 时同时标记所属联盟（upsert + 权限变更检测） */
   async saveStructures(corporationId: number, raw: any[], allianceId?: number): Promise<number> {
@@ -51,38 +72,51 @@ export class StructuresService {
   }
 
   /**
-   * 统一 upsert：按归属写入建筑并删除已下线项。
-   * 真实数据来自军团建筑端点（字段含 state/fuel/services/acl）；
-   * 演示联盟数据仅含 reinforcing_time / vulnerable_*，其余字段留空。
+   * 统一 upsert：按建筑 ID 全局定位记录，避免军团/联盟维度切换时主键冲突。
+   * 同一建筑可同时属于军团和联盟；下线时只解除当前维度归属，不误删另一维度的记录。
    */
   private async upsertStructures(owner: StructureFilter, raw: any[]): Promise<number> {
     if (!raw?.length) return 0;
-    const where = owner.corporationId != null ? { corporationId: owner.corporationId } : { allianceId: owner.allianceId };
-    const existing = await this.repo.find({ where });
-    const byId = new Map(existing.map((e) => [e.id, e]));
-    const isAlliance = owner.allianceId != null;
-    for (const s of raw) {
+    // 同一批数据也按 ID 去重，避免异常上游重复记录导致主键冲突。
+    const uniqueRaw = [...new Map(raw.map((s) => [String(s.structure_id), s])).values()];
+    const incomingIds = new Set(uniqueRaw.map((s) => String(s.structure_id)));
+    const scopedExisting = await this.repo.find({
+      where: owner.corporationId != null ? { corporationId: owner.corporationId } : { allianceId: owner.allianceId },
+    });
+    const previous = await this.repo.find({ where: { id: In([...incomingIds]) } });
+    const byId = new Map(previous.map((e) => [e.id, e]));
+    const isAllianceOnly = owner.corporationId == null;
+    for (const s of uniqueRaw) {
       const id = String(s.structure_id);
       const prev = byId.get(id);
       const aclHash = aclToHash(s.acl);
-      const entity = prev || this.repo.create({ id, ...owner });
-      entity.corporationId = owner.corporationId ?? null;
-      entity.allianceId = owner.allianceId ?? null;
+      const entity = prev || this.repo.create({ id });
+      // 未提供的维度保留已有归属，避免覆盖军团/联盟关联。
+      entity.corporationId = owner.corporationId ?? prev?.corporationId ?? null;
+      entity.allianceId = owner.allianceId ?? prev?.allianceId ?? null;
+      entity.name = s.name ?? null;
       entity.typeId = s.type_id;
       entity.systemId = s.system_id ?? null;
       entity.profileId = s.profile_id ?? null;
-      // 联盟端点字段缺失时用 null（vulnerable_* 优先取联盟端点字段）
+      // 国服 ESI v4 真实字段；旧演示字段仅作兼容回退。
       entity.state = s.state ?? null;
+      entity.fuelExpiresAt = s.fuel_expires ?? null;
       entity.fuelExpiresHours = s.fuel_expires_hours ?? null;
+      entity.stateTimerStart = s.state_timer_start ?? null;
+      entity.stateTimerEnd = s.state_timer_end ?? null;
+      entity.reinforceHour = s.reinforce_hour ?? null;
+      entity.nextReinforceHour = s.next_reinforce_hour ?? null;
+      entity.nextReinforceApply = s.next_reinforce_apply ?? null;
+      entity.unanchorsAt = s.unanchors_at ?? null;
       entity.nextVulnerableStart = s.next_vulnerable_window_start ?? s.vulnerable_start_time ?? null;
       entity.nextVulnerableEnd = s.next_vulnerable_window_end ?? s.vulnerable_end_time ?? null;
       entity.reinforcingTime = s.reinforcing_time ?? null;
       entity.services = s.services ? JSON.stringify(s.services) : null;
       entity.isCitadel = [35832, 35833, 35834].includes(s.type_id);
       entity.aclHash = aclHash;
-      await this.repo.save(entity);
+      await this.persistStructure(entity, id);
       // 权限变更（仅军团端点提供 acl）：已有记录且摘要不同 -> 生成告警
-      if (!isAlliance && prev && prev.aclHash && aclHash && prev.aclHash !== aclHash) {
+      if (!isAllianceOnly && prev && prev.aclHash && aclHash && prev.aclHash !== aclHash) {
         try {
           await this.alertSvc.create(
             id,
@@ -95,12 +129,20 @@ export class StructuresService {
         }
       }
     }
-    // 删除已不存在的结构
-    const incomingIds = new Set(raw.map((s) => String(s.structure_id)));
-    for (const e of existing) {
-      if (!incomingIds.has(e.id)) await this.repo.delete({ id: e.id });
+    // 已下线的结构：仅解除当前维度归属，另一维度仍使用时保留记录。
+    for (const e of scopedExisting) {
+      if (incomingIds.has(e.id)) continue;
+      if (owner.corporationId != null && e.allianceId != null) {
+        e.corporationId = null;
+        await this.repo.save(e);
+      } else if (owner.allianceId != null && e.corporationId != null) {
+        e.allianceId = null;
+        await this.repo.save(e);
+      } else {
+        await this.repo.delete({ id: e.id });
+      }
     }
-    return raw.length;
+    return uniqueRaw.length;
   }
 
   /** 由过滤条件构造 TypeORM where（军团/联盟二选一） */
@@ -152,10 +194,11 @@ export class StructuresService {
     if (changed) await this.repo.save(list);
   }
 
-  async list(query: StructureQuery) {
+  async list(query: StructureQuery, actor: AccessActor) {
     const page = query.page || 1;
     const pageSize = Math.min(query.pageSize || 50, 200);
     const where = this.repo.createQueryBuilder('s');
+    this.access.applyOrgColumnScope(where, await this.access.scopeFor(actor), 's.corporationId');
     if (query.corporationId) where.andWhere('s.corporationId = :cid', { cid: query.corporationId });
     if (query.allianceId) where.andWhere('s.allianceId = :aid', { aid: query.allianceId });
     if (query.systemId) where.andWhere('s.systemId = :sid', { sid: query.systemId });
@@ -164,8 +207,10 @@ export class StructuresService {
     if (query.search) {
       where.andWhere(
         new Brackets((q) => {
-          q.where('s.typeName LIKE :s', { s: `%${query.search}%` })
+          q.where('s.name LIKE :s', { s: `%${query.search}%` })
+            .orWhere('s.typeName LIKE :s', { s: `%${query.search}%` })
             .orWhere('s.systemName LIKE :s', { s: `%${query.search}%` })
+            .orWhere('s.regionName LIKE :s', { s: `%${query.search}%` })
             .orWhere('s.note LIKE :s', { s: `%${query.search}%` })
             .orWhere('s.id LIKE :s', { s: `%${query.search}%` });
         }),
@@ -174,14 +219,24 @@ export class StructuresService {
     const [items, total] = await where.getManyAndCount();
     const sorted = items.sort((a, b) => Number(b.id) - Number(a.id));
     const slice = sorted.slice((page - 1) * pageSize, page * pageSize);
-    return { items: slice, total, page, pageSize };
+    const now = Date.now();
+    const enriched = slice.map((s) => {
+      const expiresMs = s.fuelExpiresAt ? new Date(s.fuelExpiresAt).getTime() : NaN;
+      const fuelHoursLeft = Number.isFinite(expiresMs)
+        ? Math.max(0, Math.ceil((expiresMs - now) / 3_600_000))
+        : (s.fuelExpiresHours ?? null);
+      return { ...s, fuelHoursLeft };
+    });
+    return { items: enriched, total, page, pageSize };
   }
 
   /** 按军团/联盟统计：总数、按状态、按星系、按类型 */
-  async stats(corporationId?: number, allianceId?: number) {
-    const where =
-      corporationId != null ? { corporationId } : allianceId != null ? { allianceId } : {};
-    const all = await this.repo.find({ where });
+  async stats(corporationId?: number, allianceId?: number, actor?: AccessActor) {
+    const qb = this.repo.createQueryBuilder('s');
+    if (corporationId != null) qb.andWhere('s.corporationId = :cid', { cid: corporationId });
+    if (allianceId != null) qb.andWhere('s.allianceId = :aid', { aid: allianceId });
+    if (actor) this.access.applyOrgColumnScope(qb, await this.access.scopeFor(actor), 's.corporationId');
+    const all = await qb.getMany();
     const byState: Record<string, number> = {};
     const bySystem: Record<string, { name: string; count: number }> = {};
     const byType: Record<string, { name: string; count: number }> = {};
@@ -202,9 +257,11 @@ export class StructuresService {
     };
   }
 
-  async updateNote(id: string, note: string) {
+  async updateNote(id: string, note: string, actor: AccessActor) {
     const s = await this.repo.findOne({ where: { id } });
     if (!s) return null;
+    // 按建筑真实归属校验（守卫只校验请求体声明的组织），避免跨组织改备注
+    await this.access.assertCan(actor, s.corporationId ?? s.allianceId ?? 0, 'structure:alert');
     s.note = note;
     return this.repo.save(s);
   }

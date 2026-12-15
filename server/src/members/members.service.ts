@@ -5,6 +5,7 @@ import { Membership } from '../common/entities/membership.entity';
 import { EveAccount } from '../common/entities/eve-account.entity';
 import { Organization } from '../common/entities/organization.entity';
 import { EsiService } from '../esi/esi.service';
+import { CorpAccessService } from '../access/corp-access.service';
 
 export interface MemberActor {
   sub: number;
@@ -34,29 +35,12 @@ export class MembersService {
     @InjectRepository(EveAccount) private readonly accounts: Repository<EveAccount>,
     @InjectRepository(Organization) private readonly orgs: Repository<Organization>,
     private readonly esi: EsiService,
+    private readonly access: CorpAccessService,
   ) {}
 
-  /**
-   * 成员数据可见范围：
-   * - 管理员（super_admin/admin/officer）看全量；
-   * - 普通用户先看自己账号聚合下的所有角色；
-   * - 其中完成军团授权的账号，额外放开其所在军团/联盟的全部成员。
-   */
+  /** 成员可见范围统一由军团授权中心计算（自身角色 + 有效军团授权） */
   private async scopeFor(actor: MemberActor): Promise<MemberScope> {
-    if (['super_admin', 'admin', 'officer'].includes(actor.role)) {
-      return { unrestricted: true, characterIds: [], orgIds: [] };
-    }
-    const accounts = await this.accounts.find({
-      where: [{ user: { id: actor.sub } }, { platformUser: { id: actor.sub } }],
-    });
-    const characterIds = accounts.map((a) => a.characterId);
-    const orgIds = new Set<number>();
-    for (const account of accounts) {
-      if (!this.esi.hasCorpAuth(account.scopes)) continue;
-      if (account.corporationId) orgIds.add(account.corporationId);
-      if (account.allianceId) orgIds.add(account.allianceId);
-    }
-    return { unrestricted: false, characterIds, orgIds: [...orgIds] };
+    return this.access.scopeFor(actor);
   }
 
   /** 把可见范围叠加到 memberships 查询；无可见对象时强制 1=0，绝不退化为全量 */
@@ -170,6 +154,7 @@ export class MembersService {
     const rows = await qb.getMany();
     if (rows.length === 0) throw new NotFoundException('成员不存在');
     for (const row of rows) {
+      await this.access.assertCan(actor, row.orgId, 'member:update');
       if (patch.isActive !== undefined) row.isActive = patch.isActive;
       if (patch.monthlyTax !== undefined) row.monthlyTax = patch.monthlyTax;
       if (patch.roles !== undefined) row.roles = JSON.stringify(patch.roles);

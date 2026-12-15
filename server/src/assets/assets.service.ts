@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, Repository, SelectQueryBuilder } from 'typeorm';
 import { AssetLog } from './asset-log.entity';
 import { MaterialNeed } from './material-need.entity';
 import { Asset } from '../common/entities/asset.entity';
 import { EveAccount, Organization } from '../common/entities';
 import { AuthService } from '../auth/auth.service';
+import { AccessActor, ActorScope, CorpAccessService } from '../access/corp-access.service';
 
 @Injectable()
 export class AssetsService {
@@ -16,12 +17,35 @@ export class AssetsService {
     @InjectRepository(EveAccount) private readonly accounts: Repository<EveAccount>,
     @InjectRepository(Organization) private readonly orgs: Repository<Organization>,
     private readonly auth: AuthService,
+    private readonly access?: CorpAccessService,
   ) {}
+
+  private async scopeOf(actor?: AccessActor): Promise<ActorScope | undefined> {
+    return actor ? this.access.scopeFor(actor) : undefined;
+  }
+
+  /** 资产表 ownerType 区分角色/军团归属，按统一可见范围分别收口 ownerId */
+  private applyAssetOwnerScope<T>(qb: SelectQueryBuilder<T>, scope: ActorScope, alias = 'a'): void {
+    if (scope.unrestricted) return;
+    const parts: string[] = [];
+    const params: Record<string, unknown> = {};
+    if (scope.characterIds.length) {
+      parts.push(`(${alias}.ownerType = 'character' AND ${alias}.ownerId IN (:...visibleCharacterIds))`);
+      params.visibleCharacterIds = scope.characterIds;
+    }
+    if (scope.orgIds.length) {
+      parts.push(`(${alias}.ownerType = 'corporation' AND ${alias}.ownerId IN (:...visibleOrgIds))`);
+      params.visibleOrgIds = scope.orgIds;
+    }
+    qb.andWhere(parts.length ? `(${parts.join(' OR ')})` : '1 = 0', params);
+  }
 
   // ---------- 资产盘点 ----------
   /** 资产列表（按 owner/typeId 过滤 + 搜索 + 分页） */
-  async list(query: { ownerType?: string; ownerId?: number; typeId?: number; search?: string; page?: number; pageSize?: number }) {
+  async list(query: { ownerType?: string; ownerId?: number; typeId?: number; search?: string; page?: number; pageSize?: number }, actor?: AccessActor) {
     const qb = this.assets.createQueryBuilder('a').orderBy('a.estimatedValue', 'DESC');
+    const scope = await this.scopeOf(actor);
+    if (scope) this.applyAssetOwnerScope(qb, scope);
     if (query.ownerType) qb.andWhere('a.ownerType = :t', { t: query.ownerType });
     if (query.ownerId) qb.andWhere('a.ownerId = :o', { o: query.ownerId });
     if (query.typeId) qb.andWhere('a.typeId = :tid', { tid: query.typeId });
@@ -120,9 +144,11 @@ export class AssetsService {
     return { items: all.slice((page - 1) * pageSize, page * pageSize), total: all.length, page, pageSize };
   }
 
-  /** 汇总：总价值/条目数/种类/位置分布/物品 Top */
-  async summary(query: { ownerType?: string; ownerId?: number }) {
+  /** 资产汇总 */
+  async summary(query: { ownerType?: string; ownerId?: number }, actor?: AccessActor) {
     const qb = this.assets.createQueryBuilder('a');
+    const scope = await this.scopeOf(actor);
+    if (scope) this.applyAssetOwnerScope(qb, scope);
     if (query.ownerType) qb.andWhere('a.ownerType = :t', { t: query.ownerType });
     if (query.ownerId) qb.andWhere('a.ownerId = :o', { o: query.ownerId });
 
@@ -155,14 +181,16 @@ export class AssetsService {
       totalValue,
       count: total,
       typeCount: Number(typeCount?.c || 0),
-      byLocation: byLocation.map((r) => ({ location: r.location, count: Number(r.count), value: Number(r.value || 0) })),
-      byType: byType.map((r) => ({ type: r.type, quantity: Number(r.quantity || 0), value: Number(r.value || 0) })),
+      byLocation: byLocation.map((r: any) => ({ location: r.location, count: Number(r.count), value: Number(r.value || 0) })),
+      byType: byType.map((r: any) => ({ type: r.type, quantity: Number(r.quantity || 0), value: Number(r.value || 0) })),
     };
   }
 
   /** 蓝图库：BPO/BPC 清单（服务端分页） */
-  blueprints(query: { ownerType?: string; ownerId?: number; search?: string; page?: number; pageSize?: number }) {
+  async blueprints(query: { ownerType?: string; ownerId?: number; search?: string; page?: number; pageSize?: number }, actor?: AccessActor) {
     const qb = this.assets.createQueryBuilder('a').where('a.isBlueprint = :b', { b: true }).orderBy('a.typeName', 'ASC');
+    const scope = await this.scopeOf(actor);
+    if (scope) this.applyAssetOwnerScope(qb, scope);
     if (query.ownerType) qb.andWhere('a.ownerType = :t', { t: query.ownerType });
     if (query.ownerId) qb.andWhere('a.ownerId = :o', { o: query.ownerId });
     if (query.search) qb.andWhere('a.typeName LIKE :s', { s: `%${query.search}%` });
@@ -173,12 +201,15 @@ export class AssetsService {
   }
 
   // ---------- 资产变动流水 ----------
-  logTake(dto: { orgType: string; orgId: number; itemId: number; typeId: number; typeName?: string; quantity?: number; actorCharacterId?: number; actorName?: string; toLocation?: string; note?: string }) {
+  async logTake(dto: { orgType: string; orgId: number; itemId: number; typeId: number; typeName?: string; quantity?: number; actorCharacterId?: number; actorName?: string; toLocation?: string; note?: string }, actor?: AccessActor) {
+    if (actor) await this.access.assertCan(actor, Number(dto.orgId), 'asset:view');
     return this.logs.save(this.logs.create({ ...dto, quantity: dto.quantity ?? 1, action: 'take', source: 'manual' }));
   }
 
-  listLogs(query: { orgId?: number; action?: string; page?: number; pageSize?: number }) {
+  async listLogs(query: { orgId?: number; action?: string; page?: number; pageSize?: number }, actor?: AccessActor) {
     const qb = this.logs.createQueryBuilder('l').orderBy('l.createdAt', 'DESC');
+    const scope = await this.scopeOf(actor);
+    if (scope) this.access.applyOrgColumnScope(qb, scope, 'l.orgId');
     if (query.orgId) qb.andWhere('l.orgId = :o', { o: query.orgId });
     if (query.action) qb.andWhere('l.action = :a', { a: query.action });
     const page = query.page || 1;
@@ -188,26 +219,34 @@ export class AssetsService {
   }
 
   // ---------- 材料缺口 ----------
-  upsertNeed(dto: { orgId: number; orgType: string; typeId: number; typeName?: string; target?: number; threshold?: number; source?: string }) {
+  async upsertNeed(dto: { orgId: number; orgType: string; typeId: number; typeName?: string; target?: number; threshold?: number; source?: string }, actor?: AccessActor) {
+    if (actor) await this.access.assertCan(actor, Number(dto.orgId), 'asset:view');
     return this.needs.save(this.needs.create(dto));
   }
 
-  listNeeds(orgId: number) {
-    return this.needs.find({ where: { orgId } });
+  async listNeeds(orgId: number, actor?: AccessActor) {
+    const qb = this.needs.createQueryBuilder('n').where('n.orgId = :o', { o: orgId });
+    const scope = await this.scopeOf(actor);
+    if (scope) this.access.applyOrgColumnScope(qb, scope, 'n.orgId');
+    return qb.getMany();
   }
 
   /** 计算缺口：对比当前库存与阈值，返回预警列表 */
-  async gapReport(orgId: number) {
-    const needs = await this.needs.find({ where: { orgId } });
+  async gapReport(orgId: number, actor?: AccessActor) {
+    const scope = await this.scopeOf(actor);
+    const needsQb = this.needs.createQueryBuilder('n').where('n.orgId = :o', { o: orgId });
+    if (scope) this.access.applyOrgColumnScope(needsQb, scope, 'n.orgId');
+    const needs = await needsQb.getMany();
     const ids = needs.map((n) => n.typeId);
     if (!ids.length) return [];
-    const rows = await this.assets
+    const stockQb = this.assets
       .createQueryBuilder('a')
       .select('a.typeId', 'typeId')
       .addSelect('SUM(a.quantity)', 'qty')
       .where('a.ownerType = :t AND a.ownerId = :o AND a.typeId IN (:...ids)', { t: 'corporation', o: orgId, ids })
-      .groupBy('a.typeId')
-      .getRawMany();
+      .groupBy('a.typeId');
+    if (scope) this.access.applyOrgColumnScope(stockQb, scope, 'a.ownerId');
+    const rows = await stockQb.getRawMany();
     const stock: Record<number, number> = {};
     rows.forEach((r) => (stock[r.typeId] = Number(r.qty)));
     return needs.map((n) => {
@@ -216,7 +255,9 @@ export class AssetsService {
     });
   }
 
-  removeNeed(id: number) {
+  async removeNeed(id: number, actor?: AccessActor) {
+    const need = await this.needs.findOne({ where: { id } });
+    if (need && actor) await this.access.assertCan(actor, need.orgId, 'asset:view');
     return this.needs.delete(id);
   }
 }

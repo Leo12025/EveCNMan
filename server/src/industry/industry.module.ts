@@ -4,9 +4,10 @@ import { IndustryService } from './industry.service';
 import { IndustryController } from './industry.controller';
 import { IndustryJob } from './job.entity';
 import { MiningLedger } from './mining-ledger.entity';
+import { CorpAccessModule } from '../access/corp-access.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([IndustryJob, MiningLedger])],
+  imports: [TypeOrmModule.forFeature([IndustryJob, MiningLedger]), CorpAccessModule],
   controllers: [IndustryController],
   providers: [IndustryService],
 })

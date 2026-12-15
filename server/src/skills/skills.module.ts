@@ -7,12 +7,14 @@ import { EveAccount, Membership, UniverseGroup, UniverseCategory, UniverseType }
 import { AuthModule } from '../auth/auth.module';
 import { EsiModule } from '../esi/esi.module';
 import { UniverseModule } from '../universe/universe.module';
+import { CorpAccessModule } from '../access/corp-access.module';
 
 @Module({
   imports: [
     AuthModule,
     EsiModule,
     UniverseModule,
+    CorpAccessModule,
     TypeOrmModule.forFeature([CharacterSkill, CharacterSkillQueue, EveAccount, Membership, UniverseGroup, UniverseCategory, UniverseType]),
   ],
   controllers: [SkillsController],

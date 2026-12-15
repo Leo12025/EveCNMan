@@ -6,6 +6,7 @@ import { SrpRule } from './srp-rule.entity';
 import { EsiService } from '../esi/esi.service';
 import { User } from '../common/entities/user.entity';
 import { NotifyService } from '../notify/notify.service';
+import { AccessActor, CorpAccessService } from '../access/corp-access.service';
 
 @Injectable()
 export class SrpService {
@@ -14,18 +15,26 @@ export class SrpService {
     @InjectRepository(SrpRule) private readonly rules: Repository<SrpRule>,
     private readonly esi: EsiService,
     private readonly notify: NotifyService,
+    private readonly access: CorpAccessService,
   ) {}
 
   // ---------- 报销规则 ----------
-  listRules(orgId: number) {
-    return this.rules.find({ where: { orgId } });
+  async listRules(orgId: number, actor: AccessActor) {
+    const qb = this.rules.createQueryBuilder('r');
+    this.access.applyOrgColumnScope(qb, await this.access.scopeFor(actor), 'r.orgId');
+    if (orgId) qb.andWhere('r.orgId = :o', { o: orgId });
+    return qb.getMany();
   }
 
-  upsertRule(dto: Partial<SrpRule>) {
+  async upsertRule(dto: Partial<SrpRule>, actor: AccessActor) {
+    await this.access.assertCan(actor, Number(dto.orgId), 'srp:approve');
     return this.rules.save(this.rules.create(dto));
   }
 
-  removeRule(id: number) {
+  async removeRule(id: number, actor: AccessActor) {
+    const rule = await this.rules.findOne({ where: { id } });
+    if (!rule) throw new NotFoundException('报销规则不存在');
+    await this.access.assertCan(actor, rule.orgId, 'srp:approve');
     return this.rules.delete(id);
   }
 
@@ -50,7 +59,8 @@ export class SrpService {
 
   // ---------- killmail 导入核验 ----------
   /** 从 zKillboard 导入 killmail 并生成报销申请（自动匹配规则计算 payout） */
-  async importKillmail(dto: { orgId: number; orgType: string; killmailId: number; hash?: string; characterId?: number; characterName?: string }) {
+  async importKillmail(dto: { orgId: number; orgType: string; killmailId: number; hash?: string; characterId?: number; characterName?: string }, actor: AccessActor) {
+    await this.access.assertCan(actor, Number(dto.orgId), 'srp:approve');
     const hash = dto.hash?.trim();
     if (!hash || !/^[0-9a-fA-F]{40}$/.test(hash)) {
       throw new BadRequestException('killmail hash 无效，请从 zKillboard 链接复制完整 HASH');
@@ -102,8 +112,9 @@ export class SrpService {
     return all.find((r) => r.shipType === String(shipTypeId)) || all.find((r) => r.shipType === 'all');
   }
 
-  listClaims(query: { orgId?: number; status?: string; page?: number; pageSize?: number }) {
+  async listClaims(query: { orgId?: number; status?: string; page?: number; pageSize?: number }, actor: AccessActor) {
     const qb = this.claims.createQueryBuilder('c').orderBy('c.createdAt', 'DESC');
+    this.access.applyOrgColumnScope(qb, await this.access.scopeFor(actor), 'c.orgId');
     if (query.orgId) qb.andWhere('c.orgId = :o', { o: query.orgId });
     if (query.status) qb.andWhere('c.status = :s', { s: query.status });
     const page = query.page || 1;
@@ -112,9 +123,10 @@ export class SrpService {
     return qb.getManyAndCount().then(([items, total]) => ({ items, total, page, pageSize }));
   }
 
-  async review(id: number, reviewer: User, approve: boolean, reason?: string) {
+  async review(id: number, reviewer: User, approve: boolean, reason: string | undefined, actor: AccessActor) {
     const c = await this.claims.findOne({ where: { id } });
     if (!c) throw new NotFoundException('报销单不存在');
+    await this.access.assertCan(actor, c.orgId, 'srp:approve');
     if (c.status !== 'pending') throw new Error('该单已处理');
     c.status = approve ? 'approved' : 'rejected';
     c.reviewer = reviewer;
@@ -135,9 +147,10 @@ export class SrpService {
     return saved;
   }
 
-  async markPaid(id: number, ref?: string) {
+  async markPaid(id: number, ref: string | undefined, actor: AccessActor) {
     const c = await this.claims.findOne({ where: { id } });
     if (!c) throw new NotFoundException('报销单不存在');
+    await this.access.assertCan(actor, c.orgId, 'srp:approve');
     c.status = 'paid';
     c.payoutRef = ref || '';
     const saved = await this.claims.save(c);
@@ -154,15 +167,16 @@ export class SrpService {
   }
 
   /** 月度 SRP 支出统计 */
-  monthlyStats(orgId: number) {
-    return this.claims
+  async monthlyStats(orgId: number, actor: AccessActor) {
+    const qb = this.claims
       .createQueryBuilder('c')
       .select(`strftime('%Y-%m', c.createdAt)`, 'ym')
       .addSelect('SUM(CASE WHEN c.status = "paid" OR c.status = "approved" THEN c.payout ELSE 0 END)', 'spent')
       .addSelect('COUNT(CASE WHEN c.status = "paid" THEN 1 END)', 'paidCount')
       .where('c.orgId = :o', { o: orgId })
       .groupBy(`strftime('%Y-%m', c.createdAt)`)
-      .orderBy('ym', 'DESC')
-      .getRawMany();
+      .orderBy('ym', 'DESC');
+    this.access.applyOrgColumnScope(qb, await this.access.scopeFor(actor), 'c.orgId');
+    return qb.getRawMany();
   }
 }

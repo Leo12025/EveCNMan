@@ -1,9 +1,9 @@
 import { Body, Controller, Delete, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { AssetsService } from './assets.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { RolesGuard } from '../common/guards/roles.guard';
-import { Roles } from '../common/decorators/roles.decorator';
 import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
+import { CorpPermissionGuard } from '../access/corp-permission.guard';
+import { RequireCorpPermission } from '../access/corp-permission.decorator';
 
 @Controller('assets')
 @UseGuards(JwtAuthGuard)
@@ -12,8 +12,16 @@ export class AssetsController {
 
   /** 资产列表 */
   @Get()
-  list(@Query('ownerType') ownerType?: string, @Query('ownerId') ownerId?: string, @Query('typeId') typeId?: string, @Query('search') search?: string, @Query('page') page = '1', @Query('pageSize') pageSize = '20') {
-    return this.svc.list({ ownerType, ownerId: ownerId ? +ownerId : undefined, typeId: typeId ? +typeId : undefined, search, page: +page, pageSize: +pageSize });
+  list(
+    @CurrentUser() user: AuthUser,
+    @Query('ownerType') ownerType?: string,
+    @Query('ownerId') ownerId?: string,
+    @Query('typeId') typeId?: string,
+    @Query('search') search?: string,
+    @Query('page') page = '1',
+    @Query('pageSize') pageSize = '20',
+  ) {
+    return this.svc.list({ ownerType, ownerId: ownerId ? +ownerId : undefined, typeId: typeId ? +typeId : undefined, search, page: +page, pageSize: +pageSize }, user);
   }
 
   /** 个人资产：仅当前身份可见角色，含汇总 */
@@ -47,51 +55,64 @@ export class AssetsController {
 
   /** 资产汇总 */
   @Get('summary')
-  summary(@Query('ownerType') ownerType?: string, @Query('ownerId') ownerId?: string) {
-    return this.svc.summary({ ownerType, ownerId: ownerId ? +ownerId : undefined });
+  summary(@CurrentUser() user: AuthUser, @Query('ownerType') ownerType?: string, @Query('ownerId') ownerId?: string) {
+    return this.svc.summary({ ownerType, ownerId: ownerId ? +ownerId : undefined }, user);
   }
 
   /** 蓝图库 */
   @Get('blueprints')
-  blueprints(@Query('ownerType') ownerType?: string, @Query('ownerId') ownerId?: string, @Query('search') search?: string, @Query('page') page = '1', @Query('pageSize') pageSize = '20') {
-    return this.svc.blueprints({ ownerType, ownerId: ownerId ? +ownerId : undefined, search, page: +page, pageSize: +pageSize });
+  blueprints(
+    @CurrentUser() user: AuthUser,
+    @Query('ownerType') ownerType?: string,
+    @Query('ownerId') ownerId?: string,
+    @Query('search') search?: string,
+    @Query('page') page = '1',
+    @Query('pageSize') pageSize = '20',
+  ) {
+    return this.svc.blueprints({ ownerType, ownerId: ownerId ? +ownerId : undefined, search, page: +page, pageSize: +pageSize }, user);
   }
 
   // ---------- 变动流水 ----------
   @Post('logs')
-  @UseGuards(RolesGuard)
-  @Roles('admin', 'officer')
-  logTake(@Body() body: any) {
-    return this.svc.logTake(body);
+  @UseGuards(JwtAuthGuard, CorpPermissionGuard)
+  @RequireCorpPermission('asset:view', { orgParam: 'orgId', orgSource: 'body' })
+  logTake(@Body() body: any, @CurrentUser() user: AuthUser) {
+    return this.svc.logTake(body, user);
   }
 
   @Get('logs')
-  listLogs(@Query('orgId') orgId?: string, @Query('action') action?: string, @Query('page') page = '1', @Query('pageSize') pageSize = '50') {
-    return this.svc.listLogs({ orgId: orgId ? +orgId : undefined, action, page: +page, pageSize: +pageSize });
+  listLogs(
+    @CurrentUser() user: AuthUser,
+    @Query('orgId') orgId?: string,
+    @Query('action') action?: string,
+    @Query('page') page = '1',
+    @Query('pageSize') pageSize = '50',
+  ) {
+    return this.svc.listLogs({ orgId: orgId ? +orgId : undefined, action, page: +page, pageSize: +pageSize }, user);
   }
 
   // ---------- 材料缺口 ----------
   @Post('needs')
-  @UseGuards(RolesGuard)
-  @Roles('admin', 'officer')
-  upsertNeed(@Body() body: any) {
-    return this.svc.upsertNeed(body);
+  @UseGuards(JwtAuthGuard, CorpPermissionGuard)
+  @RequireCorpPermission('asset:view', { orgParam: 'orgId', orgSource: 'body' })
+  upsertNeed(@Body() body: any, @CurrentUser() user: AuthUser) {
+    return this.svc.upsertNeed(body, user);
   }
 
   @Delete('needs/:id')
-  @UseGuards(RolesGuard)
-  @Roles('admin', 'officer')
-  removeNeed(@Param('id') id: string) {
-    return this.svc.removeNeed(+id);
+  @UseGuards(JwtAuthGuard, CorpPermissionGuard)
+  @RequireCorpPermission('asset:view', { orgParam: 'orgId', orgSource: 'query' })
+  removeNeed(@Param('id') id: string, @Query('orgId') orgId: string, @CurrentUser() user: AuthUser) {
+    return this.svc.removeNeed(+id, user);
   }
 
   @Get('needs')
-  listNeeds(@Query('orgId') orgId: string) {
-    return this.svc.listNeeds(+orgId);
+  listNeeds(@Query('orgId') orgId: string, @CurrentUser() user: AuthUser) {
+    return this.svc.listNeeds(+orgId, user);
   }
 
   @Get('gaps')
-  gaps(@Query('orgId') orgId: string) {
-    return this.svc.gapReport(+orgId);
+  gaps(@Query('orgId') orgId: string, @CurrentUser() user: AuthUser) {
+    return this.svc.gapReport(+orgId, user);
   }
 }

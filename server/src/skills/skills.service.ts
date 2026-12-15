@@ -7,6 +7,7 @@ import { EveAccount, Membership, UniverseGroup, UniverseCategory, UniverseType }
 import { AuthService } from '../auth/auth.service';
 import { EsiService } from '../esi/esi.service';
 import { UniverseService } from '../universe/universe.service';
+import { CorpAccessService } from '../access/corp-access.service';
 
 const SKILL_CATEGORY_ID = 16;
 
@@ -29,24 +30,12 @@ export class SkillsService {
     private readonly auth: AuthService,
     private readonly esi: EsiService,
     private readonly universe: UniverseService,
+    private readonly access: CorpAccessService,
   ) {}
 
   /** 可见范围：管理员全量；普通用户=自己角色 + 有军团授权组织的成员 */
   private async scopeFor(actor: AuthUser): Promise<ActorScope> {
-    if (['super_admin', 'admin', 'officer'].includes(actor.role)) {
-      return { unrestricted: true, characterIds: [], orgIds: [] };
-    }
-    const accounts = await this.accounts.find({
-      where: [{ user: { id: actor.sub } }, { platformUser: { id: actor.sub } }],
-    });
-    const characterIds = accounts.map((a) => a.characterId);
-    const orgIds = new Set<number>();
-    for (const account of accounts) {
-      if (!this.esi.hasCorpAuth(account.scopes)) continue;
-      if (account.corporationId) orgIds.add(account.corporationId);
-      if (account.allianceId) orgIds.add(account.allianceId);
-    }
-    return { unrestricted: false, characterIds, orgIds: [...orgIds] };
+    return this.access.scopeFor(actor);
   }
 
   /** 可见角色 ID 列表；orgId 限定到指定组织成员 */

@@ -3,6 +3,9 @@ import { TaxesService } from './taxes.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
+import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
+import { CorpPermissionGuard } from '../access/corp-permission.guard';
+import { RequireCorpPermission } from '../access/corp-permission.decorator';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('taxes')
@@ -11,6 +14,7 @@ export class TaxesController {
 
   @Get()
   list(
+    @CurrentUser() user: AuthUser,
     @Query('orgId') orgId?: string,
     @Query('year') year?: string,
     @Query('month') month?: string,
@@ -25,26 +29,27 @@ export class TaxesController {
       search,
       page: page ? Number(page) : undefined,
       pageSize: pageSize ? Number(pageSize) : undefined,
-    });
+    }, user);
   }
 
   @Get('monthly-summary')
-  monthlySummary(@Query('orgId') orgId?: string) {
-    return this.taxes.monthlySummary(orgId ? Number(orgId) : undefined);
+  monthlySummary(@CurrentUser() user: AuthUser, @Query('orgId') orgId?: string) {
+    return this.taxes.monthlySummary(user, orgId ? Number(orgId) : undefined);
   }
 
   @Get('ranking')
-  ranking(@Query('limit') limit?: string) {
-    return this.taxes.memberRanking(limit ? Number(limit) : 20);
+  ranking(@CurrentUser() user: AuthUser, @Query('limit') limit?: string) {
+    return this.taxes.memberRanking(limit ? Number(limit) : 20, undefined, user);
   }
 
   @Get('trend')
-  trend(@Query('months') months?: string) {
-    return this.taxes.trend(months ? Number(months) : 6);
+  trend(@CurrentUser() user: AuthUser, @Query('months') months?: string) {
+    return this.taxes.trend(months ? Number(months) : 6, user);
   }
 
   @Post('import')
-  @Roles('admin')
+  @UseGuards(JwtAuthGuard, CorpPermissionGuard)
+  @RequireCorpPermission('tax:import', { orgParam: 'orgId', orgSource: 'body' })
   importRecord(@Body() dto: any) {
     return this.taxes.importRecord(dto);
   }

@@ -4,6 +4,9 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { StructuresService } from './structures.service';
 import { UpdateNoteDto } from './dto/update-note.dto';
+import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
+import { CorpPermissionGuard } from '../access/corp-permission.guard';
+import { RequireCorpPermission } from '../access/corp-permission.decorator';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('viewer')
@@ -13,6 +16,7 @@ export class StructuresController {
 
   @Get()
   list(
+    @CurrentUser() user: AuthUser,
     @Query('corporationId') corporationId?: string,
     @Query('allianceId') allianceId?: string,
     @Query('systemId') systemId?: string,
@@ -31,20 +35,27 @@ export class StructuresController {
       search,
       page: page ? Number(page) : 1,
       pageSize: pageSize ? Number(pageSize) : 50,
-    });
+    }, user);
   }
 
   @Get('stats')
-  stats(@Query('corporationId') corporationId?: string, @Query('allianceId') allianceId?: string) {
+  stats(@CurrentUser() user: AuthUser, @Query('corporationId') corporationId?: string, @Query('allianceId') allianceId?: string) {
     return this.service.stats(
       corporationId ? Number(corporationId) : undefined,
       allianceId ? Number(allianceId) : undefined,
+      user,
     );
   }
 
   @Post(':id/note')
-  @Roles('officer', 'admin')
-  updateNote(@Param('id') id: string, @Body() body: UpdateNoteDto) {
-    return this.service.updateNote(id, body.note ?? '');
+  @UseGuards(JwtAuthGuard, CorpPermissionGuard)
+  @RequireCorpPermission('structure:alert', { orgParam: 'corporationId', orgSource: 'body' })
+  updateNote(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() body: UpdateNoteDto,
+    @Body('corporationId') corporationId?: number,
+  ) {
+    return this.service.updateNote(id, body.note ?? '', user);
   }
 }

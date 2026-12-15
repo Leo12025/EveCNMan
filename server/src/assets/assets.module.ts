@@ -7,9 +7,10 @@ import { MaterialNeed } from './material-need.entity';
 import { Asset } from '../common/entities/asset.entity';
 import { EveAccount, Organization } from '../common/entities';
 import { AuthModule } from '../auth/auth.module';
+import { CorpAccessModule } from '../access/corp-access.module';
 
 @Module({
-  imports: [AuthModule, TypeOrmModule.forFeature([AssetLog, MaterialNeed, Asset, EveAccount, Organization])],
+  imports: [AuthModule, CorpAccessModule, TypeOrmModule.forFeature([AssetLog, MaterialNeed, Asset, EveAccount, Organization])],
   controllers: [AssetsController],
   providers: [AssetsService],
 })

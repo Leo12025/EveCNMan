@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { MarketOrder, OrderState } from './order.entity';
 import { PriceWatch } from './price-watch.entity';
 import { PriceHistory } from './price-history.entity';
 import { EsiService } from '../esi/esi.service';
+import { AccessActor, CorpAccessService } from '../access/corp-access.service';
 
 @Injectable()
 export class MarketService {
@@ -13,37 +14,57 @@ export class MarketService {
     @InjectRepository(PriceWatch) private readonly watches: Repository<PriceWatch>,
     @InjectRepository(PriceHistory) private readonly history: Repository<PriceHistory>,
     private readonly esi: EsiService,
+    private readonly access?: CorpAccessService,
   ) {}
 
-  createOrder(dto: Partial<MarketOrder>) {
+  async createOrder(dto: Partial<MarketOrder>, actor?: AccessActor) {
+    if (actor) await this.access.assertCan(actor, Number(dto.orgId), 'market:manage');
     return this.orders.save(this.orders.create({ ...dto, state: dto.state || 'open' }));
   }
 
-  listOrders(query: { orgId?: number; side?: string; state?: string }) {
+  async listOrders(query: { orgId?: number; side?: string; state?: string }, actor?: AccessActor) {
     const qb = this.orders.createQueryBuilder('o').orderBy('o.createdAt', 'DESC');
+    if (actor) this.access.applyOrgColumnScope(qb, await this.access.scopeFor(actor), 'o.orgId');
     if (query.orgId) qb.andWhere('o.orgId = :o', { o: query.orgId });
     if (query.side) qb.andWhere('o.side = :s', { s: query.side });
     if (query.state) qb.andWhere('o.state = :st', { st: query.state });
     return qb.getMany();
   }
 
-  async cancelOrder(id: number) {
+  async cancelOrder(id: number, actor?: AccessActor) {
+    const order = await this.orders.findOne({ where: { id } });
+    if (!order) throw new NotFoundException('订单不存在');
+    if (actor) await this.access.assertCan(actor, order.orgId, 'market:manage');
     return this.orders.update(id, { state: 'cancelled' });
   }
 
-  /** 设置价格监控目标 */
-  watch(dto: Partial<PriceWatch>) {
+  /** 设置价格监控目标（orgId 仅用于军团权限校验，监控表本身为全局参考数据） */
+  async watch(dto: Partial<PriceWatch> & { orgId?: number }, actor?: AccessActor) {
+    if (actor) await this.access.assertCan(actor, Number(dto.orgId), 'market:manage');
     return this.watches.save(this.watches.create(dto));
   }
 
-  listWatches(typeId?: number) {
+  async listWatches(typeId?: number, actor?: AccessActor) {
+    if (actor) {
+      // 价格监控表没有 orgId/角色列，仅按统一可见范围决定是否返回数据
+      const scope = await this.access.scopeFor(actor);
+      if (!scope.unrestricted && !scope.orgIds.length && !scope.characterIds.length) return [];
+    }
     const qb = this.watches.createQueryBuilder('w');
     if (typeId) qb.andWhere('w.typeId = :t', { t: typeId });
     return qb.getMany();
   }
 
+  /** 无可见范围时返回空集，避免未绑定任何组织/角色的用户读取行情 */
+  private async hasVisibility(actor?: AccessActor): Promise<boolean> {
+    if (!actor) return true;
+    const scope = await this.access.scopeFor(actor);
+    return scope.unrestricted || scope.orgIds.length > 0 || scope.characterIds.length > 0;
+  }
+
   /** 多区域比价：从 ESI 拉取指定物品在各区域的最新价 */
-  async compare(typeId: number, regionIds: number[]) {
+  async compare(typeId: number, regionIds: number[], actor?: AccessActor) {
+    if (!(await this.hasVisibility(actor))) return [];
     const results: Array<{ regionId: number; buy: number; sell: number; volume: number }> = [];
     for (const regionId of regionIds) {
       try {
@@ -63,7 +84,8 @@ export class MarketService {
   }
 
   /** 价格走势：拉取 ESI 历史并缓存到 price_history，返回按日期排序序列 */
-  async historyTrend(regionId: number, typeId: number, typeName = '', days = 30) {
+  async historyTrend(regionId: number, typeId: number, typeName = '', days = 30, actor?: AccessActor) {
+    if (!(await this.hasVisibility(actor))) return [];
     const now = Date.now();
     const since = now - days * 24 * 3600_000;
     const cached = await this.history.findOne({

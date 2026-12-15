@@ -6,9 +6,10 @@ import { MarketOrder } from './order.entity';
 import { PriceWatch } from './price-watch.entity';
 import { PriceHistory } from './price-history.entity';
 import { EsiModule } from '../esi/esi.module';
+import { CorpAccessModule } from '../access/corp-access.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([MarketOrder, PriceWatch, PriceHistory]), EsiModule],
+  imports: [TypeOrmModule.forFeature([MarketOrder, PriceWatch, PriceHistory]), EsiModule, CorpAccessModule],
   controllers: [MarketController],
   providers: [MarketService],
 })

@@ -49,31 +49,63 @@ export class Structure {
   @Column({ nullable: true })
   regionName: string;
 
+  /** 建筑自定义名称（ESI name） */
+  @Column({ nullable: true })
+  name: string | null;
+
   /** 配置文件 ID（钻井平台等） */
   @Column({ type: 'integer', nullable: true })
   profileId: number;
 
-  /** 状态：shield_vulnerable / armor_vulnerable / hull_vulnerable / online / anchoring / unanchoring / anchor_vulnerable 等 */
+  /** 状态：国服 ESI v4 的 state 枚举，如 shield_vulnerable / armor_reinforce / unanchored */
   @Column({ nullable: true })
   state: string;
 
-  /** 燃料剩余（钻井平台等，小时） */
+  /** 燃料耗尽时间（ESI fuel_expires，ISO） */
+  @Column({ type: 'varchar', nullable: true })
+  fuelExpiresAt: string | null;
+
+  /** 剩余燃料小时：仅旧的演示字段使用，真实数据由 fuelExpiresAt 动态计算 */
   @Column({ type: 'integer', nullable: true })
   fuelExpiresHours: number;
 
-  /** 下一次 vulnerable 窗口（ISO） */
+  /** 当前状态开始时间（ESI state_timer_start） */
+  @Column({ type: 'varchar', nullable: true })
+  stateTimerStart: string | null;
+
+  /** 当前状态结束/下一次状态切换时间（ESI state_timer_end） */
+  @Column({ type: 'varchar', nullable: true })
+  stateTimerEnd: string | null;
+
+  /** 加固小时 0-23（ESI reinforce_hour，决定 4 小时易损窗口） */
+  @Column({ type: 'integer', nullable: true })
+  reinforceHour: number | null;
+
+  /** 下次生效的加固小时（ESI next_reinforce_hour） */
+  @Column({ type: 'integer', nullable: true })
+  nextReinforceHour: number | null;
+
+  /** 下次加固小时变更的生效时间（ESI next_reinforce_apply） */
+  @Column({ type: 'varchar', nullable: true })
+  nextReinforceApply: string | null;
+
+  /** 解锚完成时间（ESI unanchors_at） */
+  @Column({ type: 'varchar', nullable: true })
+  unanchorsAt: string | null;
+
+  /** 下一次 vulnerable 窗口（旧演示字段） */
   @Column({ type: 'varchar', nullable: true })
   nextVulnerableStart: string | null;
 
-  /** 下一次 vulnerable 窗口结束（ISO） */
+  /** 下一次 vulnerable 窗口结束（旧演示字段） */
   @Column({ type: 'varchar', nullable: true })
   nextVulnerableEnd: string | null;
 
-  /** 加固时间（ISO，演示联盟数据中的 reinforcing_time；真实军团端点不返回该字段） */
+  /** 加固时间（旧演示字段；真实数据使用 reinforceHour） */
   @Column({ type: 'varchar', nullable: true })
   reinforcingTime: string | null;
 
-  /** 服务模块列表（JSON 字符串） */
+  /** 服务模块列表（ESI services，JSON 字符串） */
   @Column({ type: 'text', nullable: true })
   services: string;
 

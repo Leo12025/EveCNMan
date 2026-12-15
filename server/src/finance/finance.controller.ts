@@ -4,6 +4,8 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
+import { CorpPermissionGuard } from '../access/corp-permission.guard';
+import { RequireCorpPermission } from '../access/corp-permission.decorator';
 
 @Controller('finance')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -17,8 +19,8 @@ export class FinanceController {
   }
 
   @Get('expenses')
-  list(@Query('orgId') orgId?: string, @Query('status') status?: string, @Query('page') page = '1', @Query('pageSize') pageSize = '50') {
-    return this.svc.listExpenses({ orgId: orgId ? +orgId : undefined, status, page: +page, pageSize: +pageSize });
+  list(@CurrentUser() user: AuthUser, @Query('orgId') orgId?: string, @Query('status') status?: string, @Query('page') page = '1', @Query('pageSize') pageSize = '50') {
+    return this.svc.listExpenses({ orgId: orgId ? +orgId : undefined, status, page: +page, pageSize: +pageSize }, user);
   }
 
   @Post('expenses/:id/review')
@@ -40,13 +42,20 @@ export class FinanceController {
   }
 
   @Get('payouts')
-  listPayouts(@Query('orgId') orgId: string) {
-    return this.svc.listPayouts(+orgId);
+  listPayouts(@CurrentUser() user: AuthUser, @Query('orgId') orgId: string) {
+    return this.svc.listPayouts(+orgId, user);
   }
 
   @Post('payouts/:id/finalize')
-  @Roles('admin')
-  finalize(@Param('id') id: string, @Body('status') status: 'approved' | 'paid', @Body('note') note?: string) {
-    return this.svc.finalizePayout(+id, status, note);
+  @UseGuards(JwtAuthGuard, CorpPermissionGuard)
+  @RequireCorpPermission('payout:finalize', { orgParam: 'orgId', orgSource: 'body' })
+  finalize(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body('orgId') orgId: number,
+    @Body('status') status: 'approved' | 'paid',
+    @Body('note') note?: string,
+  ) {
+    return this.svc.finalizePayout(+id, status, note, user, orgId);
   }
 }

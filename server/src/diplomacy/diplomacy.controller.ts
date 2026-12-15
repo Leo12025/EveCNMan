@@ -2,7 +2,9 @@ import { Body, Controller, Delete, Get, Param, Post, Query, UseGuards } from '@n
 import { DiplomacyService } from './diplomacy.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
-import { Roles } from '../common/decorators/roles.decorator';
+import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
+import { CorpPermissionGuard } from '../access/corp-permission.guard';
+import { RequireCorpPermission } from '../access/corp-permission.decorator';
 
 @Controller('diplomacy')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -10,46 +12,52 @@ export class DiplomacyController {
   constructor(private readonly svc: DiplomacyService) {}
 
   @Get()
-  list(@Query('orgId') orgId: string) {
-    return this.svc.list(+orgId);
+  list(@Query('orgId') orgId: string, @CurrentUser() user: AuthUser) {
+    return this.svc.list(+orgId, user);
   }
 
   @Get('relation/:relation')
-  relation(@Query('orgId') orgId: string, @Param('relation') relation: any) {
-    return this.svc.relationList(+orgId, relation);
+  relation(@Query('orgId') orgId: string, @Param('relation') relation: any, @CurrentUser() user: AuthUser) {
+    return this.svc.relationList(+orgId, relation, user);
   }
 
   @Post()
-  @Roles('admin', 'officer')
-  upsert(@Body() body: any) {
-    return this.svc.upsert(body);
+  @UseGuards(JwtAuthGuard, CorpPermissionGuard)
+  @RequireCorpPermission('diplomacy:manage', { orgParam: 'orgId', orgSource: 'body' })
+  upsert(@Body() body: any, @CurrentUser() user: AuthUser) {
+    return this.svc.upsert(body, user);
   }
 
   @Delete(':id')
-  @Roles('admin')
-  remove(@Param('id') id: string) {
-    return this.svc.remove(+id);
+  @UseGuards(JwtAuthGuard, CorpPermissionGuard)
+  @RequireCorpPermission('diplomacy:manage', { orgParam: 'orgId', orgSource: 'query' })
+  remove(@Param('id') id: string, @Query('orgId') orgId: string, @CurrentUser() user: AuthUser) {
+    return this.svc.remove(+id, user);
   }
 
   @Post('transfers')
-  createTransfer(@Body() body: any) {
-    return this.svc.createTransfer(body);
+  @UseGuards(JwtAuthGuard, CorpPermissionGuard)
+  @RequireCorpPermission('diplomacy:manage', { orgParam: 'fromOrgId', orgSource: 'body' })
+  createTransfer(@Body() body: any, @CurrentUser() user: AuthUser) {
+    return this.svc.createTransfer(body, user);
   }
 
   @Get('transfers')
-  listTransfers(@Query('status') status?: string) {
-    return this.svc.listTransfers(status);
+  listTransfers(@CurrentUser() user: AuthUser, @Query('status') status?: string) {
+    return this.svc.listTransfers(status, user);
   }
 
   @Post('transfers/:id/review')
-  @Roles('admin', 'officer')
-  reviewTransfer(@Param('id') id: string, @Body('approve') approve: boolean, @Body('note') note?: string) {
-    return this.svc.reviewTransfer(+id, approve, note);
+  @UseGuards(JwtAuthGuard, CorpPermissionGuard)
+  @RequireCorpPermission('diplomacy:manage', { orgParam: 'orgId', orgSource: 'body' })
+  reviewTransfer(@Param('id') id: string, @Body('approve') approve: boolean, @CurrentUser() user: AuthUser, @Body('note') note?: string) {
+    return this.svc.reviewTransfer(+id, approve, note, user);
   }
 
   @Post('transfers/:id/complete')
-  @Roles('admin')
-  completeTransfer(@Param('id') id: string) {
-    return this.svc.completeTransfer(+id);
+  @UseGuards(JwtAuthGuard, CorpPermissionGuard)
+  @RequireCorpPermission('diplomacy:manage', { orgParam: 'orgId', orgSource: 'body' })
+  completeTransfer(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.svc.completeTransfer(+id, user);
   }
 }
