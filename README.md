@@ -49,7 +49,7 @@ eveMan/
 
 ## 快速启动
 
-### 1. 后端（端口 3000）
+### 1. 后端（默认端口 3000，可在 `server/.env` 的 `PORT` 修改）
 
 ```bash
 cd server
@@ -59,7 +59,7 @@ cp .env.example .env      # Windows: copy .env.example .env
 npm run start:dev
 ```
 
-### 2. 前端（端口 5173）
+### 2. 前端（默认端口 5173）
 
 ```bash
 cd web
@@ -68,6 +68,16 @@ npm run dev
 ```
 
 打开 <http://localhost:5173>
+
+端口与接口地址均可通过 env 配置（模板见 `web/.env.example`，复制为 `web/.env` 后重启 dev）：
+
+| 变量 | 作用 | 默认 |
+| --- | --- | --- |
+| `VITE_DEV_PORT` | 前端 dev server 端口 | `5173` |
+| `VITE_API_PROXY_TARGET` | `/api` 开发代理转发到的后端地址；后端 `PORT` 改动时须同步修改 | `http://localhost:3000` |
+| `VITE_API_BASE_URL` | 前端请求的基础地址（构建期固化）；填完整地址时不走上述代理 | `/api` |
+
+改前端端口后，同步修改 `server/.env` 的 `FRONTEND_URL` 与 `CORS_ORIGINS`，否则 SSO 回调与跨域会被拦截。
 
 ## 开发验证
 
