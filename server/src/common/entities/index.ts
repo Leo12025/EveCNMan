@@ -35,6 +35,9 @@ import { EsiRecord } from './esi-record.entity';
 import { EsiWriteFlag } from './esi-write-flag.entity';
 import { EsiWriteAudit } from './esi-write-audit.entity';
 import { VisitorAlert } from '../../visitor-alerts/visitor-alert.entity';
+import { CorpGrant } from './corp-grant.entity';
+import { CorpGrantAudit } from './corp-grant-audit.entity';
+import { EveAccountToken } from './eve-account-token.entity';
 
 export { User } from './user.entity';
 export { EveAccount } from './eve-account.entity';
@@ -70,6 +73,9 @@ export { EsiRecord } from './esi-record.entity';
 export { EsiWriteFlag } from './esi-write-flag.entity';
 export { EsiWriteAudit } from './esi-write-audit.entity';
 export { VisitorAlert } from '../../visitor-alerts/visitor-alert.entity';
+export { CorpGrant, type CorpGrantLevel, type CorpGrantStatus } from './corp-grant.entity';
+export { CorpGrantAudit } from './corp-grant-audit.entity';
+export { EveAccountToken, type EveTokenKind } from './eve-account-token.entity';
 export { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory } from './universe.entity';
 export { CharacterSkill, CharacterSkillQueue } from './skill.entity';
 export { Killmail, KillmailParticipant } from './killmail.entity';
@@ -119,4 +125,7 @@ export default [
   Killmail,
   KillmailParticipant,
   VisitorAlert,
+  CorpGrant,
+  CorpGrantAudit,
+  EveAccountToken,
 ];
