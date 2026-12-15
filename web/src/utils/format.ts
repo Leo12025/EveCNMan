@@ -9,6 +9,24 @@ export function fmtNumber(n: number | null | undefined): string {
   return n.toFixed(0);
 }
 
+/**
+ * 小时数自动适配为「月 / 天 / 小时」可读文本（月按 30 天、天按 24 小时换算）。
+ * 仅展示非零单位：2370 -> 3月8天18小时；26 -> 1天2小时；12 -> 12小时。
+ */
+export function fmtDurationHours(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(Number(value))) return '-';
+  const total = Math.max(0, Math.floor(Number(value)));
+  if (total === 0) return '0小时';
+  const months = Math.floor(total / 720);
+  const days = Math.floor((total % 720) / 24);
+  const hours = total % 24;
+  const parts: string[] = [];
+  if (months) parts.push(`${months}月`);
+  if (days) parts.push(`${days}天`);
+  if (hours) parts.push(`${hours}小时`);
+  return parts.join('');
+}
+
 /** ISK 完整显示（千分位） */
 export function fmtIsk(n: number | null | undefined): string {
   if (n == null || isNaN(n)) return '0 ISK';

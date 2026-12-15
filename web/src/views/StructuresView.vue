@@ -55,7 +55,7 @@
           <el-tag size="small" :type="stateType(row.state)">{{ stateLabel(row.state) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="剩余燃料" width="110" align="right">
+      <el-table-column label="剩余燃料" width="160">
         <template #default="{ row }">
           <span :class="fuelClass(row)">{{ fuelText(row) }}</span>
         </template>
@@ -137,7 +137,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { structureApi, orgApi, esiApi } from '../api';
-import { fmtDateTime, parseJson } from '../utils/format';
+import { fmtDateTime, fmtDurationHours, parseJson } from '../utils/format';
 
 /** 国服 ESI v4 状态枚举中文展示 */
 const STATE_LABELS: Record<string, string> = {
@@ -331,7 +331,7 @@ function fuelText(row: any) {
   const hours = fuelHours(row);
   if (hours == null) return '-';
   if (hours <= 0) return '已耗尽';
-  return `${Math.round(hours)} 小时`;
+  return fmtDurationHours(hours);
 }
 
 function fuelClass(row: any) {
