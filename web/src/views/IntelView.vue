@@ -50,7 +50,7 @@
             </el-table-column>
             <el-table-column label="详情" width="80" align="center">
               <template #default="{ row }">
-                <el-button size="small" text type="primary" @click="showRaw = row">查看</el-button>
+                <el-button size="small" text type="primary" @click="openRecord(row)">查看</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -201,6 +201,28 @@
     <el-drawer v-model="rawVisible" :title="String(showRaw?.title || '原始数据')" size="46%">
       <pre class="raw-json">{{ showRaw?.raw ? JSON.stringify(showRaw.raw, null, 2) : '—' }}</pre>
     </el-drawer>
+
+    <el-drawer v-model="mailVisible" title="邮件详情" size="52%" v-loading="mailLoading">
+      <template v-if="mailDetail">
+        <div class="mail-meta">
+          <div><span>角色</span><strong>{{ mailDetail.characterName }}</strong></div>
+          <div><span>主题</span><strong>{{ mailDetail.subject || '（无主题）' }}</strong></div>
+          <div><span>发件人</span><strong>{{ mailDetail.fromName || (mailDetail.from ? `#${mailDetail.from}` : '—') }}</strong></div>
+          <div><span>时间</span><strong>{{ mailDetail.timestamp ? fmtDate(mailDetail.timestamp) : '—' }}</strong></div>
+          <div><span>状态</span><strong>{{ mailDetail.isRead ? '已读' : '未读' }}</strong></div>
+        </div>
+        <div class="mail-section-title">收件人</div>
+        <div v-if="mailDetail.recipients?.length" class="mail-recipients">
+          <el-tag v-for="r in mailDetail.recipients" :key="`${r.recipientType}-${r.recipientId}`" size="small" effect="plain">
+            {{ r.name || (r.recipientId ? `#${r.recipientId}` : '未知') }}
+          </el-tag>
+        </div>
+        <div v-else class="muted">—</div>
+        <div class="mail-section-title">正文</div>
+        <pre class="mail-body">{{ mailDetail.bodyText || '（无正文）' }}</pre>
+      </template>
+      <el-empty v-else-if="!mailLoading" description="暂无邮件详情" :image-size="60" />
+    </el-drawer>
   </div>
 </template>
 
@@ -225,6 +247,9 @@ const page = ref(1);
 const pageSize = ref(50);
 const showRaw = ref<any>(null);
 const rawVisible = ref(false);
+const mailDetail = ref<any>(null);
+const mailVisible = ref(false);
+const mailLoading = ref(false);
 const profiles = ref<any[]>([]);
 const finance = ref<any[]>([]);
 const valuation = ref<any[]>([]);
@@ -235,6 +260,38 @@ const background = ref<any[]>([]);
 
 const currentDomain = computed(() => domains.value.find((d) => d.id === activeDomain.value));
 const fmtDate = (v: any) => new Date(v).toLocaleString();
+
+function openRecord(row: any) {
+  if (row.domain === 'mail') {
+    void openMailDetail(row);
+    return;
+  }
+  showRaw.value = row;
+  rawVisible.value = true;
+}
+
+async function openMailDetail(row: any) {
+  const characterId = row.ownerType === 'character'
+    ? Number(row.ownerId)
+    : Number(row.raw?.character_id);
+  const mailId = Number(row.externalId ?? row.raw?.mail_id);
+  if (!Number.isFinite(characterId) || characterId <= 0 || !Number.isFinite(mailId) || mailId <= 0) {
+    ElMessage.warning('邮件标识缺失，改为查看原始数据');
+    showRaw.value = row;
+    rawVisible.value = true;
+    return;
+  }
+  mailDetail.value = null;
+  mailVisible.value = true;
+  mailLoading.value = true;
+  try {
+    mailDetail.value = await esiExtraApi.mailDetail(characterId, mailId) as any;
+  } catch {
+    mailVisible.value = false;
+  } finally {
+    mailLoading.value = false;
+  }
+}
 
 onMounted(async () => {
   await loadAll();
@@ -340,6 +397,13 @@ async function syncPublic() {
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 .bg-search { display: flex; gap: 10px; margin-bottom: 12px; }
 .raw-json { background: #0b1024; color: #8fa8ff; font-size: 12px; padding: 12px; border-radius: 8px; overflow: auto; max-height: 70vh; }
+.mail-meta { display: grid; gap: 8px; padding: 12px; background: #0b1024; border-radius: 8px; }
+.mail-meta div { display: flex; gap: 12px; font-size: 13px; }
+.mail-meta span { color: #7d89a8; min-width: 52px; }
+.mail-meta strong { color: #c6cfe8; font-weight: 500; word-break: break-word; }
+.mail-section-title { color: #7d89a8; font-size: 12px; margin: 16px 0 8px; }
+.mail-recipients { display: flex; flex-wrap: wrap; gap: 6px; }
+.mail-body { background: #0b1024; color: #c6cfe8; font-size: 13px; line-height: 1.7; padding: 14px; border-radius: 8px; overflow: auto; max-height: 62vh; white-space: pre-wrap; word-break: break-word; margin: 0; }
 .dark-table { --el-table-bg-color: transparent; --el-table-tr-bg-color: transparent; --el-table-header-bg-color: #151d3a; --el-table-border-color: #1e2942; --el-table-text-color: #c6cfe8; --el-table-header-text-color: #7d89a8; --el-table-row-hover-bg-color: #16203c; }
 .cell-main { color: #c6cfe8; }
 .cell-sub { color: #7d89a8; font-size: 12px; margin-top: 2px; }

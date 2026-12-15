@@ -1,8 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, SelectQueryBuilder } from 'typeorm';
 import { EsiRecord } from '../common/entities/esi-record.entity';
 import { EveAccount } from '../common/entities/eve-account.entity';
+import { EveAccountToken } from '../common/entities/eve-account-token.entity';
 import { Membership } from '../common/entities/membership.entity';
 import { WalletJournal } from '../common/entities/wallet-journal.entity';
 import { Asset } from '../common/entities/asset.entity';
@@ -42,6 +43,8 @@ export const EXTRA_DOMAINS = [
   { id: 'wallet-transaction', name: '钱包交易', desc: '角色/军团钱包交易明细', icon: '⇄' },
 ] as const;
 
+const MAIL_READ_SCOPE = 'esi-mail.read_mail.v1';
+
 /** 主权战事事件类型中文标签；未收录类型回退为原始 event_type。 */
 const SOVEREIGNTY_EVENT_LABELS: Record<string, string> = {
   ihub_defense: 'IHub 防御战',
@@ -52,6 +55,22 @@ const SOVEREIGNTY_EVENT_LABELS: Record<string, string> = {
   sovereignty_dispute: '主权争夺',
 };
 
+/** 把 EVE 邮件标记语言安全转换为纯文本，避免前端直接渲染 HTML。 */
+export function mailBodyToText(body: unknown): string {
+  let text = String(body ?? '');
+  text = text
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|tr|li|h[1-6])>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;/g, "'");
+  return text.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 @Injectable()
 export class EsiExtraService {
   constructor(
@@ -60,6 +79,7 @@ export class EsiExtraService {
     @InjectRepository(Membership) private readonly memberships: Repository<Membership>,
     @InjectRepository(WalletJournal) private readonly journals: Repository<WalletJournal>,
     @InjectRepository(Asset) private readonly assets: Repository<Asset>,
+    @InjectRepository(EveAccountToken) private readonly tokens: Repository<EveAccountToken>,
     private readonly esi: EsiService,
     private readonly universe: UniverseService,
     private readonly access: CorpAccessService,
@@ -154,6 +174,104 @@ export class EsiExtraService {
     const out: Record<string, number> = {};
     for (const r of rows) out[r.domain] = Number(r.count || 0);
     return out;
+  }
+
+  // ==================== 邮件正文（实时读取，不落库） ====================
+
+  private hasMailScope(scopes: string | null | undefined): boolean {
+    return (scopes || '').split(/[\s,]+/).filter(Boolean).includes(MAIL_READ_SCOPE);
+  }
+
+  private async refreshMailToken(account: EveAccount, row: EveAccountToken | null): Promise<string> {
+    const source: EveAccount | EveAccountToken = row || account;
+    if (!source.refreshToken) {
+      throw new BadRequestException('角色邮件授权已过期，请重新完成 ESI 授权');
+    }
+    const refreshed = await this.esi.refreshAccessToken(source.refreshToken);
+    source.accessToken = refreshed.accessToken;
+    if (refreshed.refreshToken) source.refreshToken = refreshed.refreshToken;
+    source.tokenExpiresAt = new Date(Date.now() + refreshed.expiresIn * 1000);
+    if (refreshed.scopes) source.scopes = refreshed.scopes;
+    await (row ? this.tokens.save(row) : this.accounts.save(account));
+    return refreshed.accessToken;
+  }
+
+  private async mailToken(account: EveAccount, row: EveAccountToken | null, force = false): Promise<string> {
+    const source: EveAccount | EveAccountToken = row || account;
+    const expiresAt = source.tokenExpiresAt ? new Date(source.tokenExpiresAt).getTime() : 0;
+    if (!force && source.accessToken && (!expiresAt || expiresAt > Date.now() + 60_000)) {
+      return source.accessToken;
+    }
+    return this.refreshMailToken(account, row);
+  }
+
+  private async withMailToken<T>(
+    account: EveAccount,
+    row: EveAccountToken | null,
+    fn: (token: string) => Promise<T>,
+  ): Promise<T> {
+    const token = await this.mailToken(account, row);
+    try {
+      return await fn(token);
+    } catch (e: any) {
+      if (![401, 403, 404].includes(e?.response?.status)) throw e;
+      const refreshed = await this.mailToken(account, row, true);
+      return fn(refreshed);
+    }
+  }
+
+  /** 读取角色邮件正文：仅角色本人可读，必须使用含 read_mail scope 的个人 token */
+  async mailDetail(actor: ExtraActor, characterId: number, mailId: number) {
+    const cid = Number(characterId);
+    const mid = Number(mailId);
+    if (!Number.isInteger(cid) || cid <= 0 || !Number.isInteger(mid) || mid <= 0) {
+      throw new BadRequestException('角色或邮件 ID 无效');
+    }
+    const account = await this.accounts.findOne({
+      where: { characterId: cid },
+      relations: ['user', 'platformUser'],
+    });
+    if (!account) throw new NotFoundException('角色不存在');
+    if (account.user?.id !== actor.sub && account.platformUser?.id !== actor.sub) {
+      throw new ForbiddenException('无权读取该角色的邮件');
+    }
+
+    // 独立个人 token 优先；旧数据无独立 token 时回退到 EveAccount 镜像。
+    const tokenRow = await this.tokens.findOne({
+      where: { accountId: account.id, kind: 'personal', status: 'active' },
+    });
+    if (!this.hasMailScope(tokenRow?.scopes ?? account.scopes)) {
+      throw new BadRequestException('该角色未授权「阅读邮件」，请重新授权后重试');
+    }
+
+    const detail = await this.withMailToken(account, tokenRow, (token) =>
+      this.esi.getMailDetail(cid, mid, token),
+    );
+    if (!detail) throw new NotFoundException('邮件不存在');
+
+    const rawRecipients: any[] = Array.isArray(detail.recipients) ? detail.recipients : [];
+    const nameIds = [detail.from, ...rawRecipients.map((r) => r.recipient_id)]
+      .filter((id: any) => Number.isFinite(Number(id)) && Number(id) > 0)
+      .map(Number);
+    const names = nameIds.length ? await this.universe.resolve(nameIds).catch(() => ({})) : {};
+    return {
+      mailId: detail.mail_id ?? mid,
+      characterId: cid,
+      characterName: account.characterName,
+      subject: detail.subject ?? null,
+      from: detail.from ?? null,
+      fromName: detail.from ? names[detail.from] || null : null,
+      timestamp: detail.timestamp ?? null,
+      isRead: detail.read ?? null,
+      labels: Array.isArray(detail.labels) ? detail.labels : [],
+      recipients: rawRecipients.map((r) => ({
+        ...r,
+        recipientId: r.recipient_id ?? null,
+        recipientType: r.recipient_type ?? null,
+        name: r.recipient_id ? names[r.recipient_id] || null : null,
+      })),
+      bodyText: mailBodyToText(detail.body),
+    };
   }
 
   /** 批量 upsert（同步引擎调用） */

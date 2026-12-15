@@ -4,6 +4,7 @@ import { EsiExtraService } from './esi-extra.service';
 import { EsiExtraController } from './esi-extra.controller';
 import { EsiRecord } from '../common/entities/esi-record.entity';
 import { EveAccount } from '../common/entities/eve-account.entity';
+import { EveAccountToken } from '../common/entities/eve-account-token.entity';
 import { Membership } from '../common/entities/membership.entity';
 import { WalletJournal } from '../common/entities/wallet-journal.entity';
 import { Asset } from '../common/entities/asset.entity';
@@ -13,7 +14,7 @@ import { CorpAccessModule } from '../access/corp-access.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([EsiRecord, EveAccount, Membership, WalletJournal, Asset]),
+    TypeOrmModule.forFeature([EsiRecord, EveAccount, EveAccountToken, Membership, WalletJournal, Asset]),
     EsiModule,
     UniverseModule,
     CorpAccessModule,

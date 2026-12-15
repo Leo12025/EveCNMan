@@ -272,10 +272,6 @@ export const visitorApi = {
   deleteRule: (id: number) => client.delete(`/visitor-alerts/rules/${id}`),
 };
 
-export const searchApi = {
-  app: (q: string, limit = 5) => client.get('/search/app', { params: { q, limit } }),
-};
-
 export const universeApi = {
   resolve: (ids: number[]) => client.get('/universe/resolve', { params: { ids: ids.join(',') } }),
   search: (q: string, category?: string) => client.get('/universe/search', { params: { q, category } }),
@@ -311,6 +307,10 @@ export const universeApi = {
   detail: (id: number) => client.get(`/universe/map/${id}`),
 };
 
+export const searchApi = {
+  app: (q: string, limit = 5) => client.get('/search/app', { params: { q, limit } }),
+};
+
 export const esiApi = {
   syncOrg: (id: number) => client.post(`/esi/orgs/${id}/sync`),
   syncAlliance: (id: number) => client.post(`/esi/orgs/${id}/sync-alliance`),
@@ -331,6 +331,8 @@ export const esiExtraApi = {
   domains: () => client.get('/esi-extra/domains'),
   records: (params: any = {}) => client.get('/esi-extra/records', { params }),
   stats: () => client.get('/esi-extra/stats'),
+  mailDetail: (characterId: number, mailId: number) =>
+    client.get(`/esi-extra/mail/${mailId}/detail`, { params: { characterId } }),
   memberProfiles: (orgId?: number) => client.get('/esi-extra/insights/member-profiles', { params: orgId ? { orgId } : undefined }),
   financeAudit: (orgId?: number) => client.get('/esi-extra/insights/finance-audit', { params: orgId ? { orgId } : undefined }),
   assetValuation: () => client.get('/esi-extra/insights/asset-valuation'),

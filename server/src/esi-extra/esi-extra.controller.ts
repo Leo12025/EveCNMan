@@ -1,4 +1,4 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
 import { EsiExtraService } from './esi-extra.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -39,6 +39,20 @@ export class EsiExtraController {
   @Get('stats')
   stats(@CurrentUser() user: AuthUser) {
     return this.extra.stats({ sub: user.sub, role: user.role });
+  }
+
+  /** 读取单封邮件正文（角色本人 + read_mail scope） */
+  @Get('mail/:mailId/detail')
+  mailDetail(
+    @CurrentUser() user: AuthUser,
+    @Param('mailId') mailId: string,
+    @Query('characterId') characterId: string,
+  ) {
+    return this.extra.mailDetail(
+      { sub: user.sub, role: user.role },
+      Number(characterId),
+      Number(mailId),
+    );
   }
 
   // ---- C 类组合洞察 ----
