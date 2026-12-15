@@ -9,17 +9,11 @@ import { RequireWriteFeature } from '../common/decorators/require-write-feature.
 import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
 import { EveAccount } from '../common/entities';
 import {
-  BookmarkActionDto,
   CalendarActionDto,
-  CancelOrderDto,
-  CloneActionDto,
   ContactActionDto,
-  ContractActionDto,
   FittingActionDto,
   FleetActionDto,
   MailActionDto,
-  MoveAssetDto,
-  SkillQueueActionDto,
   ToggleFlagDto,
   UiActionDto,
   AuditQueryDto,
@@ -86,13 +80,6 @@ export class EsiWriteController {
   }
 
   @UseGuards(EsiWriteGuard)
-  @RequireWriteFeature('calendar.manage')
-  @Post('calendar/:id/manage')
-  manageCalendar(@CurrentUser() user: AuthUser, @Req() req: Request, @Body() dto: CalendarActionDto) {
-    return this.writes.calendar(user, this.account(req), dto);
-  }
-
-  @UseGuards(EsiWriteGuard)
   @RequireWriteFeature('ui.openWindow')
   @Post('ui/:id/window')
   openWindow(@CurrentUser() user: AuthUser, @Req() req: Request, @Body() dto: UiActionDto) {
@@ -114,13 +101,6 @@ export class EsiWriteController {
   }
 
   @UseGuards(EsiWriteGuard)
-  @RequireWriteFeature('bookmarks.write')
-  @Post('bookmarks/:id')
-  bookmarks(@CurrentUser() user: AuthUser, @Req() req: Request, @Body() dto: BookmarkActionDto) {
-    return this.writes.bookmarks(user, this.account(req), dto);
-  }
-
-  @UseGuards(EsiWriteGuard)
   @RequireWriteFeature('fittings.write')
   @Post('fittings/:id')
   fittings(@CurrentUser() user: AuthUser, @Req() req: Request, @Body() dto: FittingActionDto) {
@@ -128,44 +108,9 @@ export class EsiWriteController {
   }
 
   @UseGuards(EsiWriteGuard)
-  @RequireWriteFeature('orders.cancel')
-  @Post('orders/:id/cancel')
-  cancelOrder(@CurrentUser() user: AuthUser, @Req() req: Request, @Body() dto: CancelOrderDto) {
-    return this.writes.cancelOrder(user, this.account(req), dto);
-  }
-
-  @UseGuards(EsiWriteGuard)
-  @RequireWriteFeature('contracts.respond')
-  @Post('contracts/:id')
-  contracts(@CurrentUser() user: AuthUser, @Req() req: Request, @Body() dto: ContractActionDto) {
-    return this.writes.contracts(user, this.account(req), dto);
-  }
-
-  @UseGuards(EsiWriteGuard)
-  @RequireWriteFeature('skills.queue')
-  @Post('skills/:id')
-  skills(@CurrentUser() user: AuthUser, @Req() req: Request, @Body() dto: SkillQueueActionDto) {
-    return this.writes.skills(user, this.account(req), dto);
-  }
-
-  @UseGuards(EsiWriteGuard)
-  @RequireWriteFeature('clones.manage')
-  @Post('clones/:id')
-  clones(@CurrentUser() user: AuthUser, @Req() req: Request, @Body() dto: CloneActionDto) {
-    return this.writes.clones(user, this.account(req), dto);
-  }
-
-  @UseGuards(EsiWriteGuard)
   @RequireWriteFeature('fleet.manage')
   @Post('fleet/:id')
   fleet(@CurrentUser() user: AuthUser, @Req() req: Request, @Body() dto: FleetActionDto) {
     return this.writes.fleet(user, this.account(req), dto);
-  }
-
-  @UseGuards(EsiWriteGuard)
-  @RequireWriteFeature('assets.move')
-  @Post('assets/:id/move')
-  moveAsset(@CurrentUser() user: AuthUser, @Req() req: Request, @Body() dto: MoveAssetDto) {
-    return this.writes.moveAsset(user, this.account(req), dto);
   }
 }

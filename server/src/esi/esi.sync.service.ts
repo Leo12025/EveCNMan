@@ -39,7 +39,7 @@ import { mockCorporationMembers, mockCorporationAssets, mockTaxRecords, mockCorp
 const TAX_REF_TYPES = ['player_tax', 'player_donation'];
 
 /** 是否已存在真实 SSO 绑定的账号（决定是否可走真实 ESI；无则回退演示数据） */
-/** 国服常见授权 scope */
+/** 国服官方 scope；CHAR_ASSETS/CORP_ASSETS 仅作旧 token 兼容标记，官方 v1.19 已无对应 scope 与路由 */
 export const ESI_SCOPES = {
   CHAR_WALLET: 'esi-wallet.read_character_wallet.v1',
   CHAR_SKILLS: 'esi-skills.read_skills.v1',
@@ -56,10 +56,10 @@ export const ESI_SCOPES = {
   CHAR_CONTACTS: 'esi-characters.read_contacts.v1',
   CORP_MEMBERS: 'esi-corporations.read_corporation_membership.v1',
   CORP_TRACKING: 'esi-corporations.track_members.v1',
-  CORP_ROLES: 'esi-corporations.read_corporation_roles.v1',
+  CORP_ROLES: 'esi-corporations.read_corporation_membership.v1',
   CORP_WALLETS: 'esi-wallet.read_corporation_wallets.v1',
   CORP_ASSETS: 'esi-assets.read_corporation_assets.v1',
-  CORP_BLUEPRINTS: 'esi-corporations.read_corporation_blueprints.v1',
+  CORP_BLUEPRINTS: 'esi-corporations.read_blueprints.v1',
   CORP_STRUCTURES: 'esi-corporations.read_structures.v1',
   CORP_DIVISIONS: 'esi-corporations.read_divisions.v1',
   CORP_INDUSTRY: 'esi-industry.read_corporation_jobs.v1',
@@ -1221,8 +1221,8 @@ export class EsiSyncService {
       try {
         misc.roles = await this.withToken(account, (t) => this.esi.getCharacterCorporationRoles(cid, t));
       } catch (e: any) {
-        // 实测国服 ESI 该路由返回 404（与资产接口同样未开放），静默跳过
-        if (e?.response?.status !== 404) this.logger.warn(`角色 ${cid} 军团职位失败: ${e.message}`);
+        // 军团职位不是核心同步数据，失败时保留已有快照，不阻断角色同步
+        this.logger.warn(`角色 ${cid} 军团职位失败: ${e.message}`);
       }
     }
     if (scopes.includes(ESI_SCOPES.CHAR_INDUSTRY)) {

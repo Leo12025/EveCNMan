@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import axios, { AxiosInstance } from 'axios';
 import {
   SCOPE_REGISTRY,
@@ -62,6 +62,8 @@ export class EsiService {
   readonly scopes: string[];
   readonly gameId: string;
   private deviceId: string | null = null;
+  /** 服务器状态短时缓存：状态接口会被布局与设置页重复调用，避免打满 ESI 错误额度 */
+  private statusCache: { value: any; exp: number } | null = null;
 
   /** 名称缓存（universe/names 批量反查） */
   private nameCache = new Map<number, { name: string; category: string }>();
@@ -305,8 +307,15 @@ export class EsiService {
     if (next) next();
   }
 
+  /** ESI 错误频率限制（420/429）不能继续重试，统一转成 503 而不是冒泡成 500 */
+  private rateLimitError(status?: number): ServiceUnavailableException | null {
+    if (status === 420) return new ServiceUnavailableException('国服 ESI 触发错误频率限制，请稍后再试');
+    if (status === 429) return new ServiceUnavailableException('国服 ESI 请求过于频繁，请稍后再试');
+    return null;
+  }
+
   /**
-   * GET 请求（带 Bearer、限流、429/5xx 重试）。
+   * GET 请求（带 Bearer、限流、429/5xx 重试；420 为 ESI 错误额度封禁，不做重试）。
    * raw=true 时返回 axios response（用于 /verify/ 这种无分页接口）。
    */
   async get<T = any>(path: string, token?: string, params?: Record<string, any>, raw = false): Promise<T> {
@@ -322,6 +331,8 @@ export class EsiService {
       } catch (e: any) {
         lastError = e;
         const status = e?.response?.status;
+        const limited = this.rateLimitError(status);
+        if (limited) throw limited;
         if (status === 429 || status >= 500 || !status) {
           await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
           continue;
@@ -331,6 +342,8 @@ export class EsiService {
         this.release();
       }
     }
+    const limited = this.rateLimitError(lastError?.response?.status);
+    if (limited) throw limited;
     throw lastError;
   }
 
@@ -360,6 +373,8 @@ export class EsiService {
       } catch (e: any) {
         lastError = e;
         const status = e?.response?.status;
+        const limited = this.rateLimitError(status);
+        if (limited) throw limited;
         if (status === 429 || status >= 500 || !status) {
           await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
           continue;
@@ -369,6 +384,8 @@ export class EsiService {
         this.release();
       }
     }
+    const limited = this.rateLimitError(lastError?.response?.status);
+    if (limited) throw limited;
     throw lastError;
   }
 
@@ -525,8 +542,9 @@ export class EsiService {
   getCharacterIndustryJobs(characterId: number, token: string) {
     return this.getAll<any>(`/characters/${characterId}/industry/jobs/`, token);
   }
+  /** 角色军团职位：标准 ESI 路由为 /roles/，返回 roles / roles_at_* 结构 */
   getCharacterCorporationRoles(characterId: number, token: string) {
-    return this.getAll<any>(`/characters/${characterId}/corporationroles/`, token);
+    return this.get<any>(`/characters/${characterId}/roles/`, token);
   }
   getCharacterTitles(characterId: number, token: string) {
     return this.getAll<any>(`/characters/${characterId}/titles/`, token);
@@ -750,8 +768,13 @@ export class EsiService {
 
   // ------------------------------------------------------------ 其他 ESI ----
 
-  getStatus() {
-    return this.get<any>(`/status/`);
+  /** 服务器状态：60 秒缓存，布局与设置页重复调用只打一次上游 */
+  async getStatus(): Promise<any> {
+    const now = Date.now();
+    if (this.statusCache && this.statusCache.exp > now) return this.statusCache.value;
+    const value = await this.get<any>(`/status/`);
+    this.statusCache = { value, exp: now + 60_000 };
+    return value;
   }
   getInsurancePrices() {
     return this.getAll<any>(`/insurance/prices/`);

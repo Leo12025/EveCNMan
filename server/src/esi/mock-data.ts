@@ -147,16 +147,25 @@ export function mockCorporationStructures(corpId: number): Array<Record<string, 
     const s = STRUCTURE_SYSTEM_POOL[(seed + i * 3) % STRUCTURE_SYSTEM_POOL.length];
     const state = states[(seed + i) % states.length];
     const vulnerable = state !== 'online' && state !== 'anchoring' && state !== 'unanchoring';
+    const now = Date.now();
     list.push({
       structure_id: 1_020_000_000_000 + seed * 100_000 + i * 1000,
+      name: `演示建筑 ${i + 1}`,
       type_id: t.id,
       system_id: s.id,
       profile_id: null,
       state,
-      fuel_expires_hours: state === 'online' ? 24 + ((seed + i * 7) % 480) : null,
-      next_vulnerable_window_start: vulnerable ? new Date(Date.now() + (86400000 + i * 3600000)).toISOString() : null,
-      next_vulnerable_window_end: vulnerable ? new Date(Date.now() + (172800000 + i * 3600000)).toISOString() : null,
-      services: [],
+      fuel_expires: state === 'online' ? new Date(now + (24 + ((seed + i * 7) % 480)) * 3_600_000).toISOString() : null,
+      state_timer_start: new Date(now - (i + 1) * 3_600_000).toISOString(),
+      state_timer_end: vulnerable ? new Date(now + (86400000 + i * 3600000)).toISOString() : null,
+      reinforce_hour: (seed + i * 2) % 24,
+      next_reinforce_hour: i % 4 === 0 ? (seed + i * 2 + 3) % 24 : null,
+      next_reinforce_apply: i % 4 === 0 ? new Date(now + 7 * 86400000).toISOString() : null,
+      unanchors_at: state === 'unanchoring' ? new Date(now + 6 * 86400000).toISOString() : null,
+      services: [
+        { name: 'Market', state: i % 3 === 0 ? 'online' : 'offline' },
+        { name: 'Clone Bay', state: i % 2 === 0 ? 'online' : 'offline' },
+      ],
       acl: { [i]: ['config', 'hangar_query'] },
     });
   }
@@ -188,7 +197,7 @@ export function mockSystemCosmic(systemIds: number[]): Record<number, { constell
 
 /**
  * 联盟建筑（仅演示数据）。ESI 没有联盟建筑端点，真实联盟建筑来自下辖军团建筑并标记 allianceId。
- * 这里保留少量 reinforcing_time / vulnerable_* 字段用于演示联盟维度的展示。
+ * 结构与真实 ESI v4 字段保持一致，便于演示状态计时、加固窗口和服务模块。
  */
 export function mockAllianceStructures(allianceId: number): Array<Record<string, unknown>> {
   const seed = allianceId % 997;
@@ -197,15 +206,20 @@ export function mockAllianceStructures(allianceId: number): Array<Record<string,
   for (let i = 0; i < count; i++) {
     const t = STRUCTURE_TYPE_POOL[(seed + i * 3) % STRUCTURE_TYPE_POOL.length];
     const s = STRUCTURE_SYSTEM_POOL[(seed + i * 2) % STRUCTURE_SYSTEM_POOL.length];
-    const vulStart = new Date(Date.now() + (86400000 + i * 7200000)).toISOString();
+    const now = Date.now();
+    const state = i % 2 === 0 ? 'shield_vulnerable' : 'online';
     list.push({
       structure_id: 1_030_000_000_000 + seed * 100_000 + i * 1000,
+      name: `联盟演示建筑 ${i + 1}`,
       type_id: t.id,
       system_id: s.id,
       profile_id: null,
-      reinforcing_time: new Date(Date.now() + (43200000 + i * 3600000)).toISOString(),
-      vulnerable_start_time: vulStart,
-      vulnerable_end_time: new Date(new Date(vulStart).getTime() + 172800000).toISOString(),
+      state,
+      fuel_expires: new Date(now + (72 + i * 12) * 3_600_000).toISOString(),
+      state_timer_start: new Date(now - (i + 1) * 3_600_000).toISOString(),
+      state_timer_end: new Date(now + (86400000 + i * 7200000)).toISOString(),
+      reinforce_hour: (seed + i * 3) % 24,
+      services: [{ name: 'Market', state: i % 2 === 0 ? 'online' : 'offline' }],
     });
   }
   return list;

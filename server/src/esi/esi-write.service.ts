@@ -2,22 +2,15 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { EsiService } from './esi.service';
-import { EsiSyncService } from './esi.sync.service';
 import { WRITE_FEATURES, isWriteFeature } from './write-features';
 import { AuthUser } from '../common/decorators/current-user.decorator';
-import { EsiWriteAudit, EsiWriteFlag, EveAccount, Membership } from '../common/entities';
+import { EsiWriteAudit, EsiWriteFlag, EveAccount } from '../common/entities';
 import {
-  BookmarkActionDto,
   CalendarActionDto,
-  CancelOrderDto,
-  CloneActionDto,
   ContactActionDto,
-  ContractActionDto,
   FittingActionDto,
   FleetActionDto,
   MailActionDto,
-  MoveAssetDto,
-  SkillQueueActionDto,
   UiActionDto,
 } from './dto/esi-write.dto';
 
@@ -28,8 +21,6 @@ export class EsiWriteService {
     @InjectRepository(EsiWriteFlag) private readonly flags: Repository<EsiWriteFlag>,
     @InjectRepository(EsiWriteAudit) private readonly audits: Repository<EsiWriteAudit>,
     @InjectRepository(EveAccount) private readonly accounts: Repository<EveAccount>,
-    @InjectRepository(Membership) private readonly memberships: Repository<Membership>,
-    private readonly sync: EsiSyncService,
   ) {}
 
   /** 管理员：列出全部功能及开关状态 */
@@ -125,12 +116,6 @@ export class EsiWriteService {
     }
   }
 
-  private async corporationId(account: EveAccount): Promise<number> {
-    const m = await this.memberships.findOne({ where: { characterId: account.characterId } });
-    if (!m?.orgId) throw new ForbiddenException('角色未加入任何组织，无法确定军团');
-    return m.orgId;
-  }
-
   // ---- 社交邮件 ----
   sendMail(user: AuthUser, account: EveAccount, dto: MailActionDto) {
     return this.execute(user, account, 'mail.send', 'send', dto, (token) =>
@@ -159,34 +144,9 @@ export class EsiWriteService {
 
   // ---- 日历 ----
   calendar(user: AuthUser, account: EveAccount, dto: CalendarActionDto) {
-    const id = account.characterId;
-    const feature = dto.action === 'respond' ? 'calendar.respond' : 'calendar.manage';
-    if (dto.action === 'respond') {
-      if (!dto.eventId || !dto.response) throw new ForbiddenException('缺少事件 ID 或响应结果');
-      return this.execute(user, account, feature, dto.action, dto, (token) =>
-        this.esi.respondCalendar(id, dto.eventId!, token, dto.response as any),
-      );
-    }
-    if (dto.action === 'delete') {
-      if (!dto.eventId) throw new ForbiddenException('缺少事件 ID');
-      return this.execute(user, account, feature, dto.action, dto, (token) =>
-        this.esi.delete(`/characters/${id}/calendar/${dto.eventId}/`, token),
-      );
-    }
-    const body = {
-      date: dto.date,
-      duration: dto.duration,
-      event_name: dto.title,
-      description: dto.description,
-    };
-    if (dto.action === 'update') {
-      if (!dto.eventId) throw new ForbiddenException('缺少事件 ID');
-      return this.execute(user, account, feature, dto.action, dto, (token) =>
-        this.esi.put(`/characters/${id}/calendar/${dto.eventId}/`, body, token),
-      );
-    }
-    return this.execute(user, account, feature, dto.action, dto, (token) =>
-      this.esi.post(`/characters/${id}/calendar/`, body, token),
+    if (!dto.eventId || !dto.response) throw new ForbiddenException('缺少事件 ID 或响应结果');
+    return this.execute(user, account, 'calendar.respond', 'respond', dto, (token) =>
+      this.esi.respondCalendar(account.characterId, dto.eventId!, token, dto.response as any),
     );
   }
 
@@ -213,11 +173,6 @@ export class EsiWriteService {
   contacts(user: AuthUser, account: EveAccount, dto: ContactActionDto) {
     const path = `/characters/${account.characterId}/contacts/`;
     const feature = 'contacts.write';
-    if (dto.action === 'announcement') {
-      return this.execute(user, account, feature, dto.action, dto, (token) =>
-        this.esi.put(path, { message: dto.message ?? '' }, token),
-      );
-    }
     const body = { standing: dto.standing ?? 0, contact_ids: dto.contactIds ?? [] };
     if (dto.action === 'delete') {
       return this.execute(user, account, feature, dto.action, dto, (token) =>
@@ -226,25 +181,6 @@ export class EsiWriteService {
     }
     const method = dto.action === 'add' ? 'post' : 'put';
     return this.execute(user, account, feature, dto.action, dto, (token) => this.esi[method](path, body, token));
-  }
-
-  // ---- 书签 ----
-  bookmarks(user: AuthUser, account: EveAccount, dto: BookmarkActionDto) {
-    const id = account.characterId;
-    if (dto.action === 'delete') {
-      if (!dto.bookmarkId) throw new ForbiddenException('缺少书签 ID');
-      return this.execute(user, account, 'bookmarks.write', dto.action, dto, (token) =>
-        this.esi.delete(`/characters/${id}/bookmarks/${dto.bookmarkId}/`, token),
-      );
-    }
-    if (!dto.folderId || !dto.locationId || !dto.name) throw new ForbiddenException('缺少文件夹、位置或名称');
-    return this.execute(user, account, 'bookmarks.write', dto.action, dto, (token) =>
-      this.esi.post(`/characters/${id}/bookmarks/${dto.folderId}/`, {
-        name: dto.name,
-        location_id: dto.locationId,
-        note: dto.note ?? '',
-      }, token),
-    );
   }
 
   // ---- 配装 ----
@@ -263,57 +199,6 @@ export class EsiWriteService {
         ship_type_id: dto.shipTypeId,
         items: (dto.items ?? []).map((i) => ({ flag: i.flag, quantity: i.quantity, type_id: i.type_id })),
       }, token),
-    );
-  }
-
-  // ---- 市场挂单 ----
-  async cancelOrder(user: AuthUser, account: EveAccount, dto: CancelOrderDto) {
-    const ownerId = dto.ownerType === 'corporation' ? await this.corporationId(account) : account.characterId;
-    const path = dto.ownerType === 'corporation'
-      ? `/corporations/${ownerId}/orders/${dto.orderId}/`
-      : `/characters/${ownerId}/orders/${dto.orderId}/`;
-    return this.execute(user, account, 'orders.cancel', dto.ownerType, dto, (token) => this.esi.delete(path, token));
-  }
-
-  // ---- 合同 ----
-  contracts(user: AuthUser, account: EveAccount, dto: ContractActionDto) {
-    const path = `/characters/${account.characterId}/contracts/${dto.contractId}/${dto.action}/`;
-    return this.execute(user, account, 'contracts.respond', dto.action, dto, (token) => this.esi.post(path, {}, token));
-  }
-
-  // ---- 技能队列 ----
-  async skills(user: AuthUser, account: EveAccount, dto: SkillQueueActionDto) {
-    const id = account.characterId;
-    let result: any;
-    if (dto.action === 'remove') {
-      if (dto.queuePosition === undefined) throw new ForbiddenException('缺少队列位置');
-      result = await this.execute(user, account, 'skills.queue', dto.action, dto, (token) =>
-        this.esi.delete(`/characters/${id}/skillqueue/${dto.queuePosition}/`, token),
-      );
-    } else {
-      if (!dto.skillId || !dto.level) throw new ForbiddenException('缺少技能 ID 或等级');
-      const body: Record<string, number> = { skill_id: dto.skillId, level: dto.level };
-      if (dto.queuePosition !== undefined) body.queue_position = dto.queuePosition;
-      result = await this.execute(user, account, 'skills.queue', dto.action, dto, (token) =>
-        this.esi.post(`/characters/${id}/skillqueue/`, body, token),
-      );
-    }
-    await this.sync.refreshCharacterQueue(id).catch(() => undefined);
-    return result;
-  }
-
-  // ---- 克隆 ----
-  clones(user: AuthUser, account: EveAccount, dto: CloneActionDto) {
-    const id = account.characterId;
-    if (dto.action === 'activate') {
-      if (!dto.cloneId) throw new ForbiddenException('缺少克隆 ID');
-      return this.execute(user, account, 'clones.manage', dto.action, dto, (token) =>
-        this.esi.post(`/characters/${id}/clone/`, { clone_id: dto.cloneId }, token),
-      );
-    }
-    if (!dto.typeId) throw new ForbiddenException('缺少克隆类型 ID');
-    return this.execute(user, account, 'clones.manage', dto.action, dto, (token) =>
-      this.esi.post(`/characters/${id}/clones/`, { type_id: dto.typeId, name: dto.name ?? '' }, token),
     );
   }
 
@@ -386,20 +271,5 @@ export class EsiWriteService {
       default:
         throw new ForbiddenException(`不支持的舰队操作：${dto.action}`);
     }
-  }
-
-  // ---- 资产移动 ----
-  async moveAsset(user: AuthUser, account: EveAccount, dto: MoveAssetDto) {
-    const ownerId = dto.ownerType === 'corporation' ? await this.corporationId(account) : account.characterId;
-    const path = dto.ownerType === 'corporation'
-      ? `/corporations/${ownerId}/assets/move/`
-      : `/characters/${ownerId}/assets/move/`;
-    return this.execute(user, account, 'assets.move', dto.ownerType, dto, (token) =>
-      this.esi.post(path, {
-        item_id: dto.itemId,
-        destination_flag: dto.destinationFlag,
-        quantity: dto.quantity ?? 1,
-      }, token),
-    );
   }
 }

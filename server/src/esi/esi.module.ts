@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { EsiService } from './esi.service';
 import { EsiSyncService } from './esi.sync.service';
@@ -18,6 +18,7 @@ import { CharacterSkill, CharacterSkillQueue, UniverseType, UniverseGroup } from
 import { StructuresModule } from '../structures/structures.module';
 import { NotifyModule } from '../notify/notify.module';
 
+@Global()
 @Module({
   imports: [
     StructuresModule,

@@ -57,19 +57,9 @@ export class UiActionDto {
 }
 
 export class ContactActionDto {
-  @IsIn(['add', 'update', 'delete', 'announcement']) action: 'add' | 'update' | 'delete' | 'announcement';
+  @IsIn(['add', 'update', 'delete']) action: 'add' | 'update' | 'delete';
   @IsOptional() @IsArray() @ArrayNotEmpty() @IsInt({ each: true }) contactIds?: number[];
   @IsOptional() @IsNumber() @Min(-10) @Max(10) standing?: number;
-  @IsOptional() @IsString() @MaxLength(1000) message?: string;
-}
-
-export class BookmarkActionDto {
-  @IsIn(['create', 'delete']) action: 'create' | 'delete';
-  @IsOptional() @IsInt() folderId?: number;
-  @IsOptional() @IsInt() bookmarkId?: number;
-  @IsOptional() @IsString() @MaxLength(255) name?: string;
-  @IsOptional() @IsInt() locationId?: number;
-  @IsOptional() @IsString() @MaxLength(1000) note?: string;
 }
 
 class FittingItemDto {
@@ -86,30 +76,6 @@ export class FittingActionDto {
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => FittingItemDto) items?: FittingItemDto[];
 }
 
-export class CancelOrderDto {
-  @IsInt() orderId: number;
-  @IsIn(['character', 'corporation']) ownerType: 'character' | 'corporation';
-}
-
-export class ContractActionDto {
-  @IsIn(['accept', 'decline']) action: 'accept' | 'decline';
-  @IsInt() contractId: number;
-}
-
-export class SkillQueueActionDto {
-  @IsIn(['add', 'remove']) action: 'add' | 'remove';
-  @IsOptional() @IsInt() skillId?: number;
-  @IsOptional() @IsInt() @Min(1) @Max(5) level?: number;
-  @IsOptional() @IsInt() @Min(0) queuePosition?: number;
-}
-
-export class CloneActionDto {
-  @IsIn(['buy', 'activate']) action: 'buy' | 'activate';
-  @IsOptional() @IsInt() typeId?: number;
-  @IsOptional() @IsString() @MaxLength(255) name?: string;
-  @IsOptional() @IsInt() cloneId?: number;
-}
-
 export class FleetActionDto {
   @IsIn([
     'create', 'disband', 'invite', 'kick', 'setRole', 'update',
@@ -124,13 +90,6 @@ export class FleetActionDto {
   @IsOptional() @IsString() @MaxLength(255) name?: string;
   @IsOptional() @IsString() @MaxLength(4000) motd?: string;
   @IsOptional() @IsBoolean() isFreeMove?: boolean;
-}
-
-export class MoveAssetDto {
-  @IsInt() itemId: number;
-  @IsInt() destinationFlag: number;
-  @IsOptional() @IsInt() @Min(1) quantity?: number;
-  @IsIn(['character', 'corporation']) ownerType: 'character' | 'corporation';
 }
 
 export class ToggleFlagDto {
