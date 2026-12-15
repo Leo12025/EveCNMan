@@ -193,11 +193,13 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { orgApi, esiApi } from '../api';
 import { useUserStore } from '../stores/user';
 
 const store = useUserStore();
+const route = useRoute();
 const viewMode = ref<'tree' | 'table'>('tree');
 const search = ref('');
 const tree = ref<any[]>([]);
@@ -206,7 +208,12 @@ const myOrgs = ref<any[]>([]);
 const createVisible = ref(false);
 const form = ref({ type: 'corporation', id: '', name: '', ticker: '', allianceId: '', taxRate: 0.1 });
 
-onMounted(loadAll);
+onMounted(async () => {
+  // 全局搜索跳转：?q= 预填组织搜索框并切到列表视图
+  const q = route.query.q;
+  if (typeof q === 'string' && q) { search.value = q; viewMode.value = 'table'; }
+  await loadAll();
+});
 
 async function loadAll() {
   const list = [loadTree(), loadOrgs()];

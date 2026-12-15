@@ -177,6 +177,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { FullScreen, Refresh } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { universeApi } from '../api';
@@ -185,6 +186,7 @@ import StarMap2D from '../components/StarMap2D.vue';
 import StarMap3D from '../components/StarMap3D.vue';
 import DetailPanel from '../components/MapDetailPanel.vue';
 
+const route = useRoute();
 const root = ref<HTMLElement | null>(null);
 const view = ref<'tree' | 'force' | 'plane' | '3d'>('tree');
 const detailCollapsed = ref(false);
@@ -237,8 +239,24 @@ const graphConstellations = computed(() => {
   return regions.flatMap((r) => r.children.map((c: any) => ({ id: c.id, name: c.name })));
 });
 
-onMounted(() => {
-  loadAll();
+onMounted(async () => {
+  await loadAll();
+  // 全局搜索跳转定位：?systemId / ?constellationId / ?regionId
+  const q = route.query;
+  const systemId = Number(q.systemId);
+  const constellationId = Number(q.constellationId);
+  const regionId = Number(q.regionId);
+  if (systemId) {
+    view.value = 'force';
+    await nextTick();
+    await onSearchSelect({ entityId: systemId, name: '' });
+  } else if (constellationId || regionId) {
+    view.value = 'force';
+    if (regionId) graphRegionId.value = regionId;
+    if (constellationId) graphConstellationId.value = constellationId;
+    await nextTick();
+    await loadGraph();
+  }
   document.addEventListener('fullscreenchange', onFullscreenChange);
 });
 onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscreenChange));

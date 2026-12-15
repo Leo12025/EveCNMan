@@ -42,6 +42,11 @@
       <header class="header">
         <div class="header-title">{{ route.meta.title || 'eveMan' }}</div>
         <div class="header-right">
+          <button class="gs-trigger" type="button" @click="searchVisible = true">
+            <el-icon><Search /></el-icon>
+            <span>搜索</span>
+            <kbd>Ctrl K</kbd>
+          </button>
           <el-tag v-if="store.user?.kind === 'eve'" size="small" type="warning" effect="plain">角色身份</el-tag>
           <el-tag v-else-if="!store.isOfficer" size="small" type="info">只读</el-tag>
           <el-tag v-else size="small" type="success">{{ roleLabel }}</el-tag>
@@ -67,6 +72,8 @@
         </div>
       </main>
     </div>
+
+    <GlobalSearch v-model="searchVisible" />
 
     <el-dialog v-model="switchVisible" title="升级为平台账号" width="520px">
       <p class="switch-tip">
@@ -104,6 +111,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import GlobalSearch from '../components/GlobalSearch.vue';
 import {
   ArrowDown,
   Aim,
@@ -264,6 +272,7 @@ const roleLabel = computed(() => {
 });
 const isEveSession = computed(() => store.user?.kind === 'eve');
 const switchVisible = ref(false);
+const searchVisible = ref(false);
 const platformUsername = ref('');
 const platformPassword = ref('');
 const switching = ref(false);
@@ -517,6 +526,22 @@ function onCommand(cmd: string) {
   align-items: center;
   gap: 12px;
 }
+.gs-trigger {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid #243352;
+  border-radius: 8px;
+  background: #0f1730;
+  color: #9aa8c8;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all .15s;
+}
+.gs-trigger:hover { border-color: #5eead4; color: #5eead4; }
+.gs-trigger kbd { font-size: 10px; color: #5b6780; border: 1px solid #243352; border-radius: 4px; padding: 1px 4px; font-family: inherit; }
 .user-chip {
   display: flex;
   align-items: center;
