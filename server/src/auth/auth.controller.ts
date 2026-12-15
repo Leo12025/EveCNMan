@@ -18,25 +18,57 @@ import {
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
+  private async buildAuthorization(
+    scope: string,
+    scopesParam: string | undefined,
+    modeParam: 'personal' | 'corp' | 'both' | undefined,
+    actorUserId?: number,
+  ) {
+    const kind: 'personal' | 'corp' = modeParam === 'both' || modeParam === 'corp' ? 'corp' : scope === 'corp' ? 'corp' : 'personal';
+    const scopes = scopesParam
+      ? scopesParam.split(',').map((s) => s.trim()).filter(Boolean)
+      : undefined;
+    const { url, state, kind: tokenKind, mode } = await this.auth.buildAuthorizeUrl(kind, scopes, modeParam, actorUserId);
+    const hint =
+      mode === 'both'
+        ? '本次为全量授权：同时写入军团 Token 与个人 Token，完成后复制地址栏完整 URL 粘贴到输入框。'
+        : mode === 'corp'
+          ? '本次仅写入军团 Token；授权完成后复制地址栏完整 URL 粘贴到输入框。'
+          : '本次仅写入个人 Token；授权完成后复制地址栏完整 URL 粘贴到输入框。';
+    return {
+      url,
+      state,
+      hint,
+      scope: kind,
+      tokenKind,
+      mode,
+      scopeCount: scopes?.length ?? this.auth.personalScopes.length,
+    };
+  }
+
   /**
-   * 获取 SSO 授权地址（前端新窗口打开）。
+   * 获取 SSO 授权地址（未登录登录页使用）。
    * scope=personal 个人授权（默认，登录/绑定角色）；scope=corp 军团授权（个人 scope + 军团管理 scope）
    */
   @Get('authorize-url')
   async authorizeUrl(
     @Query('scope') scope = 'personal',
     @Query('scopes') scopesParam?: string,
+    @Query('mode') modeParam?: 'personal' | 'corp' | 'both',
   ) {
-    const kind: 'personal' | 'corp' = scope === 'corp' ? 'corp' : 'personal';
-    const scopes = scopesParam
-      ? scopesParam.split(',').map((s) => s.trim()).filter(Boolean)
-      : undefined;
-    const { url, state } = await this.auth.buildAuthorizeUrl(kind, scopes);
-    const hint =
-      kind === 'corp'
-        ? '授权完成后浏览器会跳转到 oauth2-redirect 页面，请复制地址栏完整 URL 粘贴到输入框完成「军团授权」（同一角色将升级为军团管理授权）。'
-        : '授权完成后浏览器会跳转到 oauth2-redirect 页面，请复制地址栏完整 URL 粘贴到「绑定角色」输入框（个人授权）。';
-    return { url, state, hint, scope: kind, scopeCount: scopes?.length ?? this.auth.personalScopes.length };
+    return this.buildAuthorization(scope, scopesParam, modeParam);
+  }
+
+  /** 已登录用户在设置页发起授权：state 绑定当前平台身份，回调后保持原会话 */
+  @UseGuards(JwtAuthGuard)
+  @Get('bind-authorize-url')
+  async bindAuthorizeUrl(
+    @CurrentUser() user: AuthUser,
+    @Query('scope') scope = 'personal',
+    @Query('scopes') scopesParam?: string,
+    @Query('mode') modeParam?: 'personal' | 'corp' | 'both',
+  ) {
+    return this.buildAuthorization(scope, scopesParam, modeParam, user.sub);
   }
 
   /** scope 注册表 / 默认模板 / 分类说明（前端权限勾选界面） */
@@ -52,10 +84,15 @@ export class AuthController {
     const front = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
     if (!code) return { url: `${front}/#/login?error=missing_code` };
     try {
-      this.auth.verifySsoState(state);
+      const { mode, scopes, actorUserId } = this.auth.verifySsoState(state);
       const tokens = await this.auth.exchangeCode(code);
       const verify = await this.auth.verifyCharacter(tokens.accessToken);
-      const token = await this.auth.loginWithCharacter(verify, tokens);
+      if (actorUserId) {
+        // 已登录用户的重新授权：只更新其名下角色与 token，保持原平台会话不变
+        await this.auth.bindVerifiedCharacter(actorUserId, verify, tokens, mode, scopes);
+        return { url: `${front}/#/settings?auth=done` };
+      }
+      const token = await this.auth.loginWithCharacter(verify, tokens, undefined, mode, scopes);
       // token 放在 hash 中，避免进入服务端访问日志与 Referer
       return { url: `${front}/#/callback?token=${token}&name=${encodeURIComponent(verify.CharacterName)}` };
     } catch {
@@ -87,8 +124,8 @@ export class AuthController {
   /** 手动刷新角色 token */
   @UseGuards(JwtAuthGuard)
   @Post('accounts/:id/refresh')
-  refresh(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.auth.refreshAccountTokenById(user.sub, Number(id));
+  refresh(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body?: { kind?: 'personal' | 'corp' }) {
+    return this.auth.refreshAccountTokenById(user.sub, Number(id), body?.kind);
   }
 
   /** 公开注册平台账号：注册后即为平台登录主体，默认 member */

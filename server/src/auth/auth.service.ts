@@ -1,26 +1,40 @@
 import { BadRequestException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { User } from '../common/entities/user.entity';
 import { EveAccount } from '../common/entities/eve-account.entity';
+import { EveAccountToken, type EveTokenKind } from '../common/entities/eve-account-token.entity';
 import { EsiService, type TokenPair, type VerifyInfo, type AuthScope } from '../esi/esi.service';
 import { EsiSyncService } from '../esi/esi.sync.service';
+import { CorpAccessService } from '../access/corp-access.service';
 import { hashPassword, verifyPassword } from './password.util';
 import { isReservedUsername, normalizeUsername, platformUsernameForCharacter, roleForSession } from './account.util';
 import { randomBytes } from 'crypto';
 
+/** 授权模板对应的 token 写入目标：全量会同时写 corp 与 personal */
+export type EveTokenWriteMode = 'personal' | 'corp' | 'both';
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
-  /** SSO state 短时存储：10 分钟有效，进程重启即失效 */
-  private readonly ssoStates = new Map<string, number>();
+  /** SSO state 短时存储：10 分钟有效，进程重启即失效；同时记录本次授权归属的 token 类型 */
+  private readonly ssoStates = new Map<string, {
+    exp: number;
+    kind: EveTokenKind;
+    mode: EveTokenWriteMode;
+    scopes: string[];
+    /** 已登录用户发起的重新授权：回调应绑定回该平台身份，不签发新的 SSO 会话 */
+    actorUserId?: number;
+  }>();
   constructor(
     private readonly esi: EsiService,
     private readonly jwt: JwtService,
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(EveAccount) private readonly accounts: Repository<EveAccount>,
+    @InjectRepository(EveAccountToken) private readonly tokens: Repository<EveAccountToken>,
     private readonly sync: EsiSyncService,
+    private readonly access: CorpAccessService,
   ) {}
 
   get clientId(): string {
@@ -55,23 +69,49 @@ export class AuthService {
     return !process.env.EVE_SSO_CLIENT_ID;
   }
 
-  /** 生成带一次性 state 的 SSO 授权地址（state 10 分钟有效；scopes 为自定义勾选清单） */
-  async buildAuthorizeUrl(kind: AuthScope = 'personal', scopes?: string[]) {
+  /** 未显式指定模板时，按 scope 推断写入目标（兼容旧调用） */
+  private resolveWriteMode(kind: AuthScope = 'personal', scopes?: string[]): EveTokenWriteMode {
+    if (!scopes?.length) return kind === 'corp' ? 'corp' : 'personal';
+    const corpIds = new Set(this.esi.scopeCatalog().corpScopes);
+    return scopes.some((s) => corpIds.has(s)) ? 'both' : 'personal';
+  }
+
+  /** 生成带一次性 state 的 SSO 授权地址（state 中绑定模板指定的 token 写入目标） */
+  async buildAuthorizeUrl(
+    kind: AuthScope = 'personal',
+    scopes?: string[],
+    mode?: EveTokenWriteMode,
+    actorUserId?: number,
+  ) {
     const state = randomBytes(16).toString('hex');
     const now = Date.now();
-    for (const [key, exp] of this.ssoStates) if (exp < now) this.ssoStates.delete(key);
-    this.ssoStates.set(state, now + 10 * 60_000);
+    for (const [key, meta] of this.ssoStates) if (meta.exp < now) this.ssoStates.delete(key);
+    const writeMode = mode || this.resolveWriteMode(kind, scopes);
+    const tokenKind: EveTokenKind = writeMode === 'personal' ? 'personal' : 'corp';
+    this.ssoStates.set(state, {
+      exp: now + 10 * 60_000,
+      kind: tokenKind,
+      mode: writeMode,
+      scopes: scopes || [],
+      actorUserId,
+    });
     const url = scopes?.length
       ? await this.esi.buildAuthorizeUrlWithScopes(state, scopes)
       : await this.esi.buildAuthorizeUrl(state, kind);
-    return { url, state };
+    return { url, state, kind: tokenKind, mode: writeMode };
   }
 
-  /** 校验 SSO 回调 state，防止登录 CSRF */
-  verifySsoState(state?: string) {
+  /** 校验 SSO 回调 state，防止登录 CSRF；返回该 state 对应的 token 写入目标 */
+  verifySsoState(state?: string): {
+    kind: EveTokenKind;
+    mode: EveTokenWriteMode;
+    scopes: string[];
+    actorUserId?: number;
+  } {
     if (!state) throw new BadRequestException('授权回调缺少 state，请重新打开授权页面');
-    const exp = this.ssoStates.get(state);
-    if (!exp || exp < Date.now()) throw new BadRequestException('授权 state 已失效，请重新打开授权页面');
+    const meta = this.ssoStates.get(state);
+    if (!meta || meta.exp < Date.now()) throw new BadRequestException('授权 state 已失效，请重新打开授权页面');
+    return { kind: meta.kind, mode: meta.mode, scopes: meta.scopes, actorUserId: meta.actorUserId };
   }
 
   /** scope 注册表 / 模板 / 分类（前端权限勾选界面） */
@@ -94,8 +134,14 @@ export class AuthService {
     return `https://images.evepc.163.com/Character/${characterId}_128.jpg`;
   }
 
-  /** 解析 oauth2-redirect 回调 URL 中的 code，并校验 state */
-  async extractCodeFromUrl(rawUrl: string): Promise<string> {
+  /** 解析 oauth2-redirect 回调 URL 中的 code，并校验 state；同时取回授权归属的 token 类型 */
+  async extractCodeFromUrl(rawUrl: string): Promise<{
+    code: string;
+    kind: EveTokenKind;
+    mode: EveTokenWriteMode;
+    scopes: string[];
+    actorUserId?: number;
+  }> {
     let u: URL;
     try {
       u = new URL(rawUrl.trim());
@@ -104,8 +150,16 @@ export class AuthService {
     }
     const code = u.searchParams.get('code');
     if (!code) throw new BadRequestException('未能在地址中找到 code 参数，请确认粘贴的是授权完成后浏览器地址栏的完整 URL');
-    this.verifySsoState(u.searchParams.get('state') || undefined);
-    return code;
+    const { kind, mode, scopes, actorUserId } = this.verifySsoState(u.searchParams.get('state') || undefined);
+    return { code, kind, mode, scopes, actorUserId };
+  }
+
+  /** scope 字段兼容空格/逗号分隔及数组，避免 SSO 返回格式差异导致漏写 token */
+  private normalizeScopes(scopes: string | string[] | null | undefined): string[] {
+    const parts = Array.isArray(scopes)
+      ? scopes.flatMap((s) => String(s || '').split(/[\s,]+/))
+      : String(scopes || '').split(/[\s,]+/);
+    return [...new Set(parts.map((s) => s.trim()).filter(Boolean))];
   }
 
   /**
@@ -136,9 +190,28 @@ export class AuthService {
     return user;
   }
 
-  /** 把 EveAccount 序列化为前端视图（含平台绑定信息，供判断是否可切换平台） */
-  private toAccountView(a: EveAccount) {
+  /** 把 EveAccount 序列化为前端视图（含 personal/corp 独立 token 状态） */
+  private toAccountView(a: EveAccount, tokenRows: EveAccountToken[] = []) {
     const now = Date.now();
+    const fallback = tokenRows.length ? null : this.esi.classifyScopes(a.scopes);
+    const view = (kind: EveTokenKind) => {
+      const row = tokenRows.find((t) => t.kind === kind && t.status === 'active');
+      if (!row && fallback) {
+        return {
+          authorized: fallback[kind],
+          scopes: a.scopes || '',
+          expiresAt: a.tokenExpiresAt ?? null,
+          expired: !a.tokenExpiresAt || a.tokenExpiresAt.getTime() < now,
+        };
+      }
+      const expiresAt = row?.tokenExpiresAt ?? null;
+      return {
+        authorized: Boolean(row),
+        scopes: row?.scopes || '',
+        expiresAt,
+        expired: Boolean(row && (!expiresAt || new Date(expiresAt).getTime() < now)),
+      };
+    };
     return {
       id: a.id,
       characterId: a.characterId,
@@ -150,7 +223,8 @@ export class AuthService {
       avatarUrl: a.avatarUrl,
       scopes: a.scopes || '',
       isMain: a.isMain,
-      auth: this.esi.classifyScopes(a.scopes),
+      auth: fallback || { personal: view('personal').authorized, corp: view('corp').authorized },
+      tokens: { personal: view('personal'), corp: view('corp') },
       tokenExpired: !a.tokenExpiresAt || a.tokenExpiresAt.getTime() < now,
       lastSyncedAt: a.lastSyncedAt,
       createdAt: a.createdAt,
@@ -169,9 +243,96 @@ export class AuthService {
     return identity;
   }
 
-  /** 角色授权资料与 token 写入/合并（不改变 user / platformUser 归属） */
-  private async fillAccountTokens(account: EveAccount, verify: VerifyInfo, tokens: TokenPair): Promise<EveAccount> {
+  /** 写入一条指定类型的 token 记录 */
+  private async upsertToken(account: EveAccount, tokens: TokenPair, kind: EveTokenKind): Promise<void> {
+    const data = {
+      scopes: tokens.scopes || null,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      tokenExpiresAt: new Date(Date.now() + tokens.expiresIn * 1000),
+      status: 'active' as const,
+    };
+    let row = await this.tokens.findOne({ where: { accountId: account.id, kind } });
+    row = row
+      ? this.tokens.merge(row, data)
+      : this.tokens.create({ accountId: account.id, kind, ...data });
+    await this.tokens.save(row);
+  }
+
+  /**
+   * 按模板指定的目标写入：personal 只写个人，corp 只写军团，both 同时写两条。
+   * 以发起授权时保存的 scopes 为准：全量模板即使 SSO 返回的 scope 字段格式不同，也必须写入个人 token。
+   */
+  private async writeTokensByMode(
+    account: EveAccount,
+    tokens: TokenPair,
+    mode: EveTokenWriteMode,
+    requestedScopes: string[] = [],
+  ): Promise<void> {
+    const requested = this.normalizeScopes(requestedScopes);
+    const granted = this.normalizeScopes(tokens.scopes);
+    const effective = requested.length ? requested : granted;
+    const scopedTokens: TokenPair = { ...tokens, scopes: effective.join(' ') };
+
+    if (mode === 'personal') {
+      await this.upsertToken(account, scopedTokens, 'personal');
+      return;
+    }
+    await this.upsertToken(account, scopedTokens, 'corp');
+    if (mode === 'both') {
+      const personalSet = new Set(this.esi.scopeCatalog().personalScopes);
+      const personalScopes = effective.filter((s) => personalSet.has(s));
+      await this.upsertToken(account, { ...tokens, scopes: personalScopes.join(' ') }, 'personal');
+    }
+  }
+
+  /**
+   * EveAccount 旧字段保留为兼容镜像：scopes 取各类 token 并集，
+   * 访问 token 优先选未过期的 corp token，保证现有 ESI 同步逻辑不受影响。
+   */
+  private async mirrorTokens(account: EveAccount): Promise<EveAccount> {
+    const rows = await this.tokens.find({ where: { accountId: account.id } });
+    const scopes = new Set<string>();
+    for (const row of rows) {
+      if (row.status !== 'active') continue;
+      for (const s of (row.scopes || '').split(/\s+/).filter(Boolean)) scopes.add(s);
+    }
+    const now = Date.now();
+    const valid = rows
+      .filter((r) => r.status === 'active' && r.accessToken)
+      .sort((a, b) => {
+        const av = a.tokenExpiresAt ? new Date(a.tokenExpiresAt).getTime() : 0;
+        const bv = b.tokenExpiresAt ? new Date(b.tokenExpiresAt).getTime() : 0;
+        const aok = av > now ? 1 : 0;
+        const bok = bv > now ? 1 : 0;
+        if (aok !== bok) return bok - aok;
+        if (a.kind !== b.kind) return a.kind === 'corp' ? -1 : 1;
+        return bv - av;
+      });
+    const preferred = valid[0];
     return this.accounts.save(
+      this.accounts.merge(account, {
+        scopes: scopes.size ? [...scopes].join(' ') : account.scopes,
+        ...(preferred
+          ? {
+              accessToken: preferred.accessToken,
+              refreshToken: preferred.refreshToken,
+              tokenExpiresAt: preferred.tokenExpiresAt,
+            }
+          : {}),
+      }),
+    );
+  }
+
+  /** 角色授权资料与 token 写入/合并（不改变 user / platformUser 归属） */
+  private async fillAccountTokens(
+    account: EveAccount,
+    verify: VerifyInfo,
+    tokens: TokenPair,
+    mode: EveTokenWriteMode,
+    requestedScopes: string[] = [],
+  ): Promise<EveAccount> {
+    const updated = await this.accounts.save(
       this.accounts.merge(account, {
         characterName: verify.CharacterName,
         corporationId: verify.CorporationID ?? null,
@@ -179,18 +340,23 @@ export class AuthService {
         allianceId: verify.AllianceID ?? null,
         allianceName: verify.AllianceName ?? null,
         avatarUrl: await this.fetchAvatar(verify.CharacterID),
-        scopes: tokens.scopes || verify.Scopes || null,
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
-        tokenExpiresAt: new Date(Date.now() + tokens.expiresIn * 1000),
         lastSyncedAt: null,
       }),
     );
+    await this.writeTokensByMode(updated, tokens, mode, requestedScopes);
+    return this.mirrorTokens(updated);
   }
 
   /** 新建角色的账号（user 恒为独立身份，platformUser 为其归属的平台账号，可为 null） */
-  private async createAccount(verify: VerifyInfo, tokens: TokenPair, user: User, platformUser: User | null): Promise<EveAccount> {
-    return this.accounts.save(
+  private async createAccount(
+    verify: VerifyInfo,
+    tokens: TokenPair,
+    user: User,
+    platformUser: User | null,
+    mode: EveTokenWriteMode,
+    requestedScopes: string[] = [],
+  ): Promise<EveAccount> {
+    const account = await this.accounts.save(
       this.accounts.create({
         user,
         platformUser,
@@ -201,24 +367,37 @@ export class AuthService {
         allianceId: verify.AllianceID ?? null,
         allianceName: verify.AllianceName ?? null,
         avatarUrl: await this.fetchAvatar(verify.CharacterID),
-        scopes: tokens.scopes || verify.Scopes || null,
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
-        tokenExpiresAt: new Date(Date.now() + tokens.expiresIn * 1000),
         lastSyncedAt: null,
         isMain: !platformUser,
       }),
     );
+    await this.writeTokensByMode(account, tokens, mode, requestedScopes);
+    return this.mirrorTokens(account);
   }
 
   /** 登录/绑定成功后自动带出角色所属军团/联盟组织（异步，不影响响应） */
-  private fireEnsureAccountOrgs(account: EveAccount) {
+  private fireEnsureAccountOrgs(account: EveAccount, userIds: number[] = []) {
     this.sync
       .ensureAccountOrgs(account)
       .then((r) => {
         if (r.created) this.logger.log(`角色 ${account.characterName} 自动创建 ${r.created} 个组织（军团/联盟）`);
       })
       .catch((e) => this.logger.warn(`角色 ${account.characterName} 自动带出军团失败: ${e?.message}`));
+    if (this.esi.hasCorpAuth(account.scopes) && account.corporationId) {
+      for (const uid of new Set(userIds)) {
+        void this.verifyCorpGrantsQuietly(uid, account);
+      }
+    }
+  }
+
+  /** ESI 军团授权验证失败不应阻断登录，但必须留痕 */
+  private async verifyCorpGrantsQuietly(userId: number, account: EveAccount): Promise<void> {
+    try {
+      const grant = await this.access.verifyAndGrant(userId, account, { orgId: account.corporationId ?? undefined });
+      this.logger.log(`用户 ${userId} 军团 ${grant.orgId} 授权验证通过（${grant.level}）`);
+    } catch (e: any) {
+      this.logger.warn(`用户 ${userId} 军团授权验证失败：${e?.message || e}`);
+    }
   }
 
   /**
@@ -232,6 +411,8 @@ export class AuthService {
     verify: VerifyInfo,
     tokens: TokenPair,
     credentials?: { username: string; password: string },
+    mode: EveTokenWriteMode = 'personal',
+    requestedScopes: string[] = [],
   ) {
     let account = await this.accounts.findOne({
       where: { characterId: verify.CharacterID },
@@ -272,15 +453,15 @@ export class AuthService {
     if (!platformOwner.isActive) throw new UnauthorizedException('平台账号已停用，请联系管理员');
 
     if (account) {
-      account = await this.fillAccountTokens(account, verify, tokens);
+      account = await this.fillAccountTokens(account, verify, tokens, mode, requestedScopes);
       if (account.user?.id !== identity.id || account.platformUser?.id !== platformOwner.id) {
         account = await this.accounts.save(this.accounts.merge(account, { user: identity, platformUser: platformOwner }));
       }
     } else {
-      account = await this.createAccount(verify, tokens, identity, platformOwner);
+      account = await this.createAccount(verify, tokens, identity, platformOwner, mode, requestedScopes);
     }
 
-    this.fireEnsureAccountOrgs(account);
+    this.fireEnsureAccountOrgs(account, [identity.id, platformOwner.id]);
     // 未提供平台密码时只签角色身份会话；验密通过才签平台账号会话
     return this.sign(credentials ? platformOwner : identity);
   }
@@ -304,10 +485,26 @@ export class AuthService {
 
   async bindCharacterToUser(userId: number, rawUrl: string) {
     if (!this.esi.enabled) throw new BadRequestException('未配置 EVE_SSO_CLIENT_ID，无法绑定角色');
-    const code = await this.extractCodeFromUrl(rawUrl);
+    const { code, mode, scopes, actorUserId } = await this.extractCodeFromUrl(rawUrl);
+    if (actorUserId && actorUserId !== userId) {
+      throw new BadRequestException('该授权链接属于其他登录用户，请用原账号提交');
+    }
     const tokens = await this.esi.exchangeCode(code);
     const verify = await this.esi.verify(tokens.accessToken);
+    return this.bindVerifiedCharacter(userId, verify, tokens, mode, scopes);
+  }
 
+  /**
+   * 用已兑换的 token 完成「当前登录用户视角」绑定/重新授权。
+   * 直接 SSO 回调复用本方法，避免重复兑换一次性 code，也不会签发新的 SSO 身份会话。
+   */
+  async bindVerifiedCharacter(
+    userId: number,
+    verify: VerifyInfo,
+    tokens: TokenPair,
+    mode: EveTokenWriteMode,
+    requestedScopes: string[] = [],
+  ) {
     const actor = await this.users.findOne({ where: { id: userId } });
     if (!actor) throw new UnauthorizedException('用户不存在');
 
@@ -323,7 +520,7 @@ export class AuthService {
 
       if (isMyIdentity || boundToMe) {
         // 重新授权 / 升级 scope（个人→军团）：更新 token，归属不变
-        account = await this.fillAccountTokens(account, verify, tokens);
+        account = await this.fillAccountTokens(account, verify, tokens, mode, requestedScopes);
         if (account.user?.kind === 'platform') {
           // 旧模型直接归属的角色账号：归位独立身份，平台归属记回 platformUser
           const roleIdentity = await this.ensureIdentityUser(verify.CharacterID);
@@ -335,7 +532,7 @@ export class AuthService {
         throw new BadRequestException(`角色「${verify.CharacterName}」已绑定到其他平台账号，请先由对应账号解绑`);
       } else if (actor.kind === 'platform') {
         // 平台账号把已存在的独立角色纳入名下（聚合并集）
-        account = await this.fillAccountTokens(account, verify, tokens);
+        account = await this.fillAccountTokens(account, verify, tokens, mode, requestedScopes);
         account = await this.accounts.save(this.accounts.merge(account, { platformUser: actor }));
       } else {
         throw new BadRequestException('当前为 EVE 角色身份，只能管理自身角色；如需把多个角色聚合到一个账号，请使用平台账号登录');
@@ -345,10 +542,10 @@ export class AuthService {
         throw new BadRequestException('当前为 EVE 角色身份，只能管理自身角色；如需把多个角色聚合到一个账号，请使用平台账号登录');
       }
       const identity = await this.ensureIdentityUser(verify.CharacterID);
-      account = await this.createAccount(verify, tokens, identity, actor);
+      account = await this.createAccount(verify, tokens, identity, actor, mode, requestedScopes);
     }
 
-    this.fireEnsureAccountOrgs(account);
+    this.fireEnsureAccountOrgs(account, [actor.id]);
     return this.me(userId);
   }
 
@@ -364,7 +561,10 @@ export class AuthService {
     if (Boolean(credentials?.username) !== Boolean(credentials?.password)) {
       throw new BadRequestException('关联已有平台账号需同时提供用户名和密码');
     }
-    const code = await this.extractCodeFromUrl(rawUrl);
+    const { code, mode, scopes, actorUserId } = await this.extractCodeFromUrl(rawUrl);
+    if (actorUserId) {
+      throw new BadRequestException('该授权用于已登录用户重新授权，请返回设置页完成');
+    }
     const tokens = await this.esi.exchangeCode(code);
     const verify = await this.esi.verify(tokens.accessToken);
     const token = await this.loginWithCharacter(
@@ -373,6 +573,8 @@ export class AuthService {
       credentials?.username && credentials?.password
         ? { username: credentials.username, password: credentials.password }
         : undefined,
+      mode,
+      scopes,
     );
     const payload = this.jwt.decode(token) as { sub: number };
     return { token, user: await this.me(payload.sub) };
@@ -400,24 +602,49 @@ export class AuthService {
     return { ok: true };
   }
 
-  /** 手动刷新某角色的 token */
-  async refreshAccountTokenById(userId: number, accountId: number) {
-    const account = await this.accounts.findOne({ where: { id: accountId }, relations: ['user', 'platformUser'] });
-    if (!account || !this.canOperateAccount(account, userId)) throw new BadRequestException('账号不存在或无权操作');
-    if (!account.refreshToken) throw new BadRequestException('该账号无 refresh_token，需重新授权');
-    const refreshed = await this.esi.refreshAccessToken(account.refreshToken);
-    account.accessToken = refreshed.accessToken;
-    if (refreshed.refreshToken) account.refreshToken = refreshed.refreshToken;
-    account.tokenExpiresAt = new Date(Date.now() + refreshed.expiresIn * 1000);
-    if (refreshed.scopes) account.scopes = refreshed.scopes;
-    await this.accounts.save(account);
-    return { ok: true, expiresAt: account.tokenExpiresAt };
+  private async refreshTokenRow(row: EveAccountToken): Promise<void> {
+    if (!row.refreshToken) throw new BadRequestException('该授权无 refresh_token，需重新授权');
+    const refreshed = await this.esi.refreshAccessToken(row.refreshToken);
+    row.accessToken = refreshed.accessToken;
+    if (refreshed.refreshToken) row.refreshToken = refreshed.refreshToken;
+    row.tokenExpiresAt = new Date(Date.now() + refreshed.expiresIn * 1000);
+    if (refreshed.scopes) row.scopes = refreshed.scopes;
+    row.status = 'active';
+    await this.tokens.save(row);
   }
 
-  /** 当前用户角色列表（含 token 状态）：平台账号为名下聚合角色的并集 */
+  /** 手动刷新某角色的 token：可指定 personal/corp，未指定时刷新全部 */
+  async refreshAccountTokenById(userId: number, accountId: number, kind?: EveTokenKind) {
+    const account = await this.accounts.findOne({ where: { id: accountId }, relations: ['user', 'platformUser'] });
+    if (!account || !this.canOperateAccount(account, userId)) throw new BadRequestException('账号不存在或无权操作');
+    const rows = await this.tokens.find({ where: { accountId } });
+    if (!rows.length) {
+      // 旧数据兼容：尚无独立 token 记录时沿用 EveAccount 镜像
+      if (!account.refreshToken) throw new BadRequestException('该账号无 refresh_token，需重新授权');
+      const refreshed = await this.esi.refreshAccessToken(account.refreshToken);
+      account.accessToken = refreshed.accessToken;
+      if (refreshed.refreshToken) account.refreshToken = refreshed.refreshToken;
+      account.tokenExpiresAt = new Date(Date.now() + refreshed.expiresIn * 1000);
+      if (refreshed.scopes) account.scopes = refreshed.scopes;
+      await this.accounts.save(account);
+      return { ok: true, expiresAt: account.tokenExpiresAt };
+    }
+    const targets = kind ? rows.filter((r) => r.kind === kind) : rows;
+    if (!targets.length) throw new BadRequestException(`该角色未持有 ${kind} 授权`);
+    for (const row of targets) await this.refreshTokenRow(row);
+    const mirrored = await this.mirrorTokens(account);
+    return { ok: true, expiresAt: mirrored.tokenExpiresAt };
+  }
+
+  /** 当前用户角色列表（含 personal/corp 双 token 状态）：平台账号为名下聚合角色的并集 */
   async accountsOf(userId: number) {
     const accounts = await this.scopeAccounts(userId);
-    return accounts.map((a) => this.toAccountView(a));
+    if (!accounts.length) return [];
+    const tokens = await this.tokens.find({ where: { accountId: In(accounts.map((a) => a.id)) } });
+    return accounts.map((a) => this.toAccountView(
+      a,
+      tokens.filter((t) => t.accountId === a.id),
+    ));
   }
 
   /** 当前身份可见的 EVE 角色 ID：平台账号=名下角色并集，EVE 角色身份=自身 */
@@ -591,9 +818,13 @@ export class AuthService {
     const user = await this.users.findOne({ where: { id: userId } });
     if (!user) throw new UnauthorizedException('用户不存在');
     const accounts = await this.scopeAccounts(userId);
+    const tokenRows = accounts.length
+      ? await this.tokens.find({ where: { accountId: In(accounts.map((a) => a.id)) } })
+      : [];
     return {
       ...user,
-      eveAccounts: accounts.map((a) => this.toAccountView(a)),
+      eveAccounts: accounts.map((a) => this.toAccountView(a, tokenRows.filter((t) => t.accountId === a.id))),
+      corpGrants: await this.access.grantsOf(userId),
     };
   }
 }
