@@ -42,6 +42,16 @@ export const EXTRA_DOMAINS = [
   { id: 'wallet-transaction', name: '钱包交易', desc: '角色/军团钱包交易明细', icon: '⇄' },
 ] as const;
 
+/** 主权战事事件类型中文标签；未收录类型回退为原始 event_type。 */
+const SOVEREIGNTY_EVENT_LABELS: Record<string, string> = {
+  ihub_defense: 'IHub 防御战',
+  ihub_launch: 'IHub 启动',
+  command_node_defense: '指挥节点防御战',
+  command_node_attacker: '指挥节点进攻',
+  station_under_attack: '空间站受击',
+  sovereignty_dispute: '主权争夺',
+};
+
 @Injectable()
 export class EsiExtraService {
   constructor(
@@ -334,19 +344,31 @@ export class EsiExtraService {
       raw?.aggressor?.corporation_id, raw?.aggressor?.alliance_id,
       raw?.defender?.corporation_id, raw?.defender?.alliance_id,
     ]));
+    const sovParsed = sov
+      .map((s) => ({ s, raw: s.raw ? JSON.parse(s.raw) : null }))
+      .filter(({ raw }) => scope.unrestricted || idsIn([
+        raw?.corporation_id, raw?.alliance_id, raw?.location_id, raw?.solar_system_id,
+      ]));
     const orgIds = [...new Set(parsed.flatMap(({ raw }) => [
       raw?.aggressor?.corporation_id, raw?.aggressor?.alliance_id,
       raw?.defender?.corporation_id, raw?.defender?.alliance_id,
     ]).filter((id) => Number.isFinite(id) && id > 0))] as number[];
-    const names = orgIds.length ? await this.universe.resolve(orgIds) : {};
+    const sovIds = [...new Set(sovParsed.flatMap(({ raw }) => [
+      raw?.solar_system_id, raw?.constellation_id, raw?.defender_id,
+      raw?.corporation_id, raw?.alliance_id, raw?.location_id,
+    ]).filter((id) => Number.isFinite(id) && id > 0))] as number[];
+    const allIds = [...new Set([...orgIds, ...sovIds])];
+    const names = allIds.length ? await this.universe.resolve(allIds) : {};
     return {
       wars: parsed.map(({ w, raw }) => {
         const aggr = raw?.aggressor?.corporation_id ?? raw?.aggressor?.alliance_id;
         const def = raw?.defender?.corporation_id ?? raw?.defender?.alliance_id;
+        const aggrName = aggr ? names[aggr] || `军团 #${aggr}` : null;
+        const defName = def ? names[def] || `军团 #${def}` : null;
         return {
           ...w,
           raw,
-          title: aggr && def ? `${names[aggr] || aggr} vs ${names[def] || def}` : w.title,
+          title: aggrName && defName ? `${aggrName} vs ${defName}` : w.title,
           aggressorName: aggr ? names[aggr] || null : null,
           defenderName: def ? names[def] || null : null,
           shipsKilled: (raw?.aggressor?.ships_killed ?? 0) + (raw?.defender?.ships_killed ?? 0),
@@ -354,12 +376,31 @@ export class EsiExtraService {
           startedAt: raw?.started ?? null,
         };
       }),
-      sovereignty: sov
-        .map((s) => ({ s, raw: s.raw ? JSON.parse(s.raw) : null }))
-        .filter(({ raw }) => scope.unrestricted || idsIn([
-          raw?.corporation_id, raw?.alliance_id, raw?.location_id, raw?.solar_system_id,
-        ]))
-        .map(({ s, raw }) => ({ ...s, raw })),
+      sovereignty: sovParsed.map(({ s, raw }) => {
+        const systemId = raw?.solar_system_id;
+        const systemName = systemId ? names[systemId] || null : null;
+        const defenderId = raw?.defender_id ?? raw?.corporation_id ?? raw?.alliance_id;
+        const defenderName = defenderId ? names[defenderId] || null : null;
+        const eventType = raw?.event_type || null;
+        const eventLabel = eventType ? SOVEREIGNTY_EVENT_LABELS[eventType] || eventType : null;
+        const constellationName = raw?.constellation_id ? names[raw.constellation_id] || null : null;
+        const place = systemName
+          || (systemId ? `星系 #${systemId}` : null)
+          || (constellationName ? `${constellationName} 星座` : null);
+        return {
+          ...s,
+          raw,
+          title: [place, eventLabel].filter(Boolean).join(' · ') || s.title || '主权事件',
+          systemId,
+          systemName,
+          constellationId: raw?.constellation_id ?? null,
+          constellationName,
+          defenderId,
+          defenderName,
+          eventType,
+          eventLabel,
+        };
+      }),
     };
   }
 }

@@ -137,14 +137,16 @@
             <div class="panel">
               <div class="panel-title">EVE 战争状态</div>
               <el-table :data="coalition.wars" size="small" class="dark-table" style="width: 100%">
-                <el-table-column label="战争" min-width="200">
+                <el-table-column label="战争" min-width="220">
                   <template #default="{ row }">
-                    <span>{{ row.title }}</span>
-                    <span class="muted"> #{{ row.value }}</span>
+                    <span :title="row.title">{{ row.title }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="击杀" width="80" align="center">
+                <el-table-column label="击杀" width="70" align="center">
                   <template #default="{ row }">{{ row.shipsKilled != null ? row.shipsKilled : '—' }}</template>
+                </el-table-column>
+                <el-table-column label="摧毁 ISK" width="110" align="right">
+                  <template #default="{ row }">{{ row.iskDestroyed ? fmtNumber(row.iskDestroyed) : '—' }}</template>
                 </el-table-column>
                 <el-table-column prop="occurredAt" label="开始" width="140">
                   <template #default="{ row }">{{ row.occurredAt ? fmtDate(row.occurredAt) : '—' }}</template>
@@ -156,7 +158,14 @@
             <div class="panel">
               <div class="panel-title">主权战事</div>
               <el-table :data="coalition.sovereignty" size="small" class="dark-table" style="width: 100%">
-                <el-table-column prop="title" label="星系/内容" min-width="180" />
+                <el-table-column label="星系/内容" min-width="200">
+                  <template #default="{ row }">
+                    <div class="cell-main" :title="row.title">{{ row.title }}</div>
+                    <div v-if="row.defenderName || row.defenderId" class="cell-sub">
+                      防守方：{{ row.defenderName || `#${row.defenderId}` }}
+                    </div>
+                  </template>
+                </el-table-column>
                 <el-table-column prop="value" label="数值" width="100" />
                 <el-table-column prop="occurredAt" label="时间" width="140">
                   <template #default="{ row }">{{ row.occurredAt ? fmtDate(row.occurredAt) : '—' }}</template>
@@ -332,4 +341,7 @@ async function syncPublic() {
 .bg-search { display: flex; gap: 10px; margin-bottom: 12px; }
 .raw-json { background: #0b1024; color: #8fa8ff; font-size: 12px; padding: 12px; border-radius: 8px; overflow: auto; max-height: 70vh; }
 .dark-table { --el-table-bg-color: transparent; --el-table-tr-bg-color: transparent; --el-table-header-bg-color: #151d3a; --el-table-border-color: #1e2942; --el-table-text-color: #c6cfe8; --el-table-header-text-color: #7d89a8; --el-table-row-hover-bg-color: #16203c; }
+.cell-main { color: #c6cfe8; }
+.cell-sub { color: #7d89a8; font-size: 12px; margin-top: 2px; }
+.muted { color: #7d89a8; }
 </style>

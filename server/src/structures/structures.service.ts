@@ -67,6 +67,13 @@ export class StructuresService {
     return message.includes('UNIQUE constraint failed: structures.id') || code === 'SQLITE_CONSTRAINT_UNIQUE';
   }
 
+  /** SQLite 中 bigint 主键读回为 number，而 ESI 传入多为 number/string；统一为十进制字符串键。 */
+  private structureKey(value: unknown): string | null {
+    if (value == null) return null;
+    const key = String(value).trim();
+    return /^\d+$/.test(key) && key !== '0' ? key : null;
+  }
+
   /** 保存建筑；即使并发或旧记录查询遗漏，也把主键冲突降级为按 ID 更新 */
   private async persistStructure(entity: Structure, id: string): Promise<void> {
     try {
@@ -96,18 +103,29 @@ export class StructuresService {
    */
   private async upsertStructures(owner: StructureFilter, raw: any[]): Promise<number> {
     if (!raw?.length) return 0;
-    // 同一批数据也按 ID 去重，避免异常上游重复记录导致主键冲突。
-    const uniqueRaw = [...new Map(raw.map((s) => [String(s.structure_id), s])).values()];
-    const incomingIds = new Set(uniqueRaw.map((s) => String(s.structure_id)));
+    // 同一批数据按归一化 ID 去重，避免异常上游重复记录导致主键冲突。
+    const entries: { id: string; raw: any }[] = [];
+    const seen = new Set<string>();
+    for (const s of raw) {
+      const id = this.structureKey(s?.structure_id);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      entries.push({ id, raw: s });
+    }
+    if (!entries.length) return 0;
+    const incomingIds = new Set(entries.map((e) => e.id));
     const scopedExisting = await this.repo.find({
       where: owner.corporationId != null ? { corporationId: owner.corporationId } : { allianceId: owner.allianceId },
     });
     const previous = await this.repo.find({ where: { id: In([...incomingIds]) } });
-    const byId = new Map(previous.map((e) => [e.id, e]));
+    const byId = new Map<string, Structure>();
+    for (const e of previous) {
+      const key = this.structureKey(e.id);
+      if (key) byId.set(key, e);
+    }
     const isAllianceOnly = owner.corporationId == null;
     const citadelIds = await this.citadelTypeIds().catch(() => new Set<number>());
-    for (const s of uniqueRaw) {
-      const id = String(s.structure_id);
+    for (const { id, raw: s } of entries) {
       const prev = byId.get(id);
       const aclHash = aclToHash(s.acl);
       const entity = prev || this.repo.create({ id });
@@ -151,7 +169,8 @@ export class StructuresService {
     }
     // 已下线的结构：仅解除当前维度归属，另一维度仍使用时保留记录。
     for (const e of scopedExisting) {
-      if (incomingIds.has(e.id)) continue;
+      const existingId = this.structureKey(e.id);
+      if (existingId && incomingIds.has(existingId)) continue;
       if (owner.corporationId != null && e.allianceId != null) {
         e.corporationId = null;
         await this.repo.save(e);
@@ -162,7 +181,7 @@ export class StructuresService {
         await this.repo.delete({ id: e.id });
       }
     }
-    return uniqueRaw.length;
+    return entries.length;
   }
 
   /** 由过滤条件构造 TypeORM where（军团/联盟二选一） */

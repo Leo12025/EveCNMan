@@ -2,7 +2,14 @@ import { StructuresService } from '../src/structures/structures.service';
 
 describe('StructuresService upsert', () => {
   function createService(repo: any) {
-    return new StructuresService(repo, {} as any, {} as any, {} as any);
+    return new StructuresService(
+      repo,
+      {} as any,
+      {} as any,
+      {} as any,
+      { create: jest.fn() } as any,
+      {} as any,
+    );
   }
 
   it('updates an existing structure by id even when its owner changes', async () => {
@@ -121,5 +128,31 @@ describe('StructuresService upsert', () => {
       corporationId: 20,
       fuelExpiresAt: '2026-12-16T00:00:00.000Z',
     }));
+  });
+
+  it('matches numeric ids loaded from sqlite with stringified ESI ids', async () => {
+    // SQLite 中 bigint 主键读回为 number，ESI 的 structure_id 经归一化后是 string。
+    const previous = { id: 1, corporationId: 10, allianceId: 99, aclHash: null };
+    const repo = {
+      find: jest.fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([previous]),
+      create: jest.fn(() => ({})),
+      save: jest.fn(async (entity: any) => entity),
+      delete: jest.fn(),
+    };
+    const service = createService(repo);
+
+    await service.saveStructures(10, [
+      { structure_id: '1', type_id: 35834, system_id: 30000142, state: 'online' },
+    ]);
+
+    expect(repo.create).not.toHaveBeenCalled();
+    expect(repo.save).toHaveBeenCalledTimes(1);
+    const saved = repo.save.mock.calls[0][0];
+    expect(saved.id).toBe(1);
+    expect(saved.corporationId).toBe(10);
+    // 未显式传入 allianceId 时应沿用已有归属，而不是清空为 null。
+    expect(saved.allianceId).toBe(99);
   });
 });
