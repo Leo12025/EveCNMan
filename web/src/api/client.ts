@@ -2,7 +2,7 @@ import axios, { type AxiosRequestConfig } from 'axios';
 import { ElMessage } from 'element-plus';
 
 const http = axios.create({
-  baseURL: '/api',
+  baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
   timeout: 30000,
 });
 

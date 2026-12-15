@@ -173,7 +173,7 @@ DB_MIGRATIONS_RUN=true
 | 同一版本代码 | `server/src/`、`server/package.json`、`server/package-lock.json`、`server/tsconfig.json`、`server/nest-cli.json`，以及 `web/src/`（或直接部署构建好的 `web/dist/`）。代码版本必须与数据库里的 migration 记录匹配。 |
 | 数据库 | `server/eveman.db`（默认路径，含全部业务数据、`migrations` 记录与加密后的 ESI token）。先停本地后端再复制；或用 `POST /api/system/backup` 生成 `server/backups/eveman-*.db.gz` 后迁移。 |
 | `server/.env` | `JWT_SECRET`、`TOKEN_ENC_KEY` 或 `APP_SECRET` 的值必须 **原样保留**；自定义过的 SSO 配置也要一起迁移。生产环境再按上文调整 `NODE_ENV`、`FRONTEND_URL`、`CORS_ORIGINS` 等。 |
-| 前端部署 | `web/dist/`，并将 `/api` 反代到后端（前端 axios 的 `baseURL` 固定为 `/api`，见 `web/src/api/client.ts`）。 |
+| 前端部署 | `web/dist/`，默认将 `/api` 反代到后端；前后端分离部署时可在 `web/.env.production` 配置 `VITE_API_BASE_URL` 为完整 API 地址（模板见 `web/.env.example`）。 |
 
 可选：`server/backups/` 下的历史备份，便于在服务器上继续查看备份列表和一键恢复。无需迁移 `node_modules/`、`server/dist/` 和日志文件：在服务器上用 `npm ci && npm run build` 重装重建即可，尤其 `better-sqlite3` 是原生模块，不能跨机器复制。
 
@@ -197,7 +197,7 @@ DB_MIGRATIONS_RUN=true
 BACKUP_ENABLED=true
 ```
 
-5. 前端静态部署时反代 `/api`：
+5. 前端静态部署时反代 `/api`（若已用 `VITE_API_BASE_URL` 指向完整 API 地址，可跳过反代）：
 
 ```nginx
 location /api/ {
