@@ -63,8 +63,9 @@ import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import {
   Search, Loading, Right, Location, Compass, Odometer, Box, User, OfficeBuilding, Grid,
+  House, Document, Money, Coin, Trophy, Reading,
 } from '@element-plus/icons-vue';
-import { universeApi } from '../api';
+import { universeApi, searchApi } from '../api';
 
 defineProps<{ modelValue: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
@@ -79,6 +80,7 @@ let timer: any = null;
 let seq = 0;
 
 const TYPE_META: Record<string, { label: string; icon: any }> = {
+  // EVE 静态字典（一期）
   system: { label: '星系', icon: Location },
   constellation: { label: '星座', icon: Compass },
   region: { label: '星域', icon: Odometer },
@@ -86,10 +88,22 @@ const TYPE_META: Record<string, { label: string; icon: any }> = {
   character: { label: '角色', icon: User },
   corporation: { label: '军团', icon: OfficeBuilding },
   alliance: { label: '联盟', icon: Grid },
+  // 应用数据（二期）
+  member: { label: '成员', icon: User },
+  org: { label: '组织', icon: OfficeBuilding },
+  structure: { label: '建筑', icon: House },
+  intel: { label: '情报记录', icon: Document },
+  tax: { label: '税务', icon: Money },
+  wallet: { label: '钱包流水', icon: Coin },
+  killmail: { label: '击杀', icon: Trophy },
+  skill: { label: '技能', icon: Reading },
 };
 
 const groups = computed(() => {
-  const order = ['system', 'constellation', 'region', 'type', 'character', 'corporation', 'alliance'];
+  const order = [
+    'system', 'constellation', 'region', 'type', 'character', 'corporation', 'alliance',
+    'member', 'org', 'structure', 'intel', 'tax', 'wallet', 'killmail', 'skill',
+  ];
   return order
     .map((type) => ({ type, label: TYPE_META[type]?.label || type, items: results.value.filter((r) => r.type === type) }))
     .filter((g) => g.items.length);
@@ -109,8 +123,14 @@ function onInput() {
   const current = ++seq;
   timer = setTimeout(async () => {
     try {
-      const data = await universeApi.globalSearch(kw, 8) as any[];
-      if (current === seq) results.value = Array.isArray(data) ? data : [];
+      // 一期静态字典 + 二期应用数据并行搜索；任一失败不影响另一类结果
+      const [dict, app] = await Promise.all([
+        universeApi.globalSearch(kw, 8).catch(() => []),
+        searchApi.app(kw, 5).catch(() => []),
+      ]);
+      const dictRows = Array.isArray(dict) ? dict : [];
+      const appRows = Array.isArray(app) ? app : [];
+      if (current === seq) results.value = [...(dictRows as any[]), ...(appRows as any[])];
     } catch {
       if (current === seq) results.value = [];
     } finally {
@@ -135,9 +155,17 @@ function choose(index: number) {
     case 'constellation': router.push({ path: '/map', query: { constellationId: String(id) } }); break;
     case 'region': router.push({ path: '/map', query: { regionId: String(id) } }); break;
     case 'type': router.push({ path: '/items', query: { typeId: String(id) } }); break;
-    case 'character': router.push({ path: `/characters/${id}` }); break;
+    case 'character':
+    case 'member': router.push({ path: `/characters/${id}` }); break;
     case 'corporation':
-    case 'alliance': router.push({ path: '/orgs', query: { q: item.name } }); break;
+    case 'alliance':
+    case 'org': router.push({ path: '/orgs', query: { q: item.name } }); break;
+    case 'structure': router.push({ path: '/structures', query: { q: item.name } }); break;
+    case 'intel': router.push({ path: '/intel' }); break;
+    case 'tax': router.push({ path: '/taxes' }); break;
+    case 'wallet': router.push({ path: '/wallets', query: { q: item.name } }); break;
+    case 'killmail': router.push({ path: '/killboard', query: { q: item.name } }); break;
+    case 'skill': router.push({ path: '/skills', query: { q: item.name } }); break;
     default: ElMessage.info(`暂无 ${item.type} 的跳转目标`);
   }
 }

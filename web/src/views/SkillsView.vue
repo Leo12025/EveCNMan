@@ -214,6 +214,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { skillApi, authApi, orgApi, universeApi, esiApi } from '../api';
 import { fmtNumber } from '../utils/format';
@@ -232,6 +233,7 @@ const skillSearchLoading = ref(false);
 let skillSearchSeq = 0;
 
 // 我的技能
+const route = useRoute();
 const mine = reactive({ characterId: undefined as number | undefined, q: '', groupId: undefined as number | undefined, level: undefined as number | undefined, page: 1, pageSize: 50 });
 const mineItems = ref<any[]>([]);
 const mineTotal = ref(0);
@@ -270,6 +272,8 @@ const detailVisible = ref(false);
 const detailSkill = ref<any>(null);
 
 onMounted(async () => {
+  const q = route.query.q;
+  if (typeof q === 'string' && q) mine.q = q;
   const [accs, skillGrps, orgList, catAll] = await Promise.all([
     authApi.accounts().catch(() => []),
     skillApi.groups().catch(() => []),

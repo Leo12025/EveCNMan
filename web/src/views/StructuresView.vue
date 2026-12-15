@@ -134,6 +134,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { structureApi, orgApi, esiApi } from '../api';
 import { fmtDateTime, parseJson } from '../utils/format';
@@ -184,6 +185,7 @@ const loadError = ref('');
 const detailVisible = ref(false);
 const current = ref<any>(null);
 
+const route = useRoute();
 const query = reactive({
   ownerType: 'corporation' as 'corporation' | 'alliance',
   corporationId: undefined as number | undefined,
@@ -214,6 +216,8 @@ const transitionCount = computed(() => {
 });
 
 onMounted(async () => {
+  const q = route.query.q;
+  if (typeof q === 'string' && q) query.search = q;
   const [corps, alliances] = await Promise.allSettled([
     orgApi.list({ managedOnly: true, type: 'corporation' }),
     orgApi.list({ managedOnly: true, type: 'alliance' }),

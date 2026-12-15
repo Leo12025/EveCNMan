@@ -272,6 +272,10 @@ export const visitorApi = {
   deleteRule: (id: number) => client.delete(`/visitor-alerts/rules/${id}`),
 };
 
+export const searchApi = {
+  app: (q: string, limit = 5) => client.get('/search/app', { params: { q, limit } }),
+};
+
 export const universeApi = {
   resolve: (ids: number[]) => client.get('/universe/resolve', { params: { ids: ids.join(',') } }),
   search: (q: string, category?: string) => client.get('/universe/search', { params: { q, category } }),

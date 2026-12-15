@@ -55,6 +55,7 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { walletApi, orgApi } from '../api';
 import { fmtIsk, fmtDateTime } from '../utils/format';
 
@@ -63,6 +64,7 @@ const total = ref(0);
 const loading = ref(false);
 const orgOptions = ref<any[]>([]);
 const refTypes = ref<string[]>([]);
+const route = useRoute();
 const query = reactive({
   ownerType: '' as '' | 'corporation' | 'character',
   orgId: undefined as number | undefined,
@@ -73,6 +75,8 @@ const query = reactive({
 });
 
 onMounted(async () => {
+  const q = route.query.q;
+  if (typeof q === 'string' && q) query.search = q;
   const [orgs, types] = await Promise.all([orgApi.list({ managedOnly: true }), walletApi.refTypes()]);
   orgOptions.value = orgs;
   refTypes.value = types;

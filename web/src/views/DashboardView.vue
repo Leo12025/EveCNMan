@@ -153,14 +153,21 @@ const RankTable = defineComponent({
             default: () => [
               h('el-table-column', { label: '#', width: 56, prop: 'rank' }),
               h('el-table-column', { label: '角色', minWidth: 160 }, {
-                default: ({ row }: any) =>
-                  h('a', {
-                    class: 'char-link',
-                    onClick: () => router.push(`/characters/${row.characterId}`),
-                  }, row.characterName),
+                default: (scope: any) => {
+                  const row = scope?.row;
+                  return row
+                    ? h('a', {
+                      class: 'char-link',
+                      onClick: () => router.push(`/characters/${row.characterId}`),
+                    }, row.characterName)
+                    : null;
+                },
               }),
               h('el-table-column', { label: props.valueLabel, align: 'right' }, {
-                default: ({ row }: any) => h('span', fmtNumber(row[props.valueKey])),
+                default: (scope: any) => {
+                  const row = scope?.row;
+                  return row ? h('span', fmtNumber(row[props.valueKey])) : null;
+                },
               }),
             ],
           })

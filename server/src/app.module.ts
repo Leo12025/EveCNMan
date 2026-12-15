@@ -32,6 +32,7 @@ import { FleetModule } from './fleet/fleet.module';
 import { DiplomacyModule } from './diplomacy/diplomacy.module';
 import { NotifyModule } from './notify/notify.module';
 import { CorpAccessModule } from './access/corp-access.module';
+import { SearchModule } from './search/search.module';
 import entities from './common/entities';
 
 @Module({
@@ -91,6 +92,7 @@ import entities from './common/entities';
     FleetModule,
     DiplomacyModule,
     NotifyModule,
+    SearchModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

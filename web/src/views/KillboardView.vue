@@ -154,10 +154,12 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { authApi, killmailApi, orgApi } from '../api';
 import { fmtDateTime, fmtIsk, fmtNumber } from '../utils/format';
 
+const route = useRoute();
 const accounts = ref<any[]>([]);
 const orgs = ref<any[]>([]);
 const filters = reactive({
@@ -186,6 +188,8 @@ const selectedAccount = computed(() =>
 );
 
 onMounted(async () => {
+  const q = route.query.q;
+  if (typeof q === 'string' && q) filters.q = q;
   const [accRes, orgRes] = await Promise.all([
     authApi.accounts().catch(() => []),
     orgApi.list({ managedOnly: true }).catch(() => []),
