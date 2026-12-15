@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository, SelectQueryBuilder } from 'typeorm';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { CharacterSkill, CharacterSkillQueue } from '../common/entities/skill.entity';
-import { EveAccount, Membership, UniverseGroup, UniverseCategory } from '../common/entities';
+import { EveAccount, Membership, UniverseGroup, UniverseCategory, UniverseType } from '../common/entities';
 import { AuthService } from '../auth/auth.service';
 import { EsiService } from '../esi/esi.service';
 import { UniverseService } from '../universe/universe.service';
@@ -25,6 +25,7 @@ export class SkillsService {
     @InjectRepository(Membership) private readonly memberships: Repository<Membership>,
     @InjectRepository(UniverseGroup) private readonly groups: Repository<UniverseGroup>,
     @InjectRepository(UniverseCategory) private readonly categories: Repository<UniverseCategory>,
+    @InjectRepository(UniverseType) private readonly universeTypes: Repository<UniverseType>,
     private readonly auth: AuthService,
     private readonly esi: EsiService,
     private readonly universe: UniverseService,
@@ -128,12 +129,26 @@ export class SkillsService {
     return { skillCount: 0, totalSp: 0, avgLevel: 0, byGroup: [], byCategory: [] };
   }
 
-  /** 技能所属分类：category 16 下的 group，按中文名排序，供前端筛选与归类 */
+  /** 技能所属分类：category 16 下的 group，按中文名排序，附技能数量 */
   async listSkillGroups() {
-    return this.groups.find({
-      where: { categoryId: SKILL_CATEGORY_ID },
-      order: { name: 'ASC' },
-    });
+    const groups = await this.groups.find({ where: { categoryId: SKILL_CATEGORY_ID }, order: { name: 'ASC' } });
+    const groupIds = groups.map((g) => g.groupId);
+    const counts = groupIds.length
+      ? await this.universeTypes.createQueryBuilder('t')
+          .select('t.groupId', 'groupId')
+          .addSelect('COUNT(*)', 'count')
+          .where('t.groupId IN (:...ids)', { ids: groupIds })
+          .groupBy('t.groupId')
+          .getRawMany()
+      : [];
+    const countMap = new Map(counts.map((r: any) => [Number(r.groupId), Number(r.count)]));
+    return groups.map((g) => ({
+      groupId: g.groupId,
+      name: g.name,
+      categoryId: g.categoryId,
+      published: g.published,
+      skillCount: countMap.get(g.groupId) ?? 0,
+    }));
   }
 
   /** 把 groupId/categoryId 映射为名称，附加到技能行上 */
@@ -191,12 +206,24 @@ export class SkillsService {
     };
   }
 
-  /** 技能队列：可见角色范围内按角色查询 */
+  /** 技能队列：可见角色范围内按角色查询，附技能分类名称 */
   async queue(actor: AuthUser, characterId?: number) {
     const visible = await this.visibleCharacters(actor);
     const ids = characterId ? (visible.includes(characterId) ? [characterId] : []) : visible;
     if (!ids.length) return [];
-    return this.queues.find({ where: { characterId: In(ids) }, order: { characterId: 'ASC', queuePosition: 'ASC' } });
+    const rows = await this.queues.find({ where: { characterId: In(ids) }, order: { characterId: 'ASC', queuePosition: 'ASC' } });
+    const skillIds = [...new Set(rows.map((r) => r.skillId))];
+    if (!skillIds.length) return rows;
+    const types = await this.universeTypes.find({ where: { typeId: In(skillIds) } });
+    const groupIds = [...new Set(types.map((t) => t.groupId).filter((id) => id != null))];
+    const groups = groupIds.length ? await this.groups.find({ where: { groupId: In(groupIds) } }) : [];
+    const groupMap = new Map(groups.map((g) => [g.groupId, g.name]));
+    const typeGroup = new Map(types.map((t) => [t.typeId, t.groupId]));
+    return rows.map((r) => ({
+      ...r,
+      groupId: typeGroup.get(r.skillId) ?? null,
+      groupName: typeGroup.has(r.skillId) ? (groupMap.get(typeGroup.get(r.skillId)!) ?? null) : null,
+    }));
   }
 
   /** 组织技能矩阵：可见角色（含军团授权成员）按角色汇总，可叠加指定技能等级 */
@@ -227,13 +254,18 @@ export class SkillsService {
     aggRows.forEach((r: any) => aggMap.set(Number(r.characterId), { totalSp: Number(r.totalSp || 0), skillCount: Number(r.skillCount || 0) }));
 
     let levels = new Map<string, number>();
+    let skillNames: Record<number, string> = {};
     if (query.skillIds?.length) {
-      const rows = await this.skills.createQueryBuilder('s')
-        .select('s.characterId', 'characterId').addSelect('s.skillId', 'skillId').addSelect('s.trainedLevel', 'level')
-        .where('s.characterId IN (:...ids)', { ids: visible })
-        .andWhere('s.skillId IN (:...sids)', { sids: query.skillIds })
-        .getRawMany();
+      const [rows, types] = await Promise.all([
+        this.skills.createQueryBuilder('s')
+          .select('s.characterId', 'characterId').addSelect('s.skillId', 'skillId').addSelect('s.trainedLevel', 'level')
+          .where('s.characterId IN (:...ids)', { ids: visible })
+          .andWhere('s.skillId IN (:...sids)', { sids: query.skillIds })
+          .getRawMany(),
+        this.universeTypes.find({ where: { typeId: In(query.skillIds) } }),
+      ]);
       rows.forEach((r: any) => levels.set(`${r.characterId}:${r.skillId}`, Number(r.level)));
+      skillNames = Object.fromEntries(types.map((t) => [t.typeId, t.name]));
     }
 
     let items = visible.map((id) => {
@@ -259,7 +291,28 @@ export class SkillsService {
       items = items.filter((i) => i.characterName.toLowerCase().includes(kw));
     }
     items.sort((a, b) => b.totalSp - a.totalSp);
-    return { items: items.slice((page - 1) * pageSize, page * pageSize), total: items.length, page, pageSize };
+    const total = items.length;
+    const pagedItems = items.slice((page - 1) * pageSize, page * pageSize);
+
+    // 每列技能的覆盖统计：掌握人数（等级>0）与平均等级
+    const coverage: Record<number, { trained: number; avgLevel: number }> = {};
+    if (query.skillIds?.length) {
+      for (const sid of query.skillIds) {
+        const levelsForSkill = items.map((i) => i.levels[sid] || 0).filter((lv) => lv > 0);
+        coverage[sid] = {
+          trained: levelsForSkill.length,
+          avgLevel: levelsForSkill.length ? levelsForSkill.reduce((a, b) => a + b, 0) / levelsForSkill.length : 0,
+        };
+      }
+    }
+    return {
+      items: pagedItems,
+      total,
+      page,
+      pageSize,
+      skillNames,
+      coverage,
+    };
   }
 
   /** 技能目录：复用物品字典中 category 16（Skill）的类型 */

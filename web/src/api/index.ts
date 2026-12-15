@@ -98,6 +98,14 @@ export const skillApi = {
   catalog: (params: any = {}) => client.get('/skills/catalog', { params }),
 };
 
+export const killmailApi = {
+  list: (params: any = {}) => client.get('/killmails', { params }),
+  stats: () => client.get('/killmails/stats'),
+  detail: (killmailId: number) => client.get(`/killmails/${killmailId}`),
+  syncCharacter: (accountId: number) => client.post(`/killmails/sync/character/${accountId}`),
+  syncCorporation: (orgId: number) => client.post(`/killmails/sync/corporation/${orgId}`),
+};
+
 export const assetApi = {
   list: (params: any = {}) => client.get('/assets', { params }),
   my: (params: any = {}) => client.get('/assets/my', { params }),
