@@ -9,7 +9,7 @@ import { EsiService, type TokenPair, type VerifyInfo, type AuthScope } from '../
 import { EsiSyncService } from '../esi/esi.sync.service';
 import { CorpAccessService } from '../access/corp-access.service';
 import { hashPassword, verifyPassword } from './password.util';
-import { isReservedUsername, normalizeUsername, platformUsernameForCharacter, roleForSession } from './account.util';
+import { isCorruptedUsername, isReservedUsername, normalizeUsername, platformUsernameForCharacter, roleForSession } from './account.util';
 import { randomBytes } from 'crypto';
 
 /** 授权模板对应的 token 写入目标：全量会同时写 corp 与 personal */
@@ -657,6 +657,7 @@ export class AuthService {
   async register(username: string, password: string): Promise<{ token: string; user: any }> {
     const name = normalizeUsername(username);
     if (name.length < 3 || name.length > 64) throw new BadRequestException('用户名长度需为 3-64 个字符');
+    if (isCorruptedUsername(name)) throw new BadRequestException('用户名包含无效字符或编码错误，请重新输入');
     if (isReservedUsername(name)) throw new BadRequestException('用户名前缀 eve: / eve_ 为系统保留');
     if (String(password || '').length < 8) throw new BadRequestException('密码至少 8 位');
     if (await this.users.findOne({ where: { username: name } })) {
@@ -735,6 +736,7 @@ export class AuthService {
 
     const name = normalizeUsername(username);
     if (name.length < 3 || name.length > 64) throw new BadRequestException('用户名长度需为 3-64 个字符');
+    if (isCorruptedUsername(name)) throw new BadRequestException('用户名包含无效字符或编码错误，请重新输入');
     if (isReservedUsername(name)) throw new BadRequestException('用户名前缀 eve: / eve_ 为系统保留');
     if (String(password || '').length < 8) throw new BadRequestException('密码至少 8 位');
 
@@ -785,7 +787,8 @@ export class AuthService {
   async mockLogin(username: string): Promise<{ token: string; user: any }> {
     if (!this.allowMock) throw new BadRequestException('演示登录已关闭');
     // 演示账号永远只是普通成员，禁止通过用户名（admin/管理员）提权
-    const name = String(username || '演示管理员').trim().slice(0, 64) || '演示管理员';
+    const requested = String(username || '').trim().slice(0, 64);
+    const name = !requested || isCorruptedUsername(requested) ? '演示管理员' : requested;
     let user = await this.users.findOne({ where: { username: name } });
     if (!user) {
       user = await this.users.save(

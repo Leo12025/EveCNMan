@@ -9,7 +9,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
 import { hashPassword } from './password.util';
 import { AuthService } from './auth.service';
-import { isReservedUsername } from './account.util';
+import { displayUsername, isCorruptedUsername, isReservedUsername } from './account.util';
 
 const ALLOWED_ROLES = ['super_admin', 'admin', 'officer', 'member', 'viewer'];
 
@@ -49,7 +49,8 @@ export class UserController {
     }
     return users.map((u) => ({
       id: u.id,
-      username: u.username,
+      username: displayUsername(u.username, `待修复用户名 #${u.id}`),
+      usernameCorrupted: isCorruptedUsername(u.username),
       kind: u.kind,
       role: u.role,
       isActive: u.isActive,
@@ -58,7 +59,9 @@ export class UserController {
       characterName: u.kind === 'eve' ? (bindingById[u.id]?.characterName ?? null) : null,
       /** EVE 角色归属的平台账号，未绑定时为 null */
       platformUserId: u.kind === 'eve' ? (bindingById[u.id]?.platformUserId ?? null) : null,
-      platformUsername: u.kind === 'eve' ? (bindingById[u.id]?.platformUsername ?? null) : null,
+      platformUsername: u.kind === 'eve' && bindingById[u.id]?.platformUsername
+        ? displayUsername(bindingById[u.id].platformUsername, `待修复用户名 #${bindingById[u.id].platformUserId}`)
+        : null,
     }));
   }
 
@@ -68,6 +71,9 @@ export class UserController {
   async create(@Body() body: { username?: string; password?: string; role?: string }) {
     const username = (body.username || '').trim();
     if (!username) throw new BadRequestException('请输入用户名');
+    if (isCorruptedUsername(username)) {
+      throw new BadRequestException('用户名包含无效字符或编码错误，请重新输入');
+    }
     if (isReservedUsername(username)) {
       throw new BadRequestException('用户名不能以 eve: 或 eve_ 开头（系统保留前缀）');
     }
