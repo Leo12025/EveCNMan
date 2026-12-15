@@ -49,7 +49,7 @@ onMounted(async () => {
   height: 40px;
   margin: 0 auto 16px;
   border: 3px solid #243052;
-  border-top-color: #4f7cff;
+  border-top-color: var(--brand-blue);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }

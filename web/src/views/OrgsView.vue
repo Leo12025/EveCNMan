@@ -330,7 +330,7 @@ async function createOrg() {
   align-items: center;
   gap: 12px;
   padding: 16px;
-  background: rgba(79, 124, 255, 0.08);
+  background: rgba(91, 140, 255, 0.08);
   border-bottom: 1px solid #1e2942;
 }
 .org-tag {
@@ -346,7 +346,7 @@ async function createOrg() {
   flex-shrink: 0;
 }
 .org-tag.alliance {
-  background: linear-gradient(135deg, #4f7cff, #7a4fff);
+  background: var(--brand-gradient);
 }
 .org-tag.corp {
   background: linear-gradient(135deg, #00b4d8, #0096c7);

@@ -3,10 +3,17 @@
   --app-font-family: 'MiSans VF', 'MiSans', 'Helvetica Neue', Helvetica, 'PingFang SC', 'Microsoft YaHei', Arial, sans-serif;
   --el-font-family: var(--app-font-family);
 
-  --el-color-primary: #4f7cff;
-  --el-color-primary-light-3: #6f93ff;
-  --el-color-primary-light-5: #8fa9ff;
-  --el-color-primary-dark-2: #3f63cc;
+  /* eveMan 品牌视觉令牌：星门蓝紫 + 轨道青 */
+  --brand-blue: #5b8cff;
+  --brand-purple: #8b5cf6;
+  --brand-cyan: #5eead4;
+  --brand-gradient: linear-gradient(135deg, var(--brand-blue), var(--brand-purple));
+  --brand-glow: 0 8px 24px rgba(91, 140, 255, 0.3);
+
+  --el-color-primary: var(--brand-blue);
+  --el-color-primary-light-3: #8cafff;
+  --el-color-primary-light-5: #adc6ff;
+  --el-color-primary-dark-2: #4970cc;
 
   --el-bg-color: #111834;
   --el-bg-color-page: #0d1226;
@@ -33,7 +40,7 @@
   --el-input-text-color: #e8ecf8;
   --el-input-border-color: #2a3550;
   --el-input-hover-border-color: #3a4a75;
-  --el-input-focus-border-color: #4f7cff;
+  --el-input-focus-border-color: var(--brand-blue);
   --el-input-placeholder-color: #5b6780;
 
   --el-table-bg-color: transparent;
@@ -115,4 +122,17 @@
 }
 .el-empty__description {
   margin-top: 6px;
+}
+
+/* 品牌字标：渐变文字，缺失支持时回退为亮色 */
+.brand-wordmark {
+  color: #e8ecf8;
+}
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+  .brand-wordmark {
+    background: var(--brand-gradient);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
 }

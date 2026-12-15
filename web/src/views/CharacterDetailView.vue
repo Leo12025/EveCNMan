@@ -408,7 +408,7 @@ function tierType(t: string) {
   margin-bottom: 16px;
 }
 .hero-avatar {
-  background: #4f7cff;
+  background: var(--brand-blue);
   color: #fff;
   font-weight: 600;
 }
@@ -453,7 +453,7 @@ function tierType(t: string) {
 .stat-value {
   font-size: 20px;
   font-weight: 700;
-  color: #4f7cff;
+  color: var(--brand-blue);
 }
 .stat-value.small {
   font-size: 14px;

@@ -442,7 +442,7 @@ async function saveNote() {
 .stat-value {
   font-size: 22px;
   font-weight: 700;
-  color: #4f7cff;
+  color: var(--brand-blue);
 }
 .stat-value.warn {
   color: #ffb454;

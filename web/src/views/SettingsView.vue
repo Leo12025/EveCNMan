@@ -661,7 +661,7 @@ async function unbind(row: any) {
   gap: 14px;
 }
 .identity-avatar {
-  background: linear-gradient(135deg, #4f7cff, #7a4fff);
+  background: var(--brand-gradient);
   color: #fff;
   font-weight: 700;
   font-size: 18px;

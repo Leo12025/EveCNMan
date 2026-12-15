@@ -234,7 +234,7 @@ async function saveEdit() {
   margin-right: 4px;
 }
 .member-link {
-  color: #4f7cff;
+  color: var(--brand-blue);
   cursor: pointer;
   text-decoration: none;
 }

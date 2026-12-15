@@ -299,7 +299,7 @@ function renderActiveChart(trend: any[]) {
     series: [{
       type: 'bar',
       data: (trend || []).map((d) => d.count),
-      itemStyle: { color: '#4f7cff', borderRadius: [4, 4, 0, 0] },
+      itemStyle: { color: '#5b8cff', borderRadius: [4, 4, 0, 0] },
       barWidth: '50%',
     }],
   }, true);
@@ -353,7 +353,7 @@ function onResize() {
   display: flex; align-items: center; gap: 14px; padding: 18px;
   background: #111834; border: 1px solid #1e2942; border-radius: 12px; cursor: pointer; transition: all 0.2s;
 }
-.stat-card:hover { border-color: #4f7cff; transform: translateY(-2px); }
+.stat-card:hover { border-color: var(--brand-blue); transform: translateY(-2px); }
 .stat-icon { width: 46px; height: 46px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 20px; color: #fff; flex-shrink: 0; }
 .stat-body { min-width: 0; }
 .stat-label { font-size: 12px; color: #7d89a8; }

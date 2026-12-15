@@ -3,8 +3,8 @@
     <div class="login-bg"></div>
     <div class="login-card">
       <div class="brand">
-        <div class="brand-icon">E</div>
-        <h1>eveMan 管理后台</h1>
+        <div class="brand-mark"><BrandLogo :size="64" glow /></div>
+        <h1><span class="brand-wordmark">eveMan</span></h1>
         <p>EVE 国服 · 多联盟多军团 ESI 管理平台</p>
       </div>
 
@@ -157,6 +157,7 @@ import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { authApi, configApi } from '../api';
 import { useUserStore } from '../stores/user';
+import BrandLogo from '../components/BrandLogo.vue';
 
 const router = useRouter();
 const store = useUserStore();
@@ -322,8 +323,9 @@ async function mockLogin() {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(ellipse at 20% 20%, rgba(79, 124, 255, 0.18), transparent 50%),
-    radial-gradient(ellipse at 80% 70%, rgba(122, 79, 255, 0.18), transparent 50%),
+    radial-gradient(ellipse at 20% 20%, rgba(91, 140, 255, 0.2), transparent 50%),
+    radial-gradient(ellipse at 80% 70%, rgba(139, 92, 246, 0.18), transparent 50%),
+    radial-gradient(ellipse at 55% 105%, rgba(94, 234, 212, 0.07), transparent 45%),
     radial-gradient(ellipse at 50% 100%, rgba(20, 40, 90, 0.4), transparent 60%),
     #0b1020;
 }
@@ -334,7 +336,7 @@ async function mockLogin() {
   background: rgba(16, 22, 46, 0.85);
   border: 1px solid #243052;
   border-radius: 16px;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55), 0 0 40px rgba(91, 140, 255, 0.08);
   max-height: 94vh;
   overflow: auto;
 }
@@ -342,23 +344,17 @@ async function mockLogin() {
   text-align: center;
   margin-bottom: 22px;
 }
-.brand-icon {
-  width: 56px;
-  height: 56px;
-  margin: 0 auto 12px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, #4f7cff, #7a4fff);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 30px;
-  font-weight: 700;
-  color: #fff;
+.brand-mark {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 14px;
 }
 .brand h1 {
   margin: 0;
-  font-size: 22px;
-  color: #e8ecf8;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
 }
 .brand p {
   margin: 8px 0 0;
@@ -385,7 +381,7 @@ async function mockLogin() {
   background: #16203c;
 }
 .mode-tab.active {
-  background: linear-gradient(135deg, #4f7cff, #7a4fff);
+  background: var(--brand-gradient);
   border-color: transparent;
   color: #fff;
   font-weight: 600;
@@ -394,7 +390,7 @@ async function mockLogin() {
   width: 100%;
   height: 44px;
   font-size: 15px;
-  background: linear-gradient(135deg, #4f7cff, #7a4fff);
+  background: var(--brand-gradient);
   border: none;
 }
 .field {
@@ -438,7 +434,7 @@ async function mockLogin() {
   height: 18px;
   margin-top: 2px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #4f7cff, #7a4fff);
+  background: var(--brand-gradient);
   color: #fff;
   font-size: 11px;
   display: flex;

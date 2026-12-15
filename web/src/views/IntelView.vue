@@ -383,10 +383,10 @@ async function syncPublic() {
   background: #111834; border: 1px solid #1e2942; border-radius: 10px; cursor: pointer;
   transition: all 0.2s; margin-bottom: 12px;
 }
-.domain-card:hover, .domain-card.active { border-color: #4f7cff; background: #151d3a; }
+.domain-card:hover, .domain-card.active { border-color: var(--brand-blue); background: #151d3a; }
 .domain-icon {
   width: 36px; height: 36px; border-radius: 8px; display: flex; align-items: center; justify-content: center;
-  background: linear-gradient(135deg, #4f7cff, #7a4fff); color: #fff; font-size: 17px; flex-shrink: 0;
+  background: var(--brand-gradient); color: #fff; font-size: 17px; flex-shrink: 0;
 }
 .domain-name { font-size: 13px; color: #c6cfe8; font-weight: 600; }
 .domain-count { font-size: 11px; color: #7d89a8; margin-top: 3px; }

@@ -304,11 +304,11 @@ async function submitOp() {
 .hint { font-size: 12px; color: #7d89a8; }
 .op-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .op-card { background: #111834; border: 1px solid #1e2942; border-radius: 10px; padding: 14px; cursor: pointer; transition: all 0.2s; }
-.op-card:hover { border-color: #4f7cff; background: #151d3a; transform: translateY(-1px); }
+.op-card:hover { border-color: var(--brand-blue); background: #151d3a; transform: translateY(-1px); }
 .op-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .op-label { font-size: 13px; font-weight: 600; color: #eef2ff; }
 .op-desc { font-size: 11px; color: #7d89a8; line-height: 1.6; margin-top: 8px; min-height: 34px; }
-.op-group { font-size: 11px; color: #4f7cff; margin-top: 8px; }
+.op-group { font-size: 11px; color: var(--brand-blue); margin-top: 8px; }
 .op-dialog-hint { font-size: 12px; color: #7d89a8; margin-bottom: 12px; }
 .op-dialog-hint code { color: #8fa8ff; font-size: 11px; word-break: break-all; }
 .result-item { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 12px; color: #c6cfe8; border-bottom: 1px solid #1e2942; }

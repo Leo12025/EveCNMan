@@ -230,8 +230,8 @@ async function doImport() {
   text-align: center;
 }
 .wallet-item.highlight {
-  background: rgba(79, 124, 255, 0.12);
-  border: 1px solid rgba(79, 124, 255, 0.3);
+  background: rgba(91, 140, 255, 0.12);
+  border: 1px solid rgba(91, 140, 255, 0.3);
 }
 .wallet-label {
   font-size: 12px;

@@ -2,10 +2,10 @@
   <div class="layout" :class="{ collapsed }">
     <aside class="sidebar">
       <div class="logo">
-        <div class="logo-icon">E</div>
-        <div v-if="!collapsed">
-          <div class="logo-title">eveMan 管理后台</div>
-          <div class="logo-sub">多联盟 · 多军团</div>
+        <BrandLogo :size="36" />
+        <div v-if="!collapsed" class="logo-text">
+          <div class="logo-title"><span class="brand-wordmark">eveMan</span></div>
+          <div class="logo-sub">多联盟 · 多军团 ESI 管理平台</div>
         </div>
         <el-button class="collapse-btn" text :aria-label="collapsed ? '展开菜单' : '收起菜单'" @click="toggleCollapsed">
           <el-icon><component :is="collapsed ? Expand : Fold" /></el-icon>
@@ -112,6 +112,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import GlobalSearch from '../components/GlobalSearch.vue';
+import BrandLogo from '../components/BrandLogo.vue';
 import {
   ArrowDown,
   Aim,
@@ -355,24 +356,15 @@ function onCommand(cmd: string) {
   border-bottom: 1px solid #1e2942;
   position: relative;
 }
-.logo-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #4f7cff, #7a4fff);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 20px;
-  font-weight: 700;
-  color: #fff;
-  flex-shrink: 0;
+.logo-text {
+  min-width: 0;
 }
 .logo-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #e8ecf8;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
   white-space: nowrap;
+  line-height: 1.2;
 }
 .logo-sub {
   font-size: 11px;
@@ -444,7 +436,7 @@ function onCommand(cmd: string) {
   color: #dbe3ff;
 }
 .nav-item.router-link-active {
-  background: linear-gradient(90deg, rgba(79, 124, 255, 0.25), rgba(122, 79, 255, 0.15));
+  background: linear-gradient(90deg, rgba(91, 140, 255, 0.25), rgba(139, 92, 246, 0.15));
   color: #fff;
   font-weight: 600;
 }
@@ -456,7 +448,7 @@ function onCommand(cmd: string) {
   bottom: 8px;
   width: 3px;
   border-radius: 0 3px 3px 0;
-  background: #7a9cff;
+  background: var(--brand-blue);
 }
 .nav-icon {
   width: 20px;
@@ -551,7 +543,7 @@ function onCommand(cmd: string) {
   font-size: 13px;
 }
 .avatar {
-  background: #4f7cff;
+  background: var(--brand-blue);
   color: #fff;
   font-weight: 600;
 }
