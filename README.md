@@ -14,23 +14,37 @@
 
 ```
 eveMan/
-├── server/            # NestJS 后端
+├── server/                     # NestJS 后端
 │   ├── src/
-│   │   ├── common/    # 实体、守卫、装饰器
-│   │   ├── auth/      # EVE SSO + JWT 认证
-│   │   ├── orgs/      # 多联盟/军团组织架构
-│   │   ├── members/   # 成员管理
-│   │   ├── esi/       # ESI 同步引擎（真实 + Mock 双通道）
-│   │   ├── assets/    # 资产管理
-│   │   ├── taxes/     # 军税财务
-│   │   └── dashboard/ # 总览/图表/排行
-│   └── .env.example   # 环境变量模板
-└── web/               # Vue3 前端
+│   │   ├── common/             # 实体、守卫、装饰器
+│   │   ├── database/migrations/# TypeORM 数据库迁移
+│   │   ├── auth/               # EVE SSO + JWT 认证
+│   │   ├── esi/                # ESI 同步引擎、scope 注册表
+│   │   ├── esi-extra/          # ESI 扩展洞察接口
+│   │   ├── orgs/               # 多联盟/军团组织架构
+│   │   ├── members/            # 成员管理
+│   │   ├── skills/             # 技能中心（技能/队列/矩阵/目录）
+│   │   ├── killmail/           # Killboard（killmail 同步、查询与统计）
+│   │   ├── assets/             # 资产管理与物品字典
+│   │   ├── taxes/              # 军税财务
+│   │   ├── finance/            # 财务审批与发放
+│   │   ├── market/             # 市场挂单与价格监控
+│   │   ├── industry/           # 制造工业与采矿
+│   │   ├── structures/         # 建筑管理与结构预警
+│   │   ├── srp/                # SRP 报销
+│   │   ├── fleet/              # 舰队与集结
+│   │   ├── diplomacy/          # 外交关系
+│   │   ├── notify/             # 通知中心
+│   │   ├── visitor-alerts/     # 来人预警
+│   │   ├── universe/           # 星图与宇宙字典
+│   │   └── dashboard/          # 总览/图表/排行
+│   └── .env.example            # 环境变量模板
+└── web/                        # Vue3 前端
     └── src/
-        ├── views/     # 页面（登录/总览/组织/成员/资产/税收/设置）
-        ├── layouts/   # 主布局
-        ├── api/       # 接口封装
-        └── stores/    # Pinia 状态
+        ├── views/              # 页面（总览/组织/成员/技能中心/Killboard/资产/财务/SRP/舰队/外交/星图/设置等）
+        ├── layouts/            # 主布局
+        ├── api/                # 接口封装
+        └── stores/             # Pinia 状态
 ```
 
 ## 快速启动
@@ -55,6 +69,18 @@ npm run dev
 
 打开 <http://localhost:5173>
 
+## 开发验证
+
+提交前建议依次执行：
+
+```bash
+cd server && npm run build
+cd server && npm test -- --silent
+cd web && npx vue-tsc --noEmit
+```
+
+后端测试覆盖认证会话、数据完整性、角色守卫、环境工具、军团授权，以及 Killmail 的可见范围、统计 SQL、列表过滤和详情权限；前端使用 `vue-tsc` 做全量类型检查。
+
 ## 用户体系
 
 平台账号与 EVE 角色身份是两种会话，权限边界不同：
@@ -67,6 +93,13 @@ npm run dev
 6. **自助改密**：SSO 自动创建的账号默认无密码，可在角色身份会话下「系统设置 → 平台账号密码」设置；已有账号凭当前密码修改。
 
 历史角色归属与平台绑定关系保留；停用账号的旧 token 立即失效。
+
+### Killboard 权限边界
+
+- **管理员/军官**（`super_admin` / `admin` / `officer`）：查看全量 Killmail。
+- **普通用户**：仅可查看名下角色参与的 Killmail，以及已授予军团击杀 scope 的军团/联盟成员记录。
+- **角色同步**：角色自身会话或平台账号名下角色可同步，且该角色需授予 `esi-killmails.read_killmails.v1`。
+- **军团同步**：用户需拥有属于目标军团且授予 `esi-killmails.read_corporation_killmails.v1` 的角色；管理员也必须使用实际具备授权和可用 token 的角色执行同步。
 
 ## 演示模式（无需 SSO）
 
@@ -90,7 +123,7 @@ EVE_SSO_CLIENT_SECRET=你的Secret（国服通常可留空）
 EVE_DEVICE_ID=对应device_id
 EVE_ESI_BASE_URL=https://ali-esi.evepc.163.com
 EVE_SSO_REDIRECT_URI=https://ali-esi.evepc.163.com/ui/oauth2-redirect.html
-EVE_SCOPES=esi-wallet.read_character_wallet.v1 esi-characters.read_contacts.v1 esi-skills.read_skills.v1
+EVE_SCOPES=esi-wallet.read_character_wallet.v1 esi-characters.read_contacts.v1 esi-skills.read_skills.v1 esi-killmails.read_killmails.v1
 ALLOW_MOCK_LOGIN=false
 JWT_SECRET=换成随机长字符串
 ```
@@ -103,7 +136,9 @@ JWT_SECRET=换成随机长字符串
 
 > 复用的是官方 ESI 网页自身的 client_id（网易官方未开放申请渠道），与各第三方工具站同源共用，token 只在本系统内使用、不会泄露给第三方。
 
-> 军团级数据（成员/资产/钱包/军税）需要该军团具备 CEO/Director 角色的成员完成 SSO 授权（对应 scope）。授权 scope 组合见 `server/src/esi/esi.sync.service.ts` 的 `ESI_SCOPES`。
+> 军团级数据（成员/资产/钱包/军税/击杀记录）需要该军团具备 CEO/Director 角色的成员完成 SSO 授权。UI 可选 scope 清单以 `server/src/esi/scope-registry.ts` 为准；同步引擎使用的常量见 `server/src/esi/esi.sync.service.ts` 的 `ESI_SCOPES`。
+
+> Killboard：角色击杀使用 `esi-killmails.read_killmails.v1`；军团击杀需额外勾选 `esi-killmails.read_corporation_killmails.v1`（corp 组，非默认只读模板），并由该军团具备 Director/CEO 权限的角色完成授权。
 
 ## 公网部署清单
 
@@ -124,6 +159,7 @@ DB_MIGRATIONS_RUN=true
 - 生产默认执行未应用的 TypeORM migration；`DB_SYNCHRONIZE` 保持 `false`，无需临时自动建表。
 - 数据库变更流程：在 `server/` 下执行 `npm run migration:generate -- src/database/migrations/<变更名>`，检查生成文件后部署，启动时自动执行；也可用 `npm run migration:show` / `npm run migration:run` 人工管理。
 - 初始 migration 对已存在的 `synchronize` 库是幂等的，并会把 `structure_alerts.structureId` 从 integer 转为文本。
+- Killboard 数据表（`killmails` / `killmail_participants`）由 `AddKillmails1797292800002` 创建，生产无需手工建表。
 - JWT 仅通过 `Authorization` 头传递；SSO 回调 token 放在前端 hash 中，不进入服务端日志。
 
 ## 安全合规
@@ -169,6 +205,8 @@ APP_SECRET=
 
 **联盟数据**：联盟军团列表自动注册、公开信息
 
+**击杀记录（Killboard）**：角色/军团近期 killmail 列表、killmail 详情公共接口、结构化参与者与物品落库；舰船/物品名复用 `universe_types`，星系名复用 `universe_systems`，损失估值复用市场均价缓存
+
 **宇宙/市场**：名称批量解析、物品/星系/建筑、市场均价缓存（资产估值）、服务器状态
 
 ## 已实现功能
@@ -178,12 +216,15 @@ APP_SECRET=
 - ✅ ESI 同步引擎：角色/军团数据管线，真实 ESI 与 Mock 演示双通道
 - ✅ 组织架构树（联盟 → 军团 → 成员）与组织 CRUD
 - ✅ 成员管理：SP/安全等级/军团职位/最近登录/军税贡献，搜索排序分页
+- ✅ 技能中心：角色技能与训练队列、组织技能矩阵、技能分类目录与覆盖率统计
+- ✅ Killboard：独立 killmail 落表、角色/军团击杀同步、统计/筛选/列表/详情、参与者与物品明细
 - ✅ 资产管理：总值/位置分布/物品 Top/蓝图标记/明细分页
 - ✅ 军税财务：月度汇总、税单明细、成员排行、税收趋势、手动录入
 - ✅ 仪表盘：核心指标、税收趋势图、SP 分布饼图、贡献/SP 排行榜
 - ✅ 同步日志、演示数据一键导入
 - ✅ 安全合规：ESI token AES-256-GCM 加密落库、敏感操作二次确认、数据库备份/下载/恢复、TypeORM migration
+- ✅ 自动化测试：后端 Jest 覆盖认证、数据完整性、角色守卫、军团授权与 Killmail 权限/统计；前端 `vue-tsc` 类型检查
 
 ## 后续可扩展
 
-PostgreSQL 迁移、统一 DTO 契约与更完整的自动化测试等。
+PostgreSQL 迁移、统一 DTO 契约与更完整的端到端自动化测试等。
