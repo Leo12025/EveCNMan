@@ -42,13 +42,15 @@ describe('数据完整性与分页', () => {
       }),
       resolveName: jest.fn().mockResolvedValue('Ship'),
     };
-    const service = new SrpService(claims as any, { find: jest.fn().mockResolvedValue([]) } as any, esi as any, {} as any);
+    const access = { assertCan: jest.fn().mockResolvedValue(undefined) };
+    const service = new SrpService(claims as any, { find: jest.fn().mockResolvedValue([]) } as any, esi as any, {} as any, access as any);
+    const actor = { sub: 1, role: 'super_admin' } as any;
     const hash = 'a'.repeat(40);
 
-    const saved = await service.importKillmail({ orgId: 1, orgType: 'corporation', killmailId: 999, hash });
+    const saved = await service.importKillmail({ orgId: 1, orgType: 'corporation', killmailId: 999, hash }, actor);
     expect(saved.killmailHash).toBe(hash);
     await expect(
-      service.importKillmail({ orgId: 1, orgType: 'corporation', killmailId: 999, hash: 'short' }),
+      service.importKillmail({ orgId: 1, orgType: 'corporation', killmailId: 999, hash: 'short' }, actor),
     ).rejects.toThrow(/hash 无效/);
   });
 
@@ -57,7 +59,7 @@ describe('数据完整性与分页', () => {
       create: jest.fn((data: any) => data),
       save: jest.fn(async (data: any) => ({ id: 1, ...data })),
     };
-    const service = new StructureAlertService(alerts as any, {} as any);
+    const service = new StructureAlertService(alerts as any, {} as any, {} as any);
     const bigId = '9007199254740993123';
 
     await service.create(bigId, 'permission-change', 'title', 'message');

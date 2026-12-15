@@ -90,7 +90,7 @@ EVE_SSO_CLIENT_SECRET=你的Secret（国服通常可留空）
 EVE_DEVICE_ID=对应device_id
 EVE_ESI_BASE_URL=https://ali-esi.evepc.163.com
 EVE_SSO_REDIRECT_URI=https://ali-esi.evepc.163.com/ui/oauth2-redirect.html
-EVE_SCOPES=esi-wallet.read_character_wallet.v1 esi-corporations.read_corporation_membership.v1 esi-wallet.read_corporation_wallets.v1 esi-assets.read_corporation_assets.v1
+EVE_SCOPES=esi-wallet.read_character_wallet.v1 esi-characters.read_contacts.v1 esi-skills.read_skills.v1
 ALLOW_MOCK_LOGIN=false
 JWT_SECRET=换成随机长字符串
 ```

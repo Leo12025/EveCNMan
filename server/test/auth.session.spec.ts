@@ -1,4 +1,5 @@
 import { AuthService } from '../src/auth/auth.service';
+import { AuthController } from '../src/auth/auth.controller';
 import { JwtStrategy } from '../src/auth/jwt.strategy';
 import { hashPassword } from '../src/auth/password.util';
 import type { TokenPair, VerifyInfo } from '../src/esi/esi.service';
@@ -36,20 +37,36 @@ function makeService(platformUser?: any) {
     })),
   };
   const accounts = {
+    find: jest.fn().mockResolvedValue([]),
     findOne: jest.fn().mockResolvedValue(null),
     create: jest.fn((data: any) => data),
+    merge: jest.fn((a: any, b: any) => ({ ...a, ...b })),
     save: jest.fn(async (data: any) => ({ id: 10, ...data })),
   };
   const jwt = { sign: jest.fn(() => 'signed-token'), decode: jest.fn() };
   const esi = {
     enabled: true,
+    buildAuthorizeUrl: jest.fn(async () => 'https://sso.example/authorize'),
+    buildAuthorizeUrlWithScopes: jest.fn(async () => 'https://sso.example/authorize'),
     classifyScopes: jest.fn(() => ({ personal: true, corp: false })),
+    hasCorpAuth: jest.fn(() => false),
     personalScopes: [],
     corpScopes: [],
+    scopeCatalog: jest.fn(() => ({ personalScopes: ['esi-skills.read_skills.v1'], corpScopes: [] })),
+  };
+  const tokens = {
+    findOne: jest.fn().mockResolvedValue(null),
+    find: jest.fn().mockResolvedValue([]),
+    create: jest.fn((data: any) => data),
+    save: jest.fn(async (data: any) => data),
   };
   const sync = { ensureAccountOrgs: jest.fn().mockResolvedValue({ created: 0 }) };
-  const service = new AuthService(esi as any, jwt as any, users as any, accounts as any, sync as any);
-  return { service, jwt, users };
+  const access = {
+    grantsOf: jest.fn().mockResolvedValue([]),
+    verifyAndGrant: jest.fn().mockResolvedValue({ id: 1, orgId: 98000001, level: 'officer' }),
+  };
+  const service = new AuthService(esi as any, jwt as any, users as any, accounts as any, tokens as any, sync as any, access as any);
+  return { service, jwt, users, tokens };
 }
 
 describe('AuthService SSO 会话签发', () => {
@@ -71,6 +88,86 @@ describe('AuthService SSO 会话签发', () => {
     const { service, jwt } = makeService(platform);
     await service.loginWithCharacter(verify, tokens, { username: 'boss', password: 'platform-pass' });
     expect(jwt.sign).toHaveBeenCalledWith(expect.objectContaining({ sub: 5, kind: 'platform', role: 'admin' }));
+  });
+
+  it('全量模式同时写入 personal 与 corp token', async () => {
+    const { service, tokens } = makeService();
+    const corpTokens = {
+      accessToken: 'access',
+      refreshToken: 'refresh',
+      expiresIn: 3600,
+      scopes: 'esi-skills.read_skills.v1 esi-wallet.read_corporation_wallets.v1',
+    };
+    await service.loginWithCharacter(verify, corpTokens, undefined, 'both');
+    const kinds = tokens.save.mock.calls.map((call: any[]) => call[0].kind);
+    expect(kinds).toContain('corp');
+    expect(kinds).toContain('personal');
+  });
+
+  it('军团管理模式只写入 corp token', async () => {
+    const { service, tokens } = makeService();
+    const corpTokens = {
+      accessToken: 'access',
+      refreshToken: 'refresh',
+      expiresIn: 3600,
+      scopes: 'esi-skills.read_skills.v1 esi-wallet.read_corporation_wallets.v1',
+    };
+    await service.loginWithCharacter(verify, corpTokens, undefined, 'corp');
+    const kinds = tokens.save.mock.calls.map((call: any[]) => call[0].kind);
+    expect(kinds).toEqual(['corp']);
+  });
+
+  it('授权 state 保存当前平台身份与请求 scopes', async () => {
+    const { service } = makeService();
+    const scopes = ['esi-skills.read_skills.v1', 'esi-corporations.read_divisions.v1'];
+    const { state } = await service.buildAuthorizeUrl('corp', scopes, 'both', 42);
+    expect(service.verifySsoState(state)).toMatchObject({ mode: 'both', actorUserId: 42, scopes });
+  });
+
+  it('SSO 未返回 scope 字段时全量仍写入个人与军团 token', async () => {
+    const { service, tokens } = makeService();
+    const emptyScopeTokens = { accessToken: 'access', refreshToken: 'refresh', expiresIn: 3600, scopes: '' };
+    await service.loginWithCharacter(
+      verify,
+      emptyScopeTokens,
+      undefined,
+      'both',
+      ['esi-skills.read_skills.v1', 'esi-corporations.read_divisions.v1'],
+    );
+    const rows = tokens.save.mock.calls.map((call: any[]) => call[0]);
+    expect(rows.map((row: any) => row.kind)).toEqual(['corp', 'personal']);
+    expect(rows.find((row: any) => row.kind === 'personal').scopes).toBe('esi-skills.read_skills.v1');
+  });
+
+  it('平台身份重新授权只更新绑定关系，不签发新的 SSO 会话', async () => {
+    const { service, jwt, users } = makeService();
+    const platform = { id: 42, username: 'boss', kind: 'platform', role: 'admin', isActive: true };
+    users.findOne.mockImplementation(async ({ where }: any) => (where.id === 42 ? platform : null));
+    await service.bindVerifiedCharacter(42, verify, tokens, 'personal', ['esi-skills.read_skills.v1']);
+    expect(jwt.sign).not.toHaveBeenCalled();
+  });
+
+  it('粘贴码时拒绝把他人发起的授权绑定到当前账号', async () => {
+    const { service } = makeService();
+    const { state } = await service.buildAuthorizeUrl('personal', ['esi-skills.read_skills.v1'], 'personal', 42);
+    await expect(
+      service.bindCharacterToUser(7, `https://sso.example/callback?code=abc&state=${state}`),
+    ).rejects.toThrow(/其他登录用户/);
+  });
+
+  it('SSO 回调识别已登录身份后保持平台会话并跳回设置页', async () => {
+    const callbackTokens = { accessToken: 'access', refreshToken: 'refresh', expiresIn: 3600, scopes: '' };
+    const auth = {
+      verifySsoState: jest.fn(() => ({ mode: 'both' as const, scopes: ['scope-a'], actorUserId: 7 })),
+      exchangeCode: jest.fn().mockResolvedValue(callbackTokens),
+      verifyCharacter: jest.fn().mockResolvedValue(verify),
+      bindVerifiedCharacter: jest.fn().mockResolvedValue({}),
+      loginWithCharacter: jest.fn(),
+    };
+    const result = await new AuthController(auth as any).callback('code', 'state');
+    expect(result.url).toContain('#/settings?auth=done');
+    expect(auth.bindVerifiedCharacter).toHaveBeenCalledWith(7, verify, callbackTokens, 'both', ['scope-a']);
+    expect(auth.loginWithCharacter).not.toHaveBeenCalled();
   });
 
   it('角色身份 token 通过校验且角色固定为 member', async () => {

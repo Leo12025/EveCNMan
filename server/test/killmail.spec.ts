@@ -116,6 +116,10 @@ describe('KillmailService', () => {
         getMarketPrices: jest.fn().mockResolvedValue([]),
       } as any,
       { visibleCharacterIds: jest.fn().mockResolvedValue([10]) } as any,
+      {
+        isPlatformPrivileged: jest.fn((role?: string) => ['super_admin', 'admin', 'officer'].includes(role || '')),
+        visibleOrgIds: jest.fn().mockResolvedValue([]),
+      } as any,
     );
   });
 
