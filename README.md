@@ -162,6 +162,53 @@ DB_MIGRATIONS_RUN=true
 - Killboard 数据表（`killmails` / `killmail_participants`）由 `AddKillmails1797292800002` 创建，生产无需手工建表。
 - JWT 仅通过 `Authorization` 头传递；SSO 回调 token 放在前端 hash 中，不进入服务端日志。
 
+## 带数据迁移到服务器（接续原有数据/登录态）
+
+要“接着原来的数据继续跑”，必须同时迁移 **同一版本代码 + 数据库 + 原密钥配置 + 前端 `/api` 反代**。只搬其中一部分会断档：库丢了业务数据全丢；密钥变了所有人要重新登录，已绑定的 EVE 角色还要逐个重新 SSO 授权。
+
+### 必迁内容
+
+| 内容 | 说明 |
+| --- | --- |
+| 同一版本代码 | `server/src/`、`server/package.json`、`server/package-lock.json`、`server/tsconfig.json`、`server/nest-cli.json`，以及 `web/src/`（或直接部署构建好的 `web/dist/`）。代码版本必须与数据库里的 migration 记录匹配。 |
+| 数据库 | `server/eveman.db`（默认路径，含全部业务数据、`migrations` 记录与加密后的 ESI token）。先停本地后端再复制；或用 `POST /api/system/backup` 生成 `server/backups/eveman-*.db.gz` 后迁移。 |
+| `server/.env` | `JWT_SECRET`、`TOKEN_ENC_KEY` 或 `APP_SECRET` 的值必须 **原样保留**；自定义过的 SSO 配置也要一起迁移。生产环境再按上文调整 `NODE_ENV`、`FRONTEND_URL`、`CORS_ORIGINS` 等。 |
+| 前端部署 | `web/dist/`，并将 `/api` 反代到后端（前端 axios 的 `baseURL` 固定为 `/api`，见 `web/src/api/client.ts`）。 |
+
+可选：`server/backups/` 下的历史备份，便于在服务器上继续查看备份列表和一键恢复。无需迁移 `node_modules/`、`server/dist/` 和日志文件：在服务器上用 `npm ci && npm run build` 重装重建即可，尤其 `better-sqlite3` 是原生模块，不能跨机器复制。
+
+### 迁移步骤
+
+1. 停掉本地后端后复制 `server/eveman.db` 到服务器；若走备份文件，则把 `.db.gz` 放到服务器 `BACKUP_DIR`，用超级管理员调用 `POST /api/system/backups/<文件名>/restore`，恢复后重启后端。
+2. 部署同一版本代码，在服务器 `server/` 和 `web/` 下分别执行 `npm ci && npm run build`。
+3. 将数据库放到 `DB_PATH` 指向的路径（默认 `server/eveman.db`，相对后端启动目录）。
+4. 复制原 `server/.env` 后按生产配置修改（密钥值保持不变）：
+
+```env
+NODE_ENV=production
+JWT_SECRET=<原来的值，不要改>
+TOKEN_ENC_KEY=<原来的值，不要改>
+ALLOW_MOCK_LOGIN=false
+FRONTEND_URL=https://你的域名
+CORS_ORIGINS=https://你的域名
+DB_PATH=eveman.db
+DB_SYNCHRONIZE=false
+DB_MIGRATIONS_RUN=true
+BACKUP_ENABLED=true
+```
+
+5. 前端静态部署时反代 `/api`：
+
+```nginx
+location /api/ {
+    proxy_pass http://127.0.0.1:3000/api/;
+    proxy_set_header Host $host;
+    proxy_set_header Authorization $http_authorization;
+}
+```
+
+6. 启动后确认 migration 自动执行无报错，用原有平台账号登录，并验证 EVE 角色数据可正常同步，以确认 token 加密密钥未变。生产环境不要开启 `DB_SYNCHRONIZE=true`。
+
 ## 安全合规
 
 ### Token AES 加密存储
