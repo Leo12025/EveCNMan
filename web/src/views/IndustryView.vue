@@ -196,7 +196,7 @@ async function doCreateJob() {
 }
 
 async function updateJob(row: any, status: string) {
-  await industryApi.updateJob(row.id, { status });
+  await industryApi.updateJob(row.id, { status, orgId: row.orgId });
   ElMessage.success('状态已更新');
   loadJobs();
 }

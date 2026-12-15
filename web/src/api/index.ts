@@ -7,10 +7,30 @@ export const authApi = {
   /** 平台账号登录（用户名 + 密码） */
   login: (username: string, password: string) => client.post('/auth/login', { username, password }),
   /** scope: personal 个人授权（默认）/ corp 军团授权；scopes 为自定义勾选清单 */
-  authorizeUrl: (opts?: { scope?: 'personal' | 'corp'; state?: string; scopes?: string[] }) =>
+  authorizeUrl: (opts?: {
+    scope?: 'personal' | 'corp';
+    state?: string;
+    scopes?: string[];
+    mode?: 'personal' | 'corp' | 'both';
+  }) =>
     client.get('/auth/authorize-url', {
       params: {
         scope: opts?.scope || 'personal',
+        ...(opts?.mode ? { mode: opts.mode } : {}),
+        ...(opts?.scopes?.length ? { scopes: opts.scopes.join(',') } : {}),
+      },
+    }),
+  /** 已登录用户重新授权：state 记录当前身份，回调不会替换平台会话 */
+  bindAuthorizeUrl: (opts?: {
+    scope?: 'personal' | 'corp';
+    state?: string;
+    scopes?: string[];
+    mode?: 'personal' | 'corp' | 'both';
+  }) =>
+    client.get('/auth/bind-authorize-url', {
+      params: {
+        scope: opts?.scope || 'personal',
+        ...(opts?.mode ? { mode: opts.mode } : {}),
         ...(opts?.scopes?.length ? { scopes: opts.scopes.join(',') } : {}),
       },
     }),
@@ -22,7 +42,7 @@ export const authApi = {
     client.post('/auth/sso-login', { url, username, password }),
   bindCode: (url: string) => client.post('/auth/bind-code', { url }),
   unbind: (id: number) => client.delete(`/auth/accounts/${id}`),
-  refresh: (id: number) => client.post(`/auth/accounts/${id}/refresh`),
+  refresh: (id: number, kind?: 'personal' | 'corp') => client.post(`/auth/accounts/${id}/refresh`, kind ? { kind } : {}),
   accounts: () => client.get('/auth/accounts'),
   /** 平台账号自助设置/修改密码 */
   setPassword: (currentPassword: string | undefined, newPassword: string) =>
@@ -30,6 +50,14 @@ export const authApi = {
   /** EVE 角色身份验证平台密码后切换到平台账号 */
   switchToPlatform: (username: string, password: string) =>
     client.post('/auth/switch-to-platform', { username, password }),
+};
+
+/** 军团级授权：需经 ESI scope + 游戏内角色 + 实测接口验证 */
+export const accessApi = {
+  grants: () => client.get('/access/grants'),
+  verify: (data: { accountId: number; orgId?: number; includeAlliance?: boolean; requestedLevel?: 'officer' | 'director' }) =>
+    client.post('/access/grants/verify', data),
+  revoke: (orgId: number) => client.delete(`/access/grants/${orgId}`),
 };
 
 export const userApi = {
@@ -47,7 +75,7 @@ export const structureApi = {
     client.get('/structures/stats', {
       params: corporationId ? { corporationId } : allianceId ? { allianceId } : undefined,
     }),
-  updateNote: (id: string, note: string) => client.post(`/structures/${id}/note`, { note }),
+  updateNote: (id: string, corporationId: number, note: string) => client.post(`/structures/${id}/note`, { corporationId, note }),
 };
 
 export const configApi = {
@@ -78,15 +106,15 @@ export const recruitApi = {
   submit: (data: any) => client.post('/recruits', data),
   gate: (orgId: number, orgType = 'corporation') => client.get('/recruits/gate', { params: { orgId, orgType } }),
   upsertGate: (data: any) => client.post('/recruits/gate', data),
-  review: (id: number, approve: boolean, note?: string) => client.post(`/recruits/${id}/review`, { approve, note }),
-  join: (id: number, characterId: number) => client.post(`/recruits/${id}/join`, { characterId }),
+  review: (id: number, orgId: number, approve: boolean, note?: string) => client.post(`/recruits/${id}/review`, { orgId, approve, note }),
+  join: (id: number, orgId: number, characterId: number) => client.post(`/recruits/${id}/join`, { orgId, characterId }),
   leave: (characterId: number, orgId: number, reason?: string) => client.post('/recruits/leave', { characterId, orgId, reason }),
 };
 
 export const structureAlertApi = {
   list: (params: any = {}) => client.get('/structure-alerts', { params }),
-  generate: (corporationId: number) => client.post('/structure-alerts/generate', undefined, { params: { corporationId } }),
-  resolve: (id: number) => client.post(`/structure-alerts/${id}/resolve`),
+  generate: (corporationId: number) => client.post('/structure-alerts/generate', { corporationId }),
+  resolve: (id: number, orgId: number) => client.post(`/structure-alerts/${id}/resolve`, { orgId }),
 };
 
 export const skillApi = {
@@ -116,7 +144,7 @@ export const assetApi = {
   logTake: (data: any) => client.post('/assets/logs', data),
   needs: (orgId: number) => client.get('/assets/needs', { params: { orgId } }),
   upsertNeed: (data: any) => client.post('/assets/needs', data),
-  removeNeed: (id: number) => client.delete(`/assets/needs/${id}`),
+  removeNeed: (id: number, orgId: number) => client.delete(`/assets/needs/${id}`, { params: { orgId } }),
   gaps: (orgId: number) => client.get('/assets/gaps', { params: { orgId } }),
 };
 
@@ -127,13 +155,13 @@ export const financeApi = {
   payoutExpense: (id: number, ref?: string) => client.post(`/finance/expenses/${id}/payout`, { ref }),
   computePayout: (data: any) => client.post('/finance/payouts/compute', data),
   listPayouts: (orgId: number) => client.get('/finance/payouts', { params: { orgId } }),
-  finalizePayout: (id: number, status: string, note?: string) => client.post(`/finance/payouts/${id}/finalize`, { status, note }),
+  finalizePayout: (id: number, orgId: number, status: string, note?: string) => client.post(`/finance/payouts/${id}/finalize`, { orgId, status, note }),
 };
 
 export const marketApi = {
   listOrders: (params: any = {}) => client.get('/market/orders', { params }),
   createOrder: (data: any) => client.post('/market/orders', data),
-  cancelOrder: (id: number) => client.post(`/market/orders/${id}/cancel`),
+  cancelOrder: (id: number, orgId: number) => client.post(`/market/orders/${id}/cancel`, { orgId }),
   watches: (typeId?: number) => client.get('/market/watches', { params: typeId ? { typeId } : undefined }),
   watch: (data: any) => client.post('/market/watches', data),
   compare: (typeId: number, regions: number[]) => client.get('/market/compare', { params: { typeId, regions: regions.join(',') } }),
@@ -154,11 +182,11 @@ export const industryApi = {
 export const srpApi = {
   rules: (orgId: number) => client.get('/srp/rules', { params: { orgId } }),
   upsertRule: (data: any) => client.post('/srp/rules', data),
-  removeRule: (id: number) => client.delete(`/srp/rules/${id}`),
+  removeRule: (id: number, orgId: number) => client.delete(`/srp/rules/${id}`, { params: { orgId } }),
   import: (data: any) => client.post('/srp/import', data),
   claims: (params: any = {}) => client.get('/srp/claims', { params }),
-  review: (id: number, approve: boolean, reason?: string) => client.post(`/srp/claims/${id}/review`, { approve, reason }),
-  paid: (id: number, ref?: string) => client.post(`/srp/claims/${id}/paid`, { ref }),
+  review: (id: number, orgId: number, approve: boolean, reason?: string) => client.post(`/srp/claims/${id}/review`, { orgId, approve, reason }),
+  paid: (id: number, orgId: number, ref?: string) => client.post(`/srp/claims/${id}/paid`, { orgId, ref }),
   monthly: (orgId: number) => client.get('/srp/monthly', { params: { orgId } }),
 };
 
@@ -167,9 +195,9 @@ export const fleetApi = {
   create: (data: any) => client.post('/fleets', data),
   detail: (id: number) => client.get(`/fleets/${id}`),
   update: (id: number, data: any) => client.post(`/fleets/${id}`, data),
-  ping: (id: number, channels: string) => client.post(`/fleets/${id}/ping`, { channels }),
+  ping: (id: number, orgId: number, channels: string) => client.post(`/fleets/${id}/ping`, { orgId, channels }),
   signup: (data: any) => client.post('/fleets/signups', data),
-  attendance: (id: number, attended: boolean) => client.post(`/fleets/signups/${id}/attendance`, { attended }),
+  attendance: (id: number, orgId: number, attended: boolean) => client.post(`/fleets/signups/${id}/attendance`, { orgId, attended }),
   participation: (orgId: number) => client.get('/fleets/stats/participation', { params: { orgId } }),
 };
 
@@ -177,11 +205,11 @@ export const diplomacyApi = {
   list: (orgId: number) => client.get('/diplomacy', { params: { orgId } }),
   relation: (orgId: number, relation: string) => client.get(`/diplomacy/relation/${relation}`, { params: { orgId } }),
   upsert: (data: any) => client.post('/diplomacy', data),
-  remove: (id: number) => client.delete(`/diplomacy/${id}`),
+  remove: (id: number, orgId: number) => client.delete(`/diplomacy/${id}`, { params: { orgId } }),
   transfers: (status?: string) => client.get('/diplomacy/transfers', { params: status ? { status } : undefined }),
   createTransfer: (data: any) => client.post('/diplomacy/transfers', data),
-  reviewTransfer: (id: number, approve: boolean, note?: string) => client.post(`/diplomacy/transfers/${id}/review`, { approve, note }),
-  completeTransfer: (id: number) => client.post(`/diplomacy/transfers/${id}/complete`),
+  reviewTransfer: (id: number, orgId: number, approve: boolean, note?: string) => client.post(`/diplomacy/transfers/${id}/review`, { orgId, approve, note }),
+  completeTransfer: (id: number, orgId: number) => client.post(`/diplomacy/transfers/${id}/complete`, { orgId }),
 };
 
 export const notifyApi = {
@@ -225,18 +253,11 @@ export const esiWriteApi = {
   sendMail: (id: number, data: any) => client.post(`/esi/write/mail/${id}/send`, data),
   organizeMail: (id: number, data: any) => client.post(`/esi/write/mail/${id}/organize`, data),
   respondCalendar: (id: number, data: any) => client.post(`/esi/write/calendar/${id}/respond`, data),
-  manageCalendar: (id: number, data: any) => client.post(`/esi/write/calendar/${id}/manage`, data),
   openWindow: (id: number, data: any) => client.post(`/esi/write/ui/${id}/window`, data),
   setWaypoint: (id: number, data: any) => client.post(`/esi/write/ui/${id}/waypoint`, data),
   contacts: (id: number, data: any) => client.post(`/esi/write/contacts/${id}`, data),
-  bookmarks: (id: number, data: any) => client.post(`/esi/write/bookmarks/${id}`, data),
   fittings: (id: number, data: any) => client.post(`/esi/write/fittings/${id}`, data),
-  cancelOrder: (id: number, data: any) => client.post(`/esi/write/orders/${id}/cancel`, data),
-  contracts: (id: number, data: any) => client.post(`/esi/write/contracts/${id}`, data),
-  skills: (id: number, data: any) => client.post(`/esi/write/skills/${id}`, data),
-  clones: (id: number, data: any) => client.post(`/esi/write/clones/${id}`, data),
   fleet: (id: number, data: any) => client.post(`/esi/write/fleet/${id}`, data),
-  moveAsset: (id: number, data: any) => client.post(`/esi/write/assets/${id}/move`, data),
 };
 
 /** EVE Universe 字典与星图 */

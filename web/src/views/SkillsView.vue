@@ -61,10 +61,6 @@
             </el-select>
             <el-button size="small" @click="loadQueue">刷新</el-button>
           </div>
-          <div class="toolbar-right">
-            <el-button v-if="queueAccount" size="small" type="primary" @click="openAddQueue">加入训练队列</el-button>
-            <el-button v-else size="small" disabled title="请先选择自己的角色">加入训练队列</el-button>
-          </div>
         </div>
         <div class="summary-grid">
           <div class="summary-card"><div class="label">队列项数</div><div class="value">{{ fmtNumber(queueItems.length) }}</div></div>
@@ -93,11 +89,6 @@
               <template #default="{ row }">
                 <el-tag v-if="row.queuePosition === 0" size="small" type="success" effect="dark">训练中</el-tag>
                 <el-tag v-else size="small" effect="plain">排队中</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="100" align="right">
-              <template #default="{ row }">
-                <el-button v-if="isOwned(row.characterId)" link type="danger" size="small" @click="removeQueue(row)">移除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -193,7 +184,6 @@
                 <el-table-column label="操作" width="180" align="right">
                   <template #default="{ row }">
                     <el-button link type="primary" size="small" @click.stop="addToMatrix(row)">加入矩阵</el-button>
-                    <el-button link type="primary" size="small" @click.stop="addToQueueFromCatalog(row)">加入队列</el-button>
                   </template>
                 </el-table-column>
               </el-table>
@@ -205,36 +195,6 @@
         </div>
       </el-tab-pane>
     </el-tabs>
-
-    <!-- 加入队列对话框 -->
-    <el-dialog v-model="addQueueVisible" title="加入训练队列" width="520px">
-      <div class="dialog-row"><span class="dialog-label">角色</span><span>{{ queueAccount?.characterName }}</span></div>
-      <div class="dialog-row">
-        <span class="dialog-label">技能</span>
-        <el-select
-          v-model="addQueue.skillId" filterable remote reserve-keyword
-          :remote-method="remoteSkillSearch" :loading="skillSearchLoading"
-          placeholder="搜索技能" style="width: 360px"
-        >
-          <el-option v-for="s in skillOptions" :key="s.typeId" :label="s.name" :value="s.typeId">
-            <span>{{ s.name }}</span><span class="option-id">#{{ s.typeId }}</span>
-          </el-option>
-        </el-select>
-      </div>
-      <div class="dialog-row">
-        <span class="dialog-label">目标等级</span>
-        <el-rate v-model="addQueue.level" :max="5" show-text :texts="['1','2','3','4','5']" />
-      </div>
-      <div class="dialog-row">
-        <span class="dialog-label">队列位置</span>
-        <el-input-number v-model="addQueue.queuePosition" :min="0" :max="queueItems.length" size="small" />
-        <span class="hint-text">0 表示立即开始；留空则追加到末尾</span>
-      </div>
-      <template #footer>
-        <el-button size="small" @click="addQueueVisible = false">取消</el-button>
-        <el-button size="small" type="primary" :loading="addQueueSaving" @click="confirmAddQueue">确定</el-button>
-      </template>
-    </el-dialog>
 
     <!-- 技能详情抽屉 -->
     <el-drawer v-model="detailVisible" :title="detailSkill?.name || '技能详情'" size="480px">
@@ -254,8 +214,8 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
-import { skillApi, authApi, orgApi, universeApi, esiApi, esiWriteApi } from '../api';
+import { ElMessage } from 'element-plus';
+import { skillApi, authApi, orgApi, universeApi, esiApi } from '../api';
 import { fmtNumber } from '../utils/format';
 import { useUserStore } from '../stores/user';
 
@@ -282,17 +242,11 @@ const mineStats = ref<any>({ skillCount: 0, totalSp: 0, avgLevel: 0, byGroup: []
 const queue = reactive({ characterId: undefined as number | undefined });
 const queueItems = ref<any[]>([]);
 const queueLoading = ref(false);
-const queueAccount = computed(() => accounts.value.find((a) => a.characterId === queue.characterId));
 const currentTraining = computed(() => queueItems.value.find((r) => r.queuePosition === 0));
 const queueFinish = computed(() => {
   const dates = queueItems.value.map((r) => r.finishDate).filter(Boolean);
   return dates.length ? dates.sort()[dates.length - 1] : null;
 });
-
-// 加入队列
-const addQueueVisible = ref(false);
-const addQueueSaving = ref(false);
-const addQueue = reactive({ skillId: undefined as number | undefined, level: 1, queuePosition: undefined as number | undefined });
 
 // 组织技能矩阵
 const matrix = reactive({ orgId: undefined as number | undefined, skillIds: [] as number[], q: '', page: 1, pageSize: 50 });
@@ -334,10 +288,6 @@ function accountName(characterId: number) {
   return accounts.value.find((a) => a.characterId === characterId)?.characterName || `#${characterId}`;
 }
 
-function isOwned(characterId: number) {
-  return accounts.value.some((a) => a.characterId === characterId);
-}
-
 function groupName(groupId: number) {
   return skillGroups.value.find((g) => g.groupId === groupId)?.name || `#${groupId}`;
 }
@@ -377,58 +327,6 @@ async function loadQueue() {
 
 function queueRowClass({ row }: any) {
   return row.queuePosition === 0 ? 'current-training-row' : '';
-}
-
-async function openAddQueue() {
-  addQueue.skillId = undefined;
-  addQueue.level = 1;
-  addQueue.queuePosition = undefined;
-  addQueueVisible.value = true;
-  await remoteSkillSearch('');
-}
-
-async function confirmAddQueue() {
-  if (!queueAccount.value) return;
-  if (!addQueue.skillId) {
-    ElMessage.warning('请选择技能');
-    return;
-  }
-  addQueueSaving.value = true;
-  try {
-    await esiWriteApi.skills(queueAccount.value.id, {
-      action: 'add',
-      skillId: addQueue.skillId,
-      level: addQueue.level,
-      ...(addQueue.queuePosition !== undefined ? { queuePosition: addQueue.queuePosition } : {}),
-    });
-    ElMessage.success('已加入训练队列');
-    addQueueVisible.value = false;
-    await loadQueue();
-  } finally {
-    addQueueSaving.value = false;
-  }
-}
-
-async function addToQueueFromCatalog(row: any) {
-  if (!queueAccount.value) {
-    ElMessage.warning('请先在「技能队列」选择一个自己的角色');
-    activeTab.value = 'queue';
-    return;
-  }
-  addQueue.skillId = row.typeId;
-  addQueue.level = 1;
-  addQueue.queuePosition = undefined;
-  addQueueVisible.value = true;
-  await remoteSkillSearch(row.name);
-}
-
-async function removeQueue(row: any) {
-  const acc = accounts.value.find((a) => a.characterId === row.characterId);
-  if (!acc) return;
-  await ElMessageBox.confirm(`移除 ${row.name} 的队列项？`, '确认', { type: 'warning' });
-  await esiWriteApi.skills(acc.id, { action: 'remove', queuePosition: row.queuePosition });
-  ElMessage.success('已移除');
-  await loadQueue();
 }
 
 async function remoteSkillSearch(query: string) {

@@ -28,7 +28,7 @@
             <el-table-column prop="note" label="备注" min-width="180" show-overflow-tooltip />
             <el-table-column label="操作" width="90" fixed="right">
               <template #default="{ row }">
-                <el-button v-if="store.isAdmin" size="small" type="danger" plain @click="removeRelation(row)">删除</el-button>
+                <el-button v-if="store.isOfficer" size="small" type="danger" plain @click="removeRelation(row)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -71,7 +71,7 @@
                   <el-button size="small" type="success" @click="reviewTransfer(row, true)">同意</el-button>
                   <el-button size="small" type="danger" plain @click="reviewTransfer(row, false)">拒绝</el-button>
                 </template>
-                <el-button v-if="row.status === 'approved' && store.isAdmin" size="small" type="primary" @click="completeTransfer(row)">完成</el-button>
+                <el-button v-if="row.status === 'approved' && store.isOfficer" size="small" type="primary" @click="completeTransfer(row)">完成</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -165,7 +165,7 @@ async function doRelation() {
 
 async function removeRelation(row: any) {
   await ElMessageBox.confirm('确认删除该关系？', '删除关系');
-  await diplomacyApi.remove(row.id);
+  await diplomacyApi.remove(row.id, row.orgId);
   ElMessage.success('已删除');
   loadRelations();
 }
@@ -179,13 +179,13 @@ async function doTransfer() {
 }
 
 async function reviewTransfer(row: any, approve: boolean) {
-  await diplomacyApi.reviewTransfer(row.id, approve);
+  await diplomacyApi.reviewTransfer(row.id, row.fromOrgId, approve);
   ElMessage.success(approve ? '已同意' : '已拒绝');
   loadTransfers();
 }
 
 async function completeTransfer(row: any) {
-  await diplomacyApi.completeTransfer(row.id);
+  await diplomacyApi.completeTransfer(row.id, row.fromOrgId);
   ElMessage.success('转会已完成');
   loadTransfers();
 }

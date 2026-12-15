@@ -33,10 +33,10 @@
         </div>
       </el-tab-pane>
 
-      <el-tab-pane label="Webhook 配置" name="configs">
+      <el-tab-pane v-if="store.isAdmin || store.canAny('notify:config')" label="Webhook 配置" name="configs">
         <div class="toolbar">
           <div class="toolbar-right">
-            <el-button v-if="store.isAdmin" size="small" type="primary" plain @click="configVisible = true">新增 Webhook</el-button>
+            <el-button v-if="store.isAdmin || store.canAny('notify:config')" size="small" type="primary" plain @click="configVisible = true">新增 Webhook</el-button>
           </div>
         </div>
         <div class="panel">
@@ -58,7 +58,7 @@
             </el-table-column>
             <el-table-column label="操作" width="90" fixed="right">
               <template #default="{ row }">
-                <el-button v-if="store.isAdmin" size="small" type="danger" plain @click="removeConfig(row)">删除</el-button>
+                <el-button v-if="store.isAdmin || store.canAny('notify:config')" size="small" type="danger" plain @click="removeConfig(row)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -112,7 +112,7 @@ const configForm = reactive({ name: '', type: 'discord', url: '', events: '*', e
 
 onMounted(() => {
   load();
-  loadConfigs();
+  if (store.isAdmin || store.canAny('notify:config')) loadConfigs();
 });
 
 async function load() {

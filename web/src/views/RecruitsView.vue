@@ -14,7 +14,7 @@
       </div>
       <div class="toolbar-right">
         <el-button size="small" @click="gateVisible = true">门槛配置</el-button>
-        <el-button v-if="store.isAdmin" size="small" type="primary" plain @click="submitVisible = true">新增申请</el-button>
+        <el-button size="small" type="primary" plain @click="submitVisible = true">新增申请</el-button>
       </div>
     </div>
 
@@ -51,14 +51,14 @@
         </el-table-column>
         <el-table-column label="操作" width="220" fixed="right">
           <template #default="{ row }">
-            <template v-if="row.status === 'pending' && (store.isAdmin || store.isOfficer)">
+            <template v-if="row.status === 'pending' && store.isOfficer">
               <el-button size="small" type="success" @click="doReview(row, true)">通过</el-button>
               <el-button size="small" type="danger" plain @click="doReview(row, false)">拒绝</el-button>
             </template>
-            <template v-if="row.status === 'approved' && store.isAdmin">
+            <template v-if="row.status === 'approved' && store.isOfficer">
               <el-button size="small" type="primary" @click="doJoin(row)">加团</el-button>
             </template>
-            <el-button v-if="row.status === 'joined' && store.isAdmin" size="small" type="danger" plain @click="doLeave(row)">移出</el-button>
+            <el-button v-if="row.status === 'joined' && store.isOfficer" size="small" type="danger" plain @click="doLeave(row)">移出</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -172,14 +172,14 @@ async function doSubmit() {
 
 async function doReview(row: any, approve: boolean) {
   const note = approve ? '' : (await promptNote('拒绝原因')) || '';
-  await recruitApi.review(row.id, approve, note);
+  await recruitApi.review(row.id, row.orgId, approve, note);
   ElMessage.success(approve ? '已通过' : '已拒绝');
   load();
 }
 
 async function doJoin(row: any) {
   const { value } = await ElMessageBox.prompt('请输入该角色的 EVE 角色 ID', '确认加团', { inputPattern: /^\d+$/, inputErrorMessage: '角色 ID 必须为数字' });
-  await recruitApi.join(row.id, Number(value));
+  await recruitApi.join(row.id, row.orgId, Number(value));
   ElMessage.success('已加团');
   load();
 }

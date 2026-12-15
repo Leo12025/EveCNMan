@@ -148,19 +148,6 @@ const OPS: Record<string, OpDef> = {
     build: (f) => ({ eventId: f.eventId, response: f.response }),
     call: (id, b) => esiWriteApi.respondCalendar(id, b),
   },
-  'calendar.manage': {
-    feature: 'calendar.manage',
-    fields: [
-      { key: 'action', label: '操作', type: 'select', default: 'create', options: [{ label: '创建', value: 'create' }, { label: '修改', value: 'update' }, { label: '删除', value: 'delete' }] },
-      { key: 'eventId', label: '事件ID', type: 'number', visible: (f) => f.action !== 'create' },
-      { key: 'title', label: '标题', type: 'text', visible: (f) => f.action !== 'delete' },
-      { key: 'date', label: '开始时间（ISO 8601）', type: 'text', placeholder: '2026-12-20T19:00:00', visible: (f) => f.action !== 'delete' },
-      { key: 'duration', label: '时长（分钟）', type: 'number', default: 60, visible: (f) => f.action !== 'delete' },
-      { key: 'description', label: '说明', type: 'textarea', visible: (f) => f.action !== 'delete' },
-    ],
-    build: (f) => ({ action: f.action, eventId: f.eventId, title: f.title, date: f.date, duration: f.duration, description: f.description }),
-    call: (id, b) => esiWriteApi.manageCalendar(id, b),
-  },
   'ui.openWindow': {
     feature: 'ui.openWindow',
     fields: [
@@ -183,26 +170,12 @@ const OPS: Record<string, OpDef> = {
   'contacts.write': {
     feature: 'contacts.write',
     fields: [
-      { key: 'action', label: '操作', type: 'select', default: 'add', options: [{ label: '添加', value: 'add' }, { label: '修改', value: 'update' }, { label: '删除', value: 'delete' }, { label: '公告', value: 'announcement' }] },
-      { key: 'contactIds', label: '联系人ID（逗号分隔）', type: 'text', visible: (f) => f.action !== 'announcement' },
+      { key: 'action', label: '操作', type: 'select', default: 'add', options: [{ label: '添加', value: 'add' }, { label: '修改', value: 'update' }, { label: '删除', value: 'delete' }] },
+      { key: 'contactIds', label: '联系人ID（逗号分隔）', type: 'text' },
       { key: 'standing', label: '声望（-10 ~ 10）', type: 'number', default: 10, visible: (f) => f.action === 'add' || f.action === 'update' },
-      { key: 'message', label: '公告内容', type: 'textarea', visible: (f) => f.action === 'announcement' },
     ],
-    build: (f) => ({ action: f.action, contactIds: numList(f.contactIds), standing: f.standing, message: f.message }),
+    build: (f) => ({ action: f.action, contactIds: numList(f.contactIds), standing: f.standing }),
     call: (id, b) => esiWriteApi.contacts(id, b),
-  },
-  'bookmarks.write': {
-    feature: 'bookmarks.write',
-    fields: [
-      { key: 'action', label: '操作', type: 'select', default: 'create', options: [{ label: '创建', value: 'create' }, { label: '删除', value: 'delete' }] },
-      { key: 'bookmarkId', label: '书签ID', type: 'number', visible: (f) => f.action === 'delete' },
-      { key: 'folderId', label: '书签文件夹ID', type: 'number', visible: (f) => f.action === 'create' },
-      { key: 'locationId', label: '位置ID', type: 'number', visible: (f) => f.action === 'create' },
-      { key: 'name', label: '名称', type: 'text', visible: (f) => f.action === 'create' },
-      { key: 'note', label: '备注', type: 'textarea', visible: (f) => f.action === 'create' },
-    ],
-    build: (f) => ({ action: f.action, bookmarkId: f.bookmarkId, folderId: f.folderId, locationId: f.locationId, name: f.name, note: f.note }),
-    call: (id, b) => esiWriteApi.bookmarks(id, b),
   },
   'fittings.write': {
     feature: 'fittings.write',
@@ -219,46 +192,6 @@ const OPS: Record<string, OpDef> = {
       return { action: f.action, fittingId: f.fittingId, name: f.name, shipTypeId: f.shipTypeId, items };
     },
     call: (id, b) => esiWriteApi.fittings(id, b),
-  },
-  'orders.cancel': {
-    feature: 'orders.cancel',
-    fields: [
-      { key: 'orderId', label: '挂单ID', type: 'number' },
-      { key: 'ownerType', label: '归属', type: 'select', default: 'character', options: [{ label: '角色', value: 'character' }, { label: '军团', value: 'corporation' }] },
-    ],
-    build: (f) => ({ orderId: f.orderId, ownerType: f.ownerType }),
-    call: (id, b) => esiWriteApi.cancelOrder(id, b),
-  },
-  'contracts.respond': {
-    feature: 'contracts.respond',
-    fields: [
-      { key: 'contractId', label: '合同ID', type: 'number' },
-      { key: 'action', label: '操作', type: 'select', default: 'accept', options: [{ label: '接受', value: 'accept' }, { label: '拒绝', value: 'decline' }] },
-    ],
-    build: (f) => ({ contractId: f.contractId, action: f.action }),
-    call: (id, b) => esiWriteApi.contracts(id, b),
-  },
-  'skills.queue': {
-    feature: 'skills.queue',
-    fields: [
-      { key: 'action', label: '操作', type: 'select', default: 'add', options: [{ label: '添加技能', value: 'add' }, { label: '移除队列项', value: 'remove' }] },
-      { key: 'skillId', label: '技能ID', type: 'number', visible: (f) => f.action === 'add' },
-      { key: 'level', label: '目标等级（1-5）', type: 'number', default: 5, visible: (f) => f.action === 'add' },
-      { key: 'queuePosition', label: '队列位置（从 0 开始）', type: 'number', visible: (f) => f.action === 'remove' },
-    ],
-    build: (f) => ({ action: f.action, skillId: f.skillId, level: f.level, queuePosition: f.queuePosition }),
-    call: (id, b) => esiWriteApi.skills(id, b),
-  },
-  'clones.manage': {
-    feature: 'clones.manage',
-    fields: [
-      { key: 'action', label: '操作', type: 'select', default: 'activate', options: [{ label: '激活克隆', value: 'activate' }, { label: '购买克隆', value: 'buy' }] },
-      { key: 'cloneId', label: '克隆ID', type: 'number', visible: (f) => f.action === 'activate' },
-      { key: 'typeId', label: '克隆类型ID', type: 'number', visible: (f) => f.action === 'buy' },
-      { key: 'name', label: '克隆名称', type: 'text', visible: (f) => f.action === 'buy' },
-    ],
-    build: (f) => ({ action: f.action, cloneId: f.cloneId, typeId: f.typeId, name: f.name }),
-    call: (id, b) => esiWriteApi.clones(id, b),
   },
   'fleet.manage': {
     feature: 'fleet.manage',
@@ -282,17 +215,6 @@ const OPS: Record<string, OpDef> = {
     ],
     build: (f) => ({ ...f }),
     call: (id, b) => esiWriteApi.fleet(id, b),
-  },
-  'assets.move': {
-    feature: 'assets.move',
-    fields: [
-      { key: 'itemId', label: '物品ID', type: 'number' },
-      { key: 'destinationFlag', label: '目标位置标志位', type: 'number', help: '例如 2 = 货舱，常见值可参考 ESI 文档' },
-      { key: 'quantity', label: '数量', type: 'number', default: 1 },
-      { key: 'ownerType', label: '归属', type: 'select', default: 'character', options: [{ label: '角色', value: 'character' }, { label: '军团', value: 'corporation' }] },
-    ],
-    build: (f) => ({ itemId: f.itemId, destinationFlag: f.destinationFlag, quantity: f.quantity, ownerType: f.ownerType }),
-    call: (id, b) => esiWriteApi.moveAsset(id, b),
   },
 };
 

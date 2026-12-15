@@ -76,7 +76,7 @@ async function generate() {
 }
 
 async function resolve(row: any) {
-  await structureAlertApi.resolve(row.id);
+  await structureAlertApi.resolve(row.id, row.orgId);
   ElMessage.success('已处理');
   load();
 }

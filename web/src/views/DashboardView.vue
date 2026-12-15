@@ -126,7 +126,7 @@ const stats = reactive([
 const rankings = reactive({ taxRanking: [] as any[], spRanking: [] as any[], miningRanking: [] as any[], kbRanking: [] as any[] });
 const todos = reactive({ expired: 0, noCorp: 0, noRole: false });
 
-const isAdmin = computed(() => store.isAdmin);
+const isAdmin = computed(() => store.isPlatformPrivileged);
 const scopeLabel = computed(() => (isAdmin.value ? '全平台' : '我的组织'));
 const displayName = computed(() => (store.user?.username || '').replace(/^eve:/, '') || '用户');
 const identityDesc = computed(() =>

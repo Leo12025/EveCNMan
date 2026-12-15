@@ -46,7 +46,7 @@
       </el-table-column>
       <el-table-column label="操作" width="90" align="center">
         <template #default="{ row }">
-          <el-button size="small" type="primary" plain @click="openEdit(row)">编辑</el-button>
+          <el-button v-if="store.can(row.orgId, 'member:update')" size="small" type="primary" plain @click="openEdit(row)">编辑</el-button>
         </template>
       </el-table-column>
       <el-table-column label="SP" width="120" align="right" sortable :sort-by="'sp'">
@@ -99,12 +99,15 @@
     </div>
 
     <el-dialog v-model="editVisible" title="编辑成员" width="440px">
-      <el-form label-width="60px">
-        <el-form-item label="备注">
-          <el-input v-model="editForm.note" type="textarea" :rows="3" placeholder="分工、职责等说明" />
+      <el-form label-width="80px">
+        <el-form-item label="状态">
+          <el-switch v-model="editForm.isActive" active-text="活跃" inactive-text="离团" />
         </el-form-item>
-        <el-form-item label="标记">
-          <el-input v-model="editForm.tags" placeholder="用逗号分隔，如：核心成员, 新人" />
+        <el-form-item label="本月军税">
+          <el-input-number v-model="editForm.monthlyTax" :min="0" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="军团职位">
+          <el-input v-model="editForm.roles" placeholder="用逗号分隔，如：Director, CEO" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -134,7 +137,7 @@ const query = reactive({ orgId: undefined as number | undefined, search: '', sor
 
 const editVisible = ref(false);
 const editRow = ref<any>(null);
-const editForm = reactive({ note: '', tags: '' as string });
+const editForm = reactive({ isActive: true, monthlyTax: 0, roles: '' as string });
 const saving = ref(false);
 const tierStats = ref<Record<string, number>>({});
 
@@ -172,8 +175,10 @@ function openDetail(row: any) {
 
 function openEdit(row: any) {
   editRow.value = row;
-  editForm.note = row.note || '';
-  editForm.tags = (row.tags || []).join(', ');
+  editForm.isActive = !!row.isActive;
+  editForm.monthlyTax = Number(row.monthlyTax) || 0;
+  const roles = Array.isArray(row.roles) ? row.roles : row.roles ? JSON.parse(row.roles) : [];
+  editForm.roles = roles.join(', ');
   editVisible.value = true;
 }
 
@@ -181,13 +186,18 @@ async function saveEdit() {
   if (!editRow.value) return;
   saving.value = true;
   try {
-    const tags = editForm.tags
+    const roles = editForm.roles
       .split(',')
-      .map((t) => t.trim())
+      .map((r) => r.trim())
       .filter(Boolean);
-    await memberApi.update(editRow.value.characterId, { note: editForm.note, tags: JSON.stringify(tags) });
-    editRow.value.note = editForm.note;
-    editRow.value.tags = tags;
+    await memberApi.update(editRow.value.characterId, {
+      isActive: editForm.isActive,
+      monthlyTax: editForm.monthlyTax,
+      roles,
+    });
+    editRow.value.isActive = editForm.isActive;
+    editRow.value.monthlyTax = editForm.monthlyTax;
+    editRow.value.roles = roles;
     editVisible.value = false;
     ElMessage.success('已保存');
   } finally {

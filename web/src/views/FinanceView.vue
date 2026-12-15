@@ -98,10 +98,10 @@
             </el-table-column>
             <el-table-column label="操作" width="140" fixed="right">
               <template #default="{ row }">
-                <template v-if="row.status === 'draft' && store.isAdmin">
+                <template v-if="row.status === 'draft' && (store.isAdmin || store.canAny('payout:finalize'))">
                   <el-button size="small" type="success" @click="finalize(row, 'approved')">批准</el-button>
                 </template>
-                <template v-if="row.status === 'approved' && store.isAdmin">
+                <template v-if="row.status === 'approved' && (store.isAdmin || store.canAny('payout:finalize'))">
                   <el-button size="small" type="primary" @click="finalize(row, 'paid')">发放</el-button>
                 </template>
               </template>
@@ -267,7 +267,7 @@ async function finalize(row: any, status: string) {
   } else {
     await ElMessageBox.confirm('确认批准该期分红计算？批准后仅可发放。', '批准确认', { type: 'warning' });
   }
-  await financeApi.finalizePayout(row.id, status);
+  await financeApi.finalizePayout(row.id, row.orgId, status);
   ElMessage.success(status === 'approved' ? '已批准' : '已标记发放');
   loadPayouts();
 }

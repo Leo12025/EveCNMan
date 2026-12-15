@@ -166,6 +166,11 @@
     <!-- 添加监控 -->
     <el-dialog v-model="watchVisible" title="添加价格监控" width="460px">
       <el-form :model="watchForm" label-width="90px">
+        <el-form-item label="军团" required>
+          <el-select v-model="watchForm.orgId" style="width: 100%">
+            <el-option v-for="o in orgOptions" :key="o.id" :label="o.name" :value="o.id" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="物品名" required><el-input v-model="watchForm.typeName" /></el-form-item>
         <el-form-item label="TypeID"><el-input-number v-model="watchForm.typeId" :min="0" style="width: 100%" /></el-form-item>
         <el-form-item label="区域">
@@ -217,7 +222,7 @@ const regions = [
 ];
 const query = reactive({ orgId: undefined as number | undefined, side: undefined as string | undefined });
 const orderForm = reactive({ orgId: undefined as number | undefined, typeName: '', typeId: 0, regionId: 10000001, side: 'buy', price: 0, volumeRemain: 1, watchPrice: undefined as number | undefined });
-const watchForm = reactive({ typeName: '', typeId: 0, regionId: 10000001 });
+const watchForm = reactive({ orgId: undefined as number | undefined, typeName: '', typeId: 0, regionId: 10000001 });
 
 onMounted(async () => {
   orgOptions.value = (await orgApi.list({ managedOnly: true, type: 'corporation' })).filter((o: any) => o.type === 'corporation');
@@ -249,7 +254,7 @@ async function doCreateOrder() {
 
 async function cancelOrder(row: any) {
   await ElMessageBox.confirm(`确认撤销 ${row.typeName} 的挂单？`, '撤销挂单');
-  await marketApi.cancelOrder(row.id);
+  await marketApi.cancelOrder(row.id, row.orgId);
   ElMessage.success('已撤单');
   loadOrders();
 }
@@ -292,7 +297,7 @@ function renderTrend(series: any[]) {
 onUnmounted(() => { trendChart?.dispose(); });
 
 async function doWatch() {
-  if (!watchForm.typeName) return ElMessage.warning('请输入物品名');
+  if (!watchForm.orgId || !watchForm.typeName) return ElMessage.warning('请选择军团并输入物品名');
   const region = regions.find((r) => r.id === watchForm.regionId);
   await marketApi.watch({ ...watchForm, typeName: watchForm.typeName, regionName: region?.name, buy: 0, sell: 0, volume: 0, outOfStock: false });
   ElMessage.success('监控已添加');

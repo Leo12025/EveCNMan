@@ -59,35 +59,35 @@
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="Token" width="90" align="center">
-              <template #default="{ row }">
-                <el-tag :type="row.tokenExpired ? 'danger' : 'success'" size="small" effect="plain">
-                  {{ row.tokenExpired ? '过期' : '正常' }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="授权状态" width="170" align="center">
+            <el-table-column label="Token 状态" width="230" align="center">
               <template #default="{ row }">
                 <div class="auth-cell">
-                  <el-tag size="small" effect="plain" :type="row.auth?.personal ? 'success' : 'info'">
-                    个人{{ row.auth?.personal ? '已授权' : '未授权' }}
+                  <el-tag size="small" effect="plain" :type="tokenState(row, 'personal') === '正常' ? 'success' : tokenState(row, 'personal') === '未授权' ? 'info' : 'danger'">
+                    个人：{{ tokenState(row, 'personal') }}
                   </el-tag>
-                  <el-tag size="small" effect="plain" :type="row.auth?.corp ? 'warning' : 'info'">
-                    军团{{ row.auth?.corp ? '已授权' : '未授权' }}
+                  <el-button
+                    v-if="row.tokens?.personal?.authorized"
+                    size="small" text
+                    @click="refreshToken(row, 'personal')"
+                  >刷新个人</el-button>
+                  <el-tag size="small" effect="plain" :type="tokenState(row, 'corp') === '正常' ? 'warning' : tokenState(row, 'corp') === '未授权' ? 'info' : 'danger'">
+                    军团：{{ tokenState(row, 'corp') }}
                   </el-tag>
-                  <el-button v-if="!row.auth?.corp" size="small" text type="warning" @click="corpAuth(row)">
-                    升级军团授权
-                  </el-button>
+                  <el-button
+                    v-if="row.tokens?.corp?.authorized"
+                    size="small" text
+                    @click="refreshToken(row, 'corp')"
+                  >刷新军团</el-button>
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="240" align="center">
+            <el-table-column label="操作" width="270" align="center">
               <template #default="{ row }">
                 <el-button size="small" text type="primary" @click="syncAccount(row)">同步</el-button>
-                <el-button size="small" text type="warning" @click="reauth(row)">
-                  {{ row.auth?.corp ? '重新·军团' : '重新·个人' }}
+                <el-button size="small" text type="warning" @click="reauth(row, 'personal')">重授个人</el-button>
+                <el-button size="small" text type="warning" @click="reauth(row, 'corp')">
+                  {{ row.tokens?.corp?.authorized ? '重授军团' : '升级军团' }}
                 </el-button>
-                <el-button size="small" text @click="refreshToken(row)">刷新</el-button>
                 <el-button size="small" text type="danger" @click="unbind(row)">解绑</el-button>
               </template>
             </el-table-column>
@@ -146,6 +146,9 @@
             </div>
             <div class="scope-summary">
               已选 <b>{{ selectedScopes.length }}</b> 项权限
+              <el-tag size="small" :type="writeMode === 'personal' ? 'success' : writeMode === 'corp' ? 'warning' : 'danger'" effect="plain" class="risk-tag">
+                写入{{ writeMode === 'both' ? '军团 + 个人 Token' : writeMode === 'corp' ? '军团 Token' : '个人 Token' }}
+              </el-tag>
               <span v-if="highRiskCount" class="high-risk">其中高风险 {{ highRiskCount }} 项，请确认必要</span>
             </div>
             <div class="scope-groups">
@@ -196,7 +199,7 @@
           <el-collapse class="sso-help">
             <el-collapse-item title="国服 SSO 授权说明（首次使用必读）" name="sso">
               <div class="hint">
-                1. 首次授权前先访问 <code>login.evepc.163.com/account/logoff</code> 清理网易账号登录缓存；<br />
+                1. 首次授权前先访问 <a href="https://login.evepc.163.com/account/logoff" target="_blank" rel="noopener noreferrer"><code>login.evepc.163.com/account/logoff</code></a> 清理网易账号登录缓存；<br />
                 2. 在弹窗中用网易账号登录并确认授权；<br />
                 3. 授权后浏览器停在 <code>ali-esi.evepc.163.com/ui/oauth2-redirect.html</code>；<br />
                 4. 复制地址栏完整 URL 粘贴到步骤 3，授权码有效期很短，请尽快提交。
@@ -208,6 +211,60 @@
             当前为演示模式：网易官方未开放 client_id 申请，系统默认复用官方 ESI 网页自带 client_id
             (<code>bc90aa496a404724a93f41b4f4e97761</code>)，可直接绑定角色。
           </div>
+        </div>
+      </el-tab-pane>
+
+      <!-- ============ 军团授权管理 ============ -->
+      <el-tab-pane name="corpGrants">
+        <template #label><span class="tab-label">军团授权</span></template>
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">我的军团授权</div>
+              <div class="hint">军团授权用于按组织维度访问成员、资产、财务等军团级数据；总监级授权由系统实测 ESI 权限后授予。</div>
+            </div>
+          </div>
+          <el-table v-if="store.corpGrants.length" :data="store.corpGrants" size="small" style="width: 100%" class="dark-table">
+            <el-table-column prop="orgName" label="组织" min-width="160" />
+            <el-table-column label="级别" width="100">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.level === 'director' ? 'warning' : 'info'" effect="plain">
+                  {{ levelLabel(row.level) }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="验证时间" width="170">
+              <template #default="{ row }">{{ fmtTime(row.verifiedAt) }}</template>
+            </el-table-column>
+            <el-table-column label="到期时间" width="170">
+              <template #default="{ row }">{{ fmtTime(row.expiresAt) }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="100" fixed="right">
+              <template #default="{ row }">
+                <el-button size="small" text type="danger" :loading="revoking === row.orgId" @click="revokeGrant(row)">撤销</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div v-else class="hint hint-box">
+            暂无可见军团授权：需先在「绑定与授权」中完成 ESI 军团授权，且角色需具备 Director/CEO 职位才能成为总监。
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">可验证的军团授权角色</div>
+          <div class="hint" style="margin-bottom: 10px">对已完成 ESI 军团授权的角色进行验证，通过后获得对应军团的访问级别。</div>
+          <el-table v-if="corpAuthAccounts.length" :data="corpAuthAccounts" size="small" style="width: 100%" class="dark-table">
+            <el-table-column prop="characterName" label="角色" min-width="150" />
+            <el-table-column label="军团" min-width="150">
+              <template #default="{ row }">{{ row.corporationName || row.corporationId || '-' }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="160" fixed="right">
+              <template #default="{ row }">
+                <el-button size="small" type="primary" plain :loading="verifying === row.id" @click="verifyGrant(row)">验证军团授权</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div v-else class="hint">名下没有已完成 ESI 军团授权的角色，请先在「我的角色」中升级军团授权。</div>
         </div>
       </el-tab-pane>
 
@@ -267,11 +324,13 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { authApi, esiApi, configApi } from '../api';
+import { authApi, esiApi, configApi, accessApi } from '../api';
 import { useUserStore } from '../stores/user';
 
 const store = useUserStore();
+const route = useRoute();
 const activeTab = ref('roles');
 const binding = ref(false);
 const ssoConfigured = ref(false);
@@ -292,8 +351,55 @@ const roleLabel = computed(() => {
   };
   return labels[store.user?.role || ''] || store.user?.role || '—';
 });
-const corpAuthedCount = computed(() => accounts.value.filter((a) => a.auth?.corp).length);
-const expiredCount = computed(() => accounts.value.filter((a) => a.tokenExpired).length);
+const corpAuthedCount = computed(() => accounts.value.filter((a) => a.tokens?.corp?.authorized || a.auth?.corp).length);
+const expiredCount = computed(() => accounts.value.filter((a) =>
+  a.tokens?.personal?.expired || a.tokens?.corp?.expired || a.tokenExpired).length);
+
+/** 已完成 ESI 军团授权、可尝试验证为军团总监/管理官的角色 */
+const verifying = ref<number | null>(null);
+const revoking = ref<number | null>(null);
+const corpAuthAccounts = computed(() =>
+  accounts.value.filter((a) => a.tokens?.corp?.authorized === true || a.auth?.corp === true),
+);
+function levelLabel(level: string) {
+  return level === 'director' ? '总监' : level === 'officer' ? '管理官' : level;
+}
+function fmtTime(value: string | null) {
+  return value ? new Date(value).toLocaleString() : '—';
+}
+
+/** 验证军团授权：由后端实测 ESI 角色与职位，通过后刷新当前用户授权信息 */
+async function verifyGrant(row: any) {
+  verifying.value = row.id;
+  try {
+    await accessApi.verify({ accountId: row.id, orgId: row.corporationId, requestedLevel: 'director' });
+    await store.fetchMe();
+    ElMessage.success(`已验证「${row.characterName}」的军团授权`);
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || '验证失败，请确认角色已完成 ESI 军团授权且具备 Director/CEO 职位');
+  } finally {
+    verifying.value = null;
+  }
+}
+
+/** 撤销军团授权后刷新当前用户，同步菜单/按钮权限 */
+async function revokeGrant(grant: any) {
+  try {
+    await ElMessageBox.confirm(`确认撤销「${grant.orgName}」的军团授权？`, '撤销授权', { type: 'warning' });
+  } catch {
+    return;
+  }
+  revoking.value = grant.orgId;
+  try {
+    await accessApi.revoke(grant.orgId);
+    await store.fetchMe();
+    ElMessage.success('军团授权已撤销');
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || '撤销失败');
+  } finally {
+    revoking.value = null;
+  }
+}
 
 /** scope 权限管理：系统策略模板 + 自定义勾选（参考云平台 RAM） */
 const scopeCatalog = ref<any>({ scopes: [], templates: [], categoryLabels: {} });
@@ -314,13 +420,34 @@ const groupedScopes = computed(() => {
 const highRiskCount = computed(() =>
   selectedScopes.value.filter((id) => scopeCatalog.value.scopes?.find((s: any) => s.id === id)?.risk === 'high').length,
 );
+/** 按勾选的权限点判定 scope 类型（用于生成正确的 SSO scope 列表） */
+const selectedTokenKind = computed<'personal' | 'corp'>(() => {
+  const corpIds = new Set<string>(scopeCatalog.value.corpScopes || []);
+  return selectedScopes.value.some((id) => corpIds.has(id)) ? 'corp' : 'personal';
+});
+/** 按模板决定 token 写入目标：全量写两类，军团管理只写军团 */
+const writeMode = computed<'personal' | 'corp' | 'both'>(() => {
+  const tpl = scopeTemplates.value.find((t: any) => t.id === selectedTemplate.value);
+  if (tpl?.tokenTarget) return tpl.tokenTarget;
+  return selectedTokenKind.value === 'corp' ? 'corp' : 'personal';
+});
+/** 表格中展示的 token 状态：未授权 / 正常 / 已过期 */
+function tokenState(row: any, kind: 'personal' | 'corp') {
+  const info = row.tokens?.[kind];
+  if (!info?.authorized) return '未授权';
+  return info.expired ? '已过期' : '正常';
+}
 /** 当前账号名下所有角色已授予的 scope 并集（用于标注「已授权」） */
 const authorizedScopes = computed(() => {
   const set = new Set<string>();
   for (const a of accounts.value || []) {
-    const raw = a.scopes || '';
-    for (const s of (typeof raw === 'string' ? raw.split(/\s+/) : [])) {
-      if (s) set.add(s);
+    const sources = a.tokens
+      ? Object.values(a.tokens).map((t: any) => t?.scopes || '')
+      : [a.scopes || ''];
+    for (const raw of sources) {
+      for (const s of (typeof raw === 'string' ? raw.split(/\s+/) : [])) {
+        if (s) set.add(s);
+      }
     }
   }
   return set;
@@ -363,13 +490,15 @@ async function openCustomAuthorize() {
   }
   scopeLinkLoading.value = true;
   try {
-    const { url } = await authApi.authorizeUrl({
-      scope: 'personal',
+    const { url, mode } = await authApi.bindAuthorizeUrl({
+      scope: selectedTokenKind.value,
       scopes: selectedScopes.value,
       state: 'custom',
+      mode: writeMode.value,
     });
     win.location.href = url;
-    ElMessage.info('已打开授权页面，授权完成后请复制地址栏 URL 粘贴到步骤 3');
+    const label = mode === 'both' ? '军团 + 个人' : mode === 'corp' ? '军团' : '个人';
+    ElMessage.info(`已打开授权页面，本次权限将写入${label} Token；完成后复制 URL 粘贴到步骤 3`);
   } catch (e: any) {
     win.close();
     ElMessage.error(e?.response?.data?.message || e?.message || '生成授权链接失败');
@@ -389,6 +518,10 @@ const roleDesc = [
 onMounted(async () => {
   cfg.value = await configApi.get();
   ssoConfigured.value = cfg.value.ssoConfigured;
+  if (route.query.auth === 'done') {
+    await store.fetchMe();
+    ElMessage.success('授权已完成，当前平台身份保持不变');
+  }
   loadAccounts();
   loadStatus();
   loadScopeCatalog();
@@ -460,7 +593,7 @@ async function rowAuth(row: any, kind: 'personal' | 'corp', title: string) {
     return;
   }
   try {
-    const { url } = await authApi.authorizeUrl({ scope: kind, state: `reauth:${row.id}` });
+    const { url } = await authApi.bindAuthorizeUrl({ scope: kind, mode: kind, state: `reauth:${row.id}` });
     win.location.href = url;
     ElMessage.info(
       kind === 'corp'
@@ -483,20 +616,19 @@ async function rowAuth(row: any, kind: 'personal' | 'corp', title: string) {
   }
 }
 
-/** 重新授权：已具备军团授权的角色沿用军团授权（避免 scope 缩水），否则按个人授权 */
-async function reauth(row: any) {
-  const kind: 'personal' | 'corp' = row.auth?.corp ? 'corp' : 'personal';
+/** 按 token 类型重新授权：个人权限写个人 token，军团权限写军团 token */
+async function reauth(row: any, kind: 'personal' | 'corp') {
   await rowAuth(row, kind, kind === 'corp' ? '重新军团授权' : '重新个人授权');
 }
 
-/** 军团授权（二次授权）：个人授权基础上追加军团管理 scope，需角色具备对应军团职位 */
+/** 军团授权（二次授权）：在个人授权基础上追加军团管理 scope */
 async function corpAuth(row: any) {
   await rowAuth(row, 'corp', '军团授权');
 }
 
-async function refreshToken(row: any) {
-  await authApi.refresh(row.id);
-  ElMessage.success('Token 已刷新');
+async function refreshToken(row: any, kind?: 'personal' | 'corp') {
+  await authApi.refresh(row.id, kind);
+  ElMessage.success(kind ? `${kind === 'corp' ? '军团' : '个人'} Token 已刷新` : 'Token 已刷新');
   loadAccounts();
 }
 
@@ -603,6 +735,16 @@ async function unbind(row: any) {
   padding: 2px 6px;
   border-radius: 4px;
   color: #8fa8ff;
+}
+.hint a {
+  color: inherit;
+  text-decoration: none;
+}
+.hint a code {
+  cursor: pointer;
+}
+.hint a:hover code {
+  text-decoration: underline;
 }
 .hint .ok {
   color: #67c23a;

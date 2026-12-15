@@ -89,7 +89,7 @@
             </el-table-column>
             <el-table-column label="操作" width="90" fixed="right">
               <template #default="{ row }">
-                <el-button v-if="store.isAdmin" size="small" type="danger" plain @click="removeRule(row)">删除</el-button>
+                <el-button v-if="store.isOfficer" size="small" type="danger" plain @click="removeRule(row)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -239,14 +239,14 @@ async function doImport() {
 
 async function review(row: any, approve: boolean) {
   const reason = approve ? '' : (await promptNote('拒绝原因')) || '';
-  await srpApi.review(row.id, approve, reason);
+  await srpApi.review(row.id, row.orgId, approve, reason);
   ElMessage.success(approve ? '已通过' : '已拒绝');
   loadClaims();
 }
 
 async function paid(row: any) {
   const { value } = await ElMessageBox.prompt('打款凭证（可留空）', '确认打款');
-  await srpApi.paid(row.id, value || '');
+  await srpApi.paid(row.id, row.orgId, value || '');
   ElMessage.success('已打款');
   loadClaims();
 }
@@ -261,7 +261,7 @@ async function doRule() {
 
 async function removeRule(row: any) {
   await ElMessageBox.confirm('确认删除该规则？', '删除规则');
-  await srpApi.removeRule(row.id);
+  await srpApi.removeRule(row.id, row.orgId);
   ElMessage.success('已删除');
   loadRules();
 }

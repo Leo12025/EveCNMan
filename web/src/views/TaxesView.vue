@@ -13,7 +13,7 @@
         </el-select>
       </div>
       <div class="toolbar-right">
-        <el-button v-if="store.isAdmin" size="small" type="primary" plain @click="importVisible = true">手动录入</el-button>
+        <el-button v-if="store.isAdmin || store.canAny('tax:import')" size="small" type="primary" plain @click="importVisible = true">手动录入</el-button>
       </div>
     </div>
 

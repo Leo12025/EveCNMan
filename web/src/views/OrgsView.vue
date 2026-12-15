@@ -85,7 +85,7 @@
             </div>
             <div class="corp-actions">
               <el-button size="small" text @click="syncOrg(corp)">同步</el-button>
-              <el-button v-if="store.isAdmin" size="small" text type="danger" @click="removeOrg(corp)">移除</el-button>
+              <el-button v-if="store.isAdmin || store.can(corp.id, 'org:update')" size="small" text type="danger" @click="removeOrg(corp)">移除</el-button>
             </div>
           </div>
         </div>
@@ -153,7 +153,7 @@
       <el-table-column label="操作" width="150" align="center">
         <template #default="{ row }">
           <el-button size="small" text type="primary" @click="syncOrg(row)">同步</el-button>
-          <el-button v-if="store.isAdmin" size="small" text type="danger" @click="removeOrg(row)">移除</el-button>
+          <el-button v-if="store.isAdmin || store.can(row.id, 'org:update')" size="small" text type="danger" @click="removeOrg(row)">移除</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -220,7 +220,7 @@ async function loadMyOrgs() {
 
 async function loadTree() {
   // 管理员展示全部组织（含未管理、联盟同步登记的军团）；普通用户后端自动收敛到可见范围
-  tree.value = await orgApi.tree(store.isAdmin ? false : true);
+  tree.value = await orgApi.tree(store.isPlatformPrivileged ? false : true);
 }
 
 async function loadOrgs() {

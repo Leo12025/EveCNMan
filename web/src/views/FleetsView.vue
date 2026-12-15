@@ -181,7 +181,7 @@ async function openDetail(row: any) {
 
 async function sendPing(row: any) {
   await ElMessageBox.confirm('确认发送集结 Ping（Discord 推送）？', '集结 Ping');
-  await fleetApi.ping(row.id, 'discord');
+  await fleetApi.ping(row.id, row.orgId, 'discord');
   ElMessage.success('Ping 已发送');
   loadFleets();
 }
@@ -195,7 +195,7 @@ async function doSignup() {
 }
 
 async function toggleAttendance(row: any) {
-  await fleetApi.attendance(row.id, !row.attended);
+  await fleetApi.attendance(row.id, detail.value?.orgId, !row.attended);
   detail.value = await fleetApi.detail(detail.value.id);
 }
 
