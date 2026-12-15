@@ -4,6 +4,7 @@ import { Brackets, In, Repository } from 'typeorm';
 import { createHash } from 'crypto';
 import { Structure } from '../common/entities/structure.entity';
 import { Organization } from '../common/entities/organization.entity';
+import { UniverseType, UniverseGroup } from '../common/entities/universe.entity';
 import { StructureAlertService } from './structure-alert.service';
 import { AccessActor, CorpAccessService } from '../access/corp-access.service';
 
@@ -38,9 +39,27 @@ export class StructuresService {
   constructor(
     @InjectRepository(Structure) private readonly repo: Repository<Structure>,
     @InjectRepository(Organization) private readonly orgs: Repository<Organization>,
+    @InjectRepository(UniverseType) private readonly types: Repository<UniverseType>,
+    @InjectRepository(UniverseGroup) private readonly groups: Repository<UniverseGroup>,
     private readonly alertSvc: StructureAlertService,
     private readonly access: CorpAccessService,
   ) {}
+
+  /** 堡垒级建筑 typeId 集合（按物品字典中分组名"堡垒"动态判定，避免硬编码 type_id） */
+  private citadelTypeIdsCache: Set<number> | null = null;
+  private async citadelTypeIds(): Promise<Set<number>> {
+    if (this.citadelTypeIdsCache) return this.citadelTypeIdsCache;
+    const groupRows = await this.groups
+      .createQueryBuilder('g')
+      .where('lower(g.name) = :n1 OR lower(g.name) = :n2', { n1: '堡垒', n2: 'citadel' })
+      .getMany();
+    const groupIds = groupRows.map((g) => g.groupId);
+    const rows = groupIds.length
+      ? await this.types.createQueryBuilder('t').select('t.typeId', 'typeId').where('t.groupId IN (:...ids)', { ids: groupIds }).getRawMany()
+      : [];
+    this.citadelTypeIdsCache = new Set(rows.map((r) => Number(r.typeId)));
+    return this.citadelTypeIdsCache;
+  }
 
   private isStructureIdConflict(error: unknown): boolean {
     const code = (error as { code?: string })?.code;
@@ -86,6 +105,7 @@ export class StructuresService {
     const previous = await this.repo.find({ where: { id: In([...incomingIds]) } });
     const byId = new Map(previous.map((e) => [e.id, e]));
     const isAllianceOnly = owner.corporationId == null;
+    const citadelIds = await this.citadelTypeIds().catch(() => new Set<number>());
     for (const s of uniqueRaw) {
       const id = String(s.structure_id);
       const prev = byId.get(id);
@@ -112,7 +132,7 @@ export class StructuresService {
       entity.nextVulnerableEnd = s.next_vulnerable_window_end ?? s.vulnerable_end_time ?? null;
       entity.reinforcingTime = s.reinforcing_time ?? null;
       entity.services = s.services ? JSON.stringify(s.services) : null;
-      entity.isCitadel = [35832, 35833, 35834].includes(s.type_id);
+      entity.isCitadel = citadelIds.has(Number(s.type_id));
       entity.aclHash = aclHash;
       await this.persistStructure(entity, id);
       // 权限变更（仅军团端点提供 acl）：已有记录且摘要不同 -> 生成告警

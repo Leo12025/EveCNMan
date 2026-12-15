@@ -44,6 +44,18 @@ const CORP_SCOPES = REGISTRY_CORP_SCOPES;
  *   （bc90aa496a404724a93f41b4f4e97761，民间工具/KB网均直接复用），开箱即用；
  *   若官方后续开放申请，可通过 EVE_SSO_CLIENT_ID / EVE_DEVICE_ID 覆盖。
  */
+/**
+ * ESI 连通性探测用的公开实体样例 ID：仅用于 healthCheck 判定端点是否可用，不写入任何业务数据。
+ * 可通过环境变量覆盖，避免把具体实体 ID 硬编码在探测逻辑里。
+ */
+const HEALTH_PROBE_IDS = {
+  character: Number(process.env.ESI_PROBE_CHARACTER_ID ?? 2112638833),
+  corporation: Number(process.env.ESI_PROBE_CORPORATION_ID ?? 98100554),
+  alliance: Number(process.env.ESI_PROBE_ALLIANCE_ID ?? 99000001),
+  type: Number(process.env.ESI_PROBE_TYPE_ID ?? 587),
+  system: Number(process.env.ESI_PROBE_SYSTEM_ID ?? 30000142),
+};
+
 @Injectable()
 export class EsiService {
   private readonly logger = new Logger(EsiService.name);
@@ -183,11 +195,11 @@ export class EsiService {
   async healthCheck() {
     const checks = [
       { name: '服务器状态', path: '/status/' },
-      { name: '角色公开信息', path: '/characters/2112638833/' },
-      { name: '军团公开信息', path: '/corporations/98100554/' },
-      { name: '联盟公开信息', path: '/alliances/99000001/' },
-      { name: '物品类型', path: '/universe/types/587/' },
-      { name: '星系信息', path: '/universe/systems/30000142/' },
+      { name: '角色公开信息', path: `/characters/${HEALTH_PROBE_IDS.character}/` },
+      { name: '军团公开信息', path: `/corporations/${HEALTH_PROBE_IDS.corporation}/` },
+      { name: '联盟公开信息', path: `/alliances/${HEALTH_PROBE_IDS.alliance}/` },
+      { name: '物品类型', path: `/universe/types/${HEALTH_PROBE_IDS.type}/` },
+      { name: '星系信息', path: `/universe/systems/${HEALTH_PROBE_IDS.system}/` },
       { name: '市场报价', path: '/markets/prices/' },
       { name: '保险报价', path: '/insurance/prices/' },
     ];

@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { EsiService } from './esi.service';
 import { WRITE_FEATURES, isWriteFeature } from './write-features';
 import { AuthUser } from '../common/decorators/current-user.decorator';
@@ -49,7 +49,14 @@ export class EsiWriteService {
   async listAudits(characterId?: number, limit = 50) {
     const qb = this.audits.createQueryBuilder('a');
     if (characterId) qb.andWhere('a.characterId = :characterId', { characterId });
-    return qb.orderBy('a.createdAt', 'DESC').take(Math.min(Math.max(limit, 1), 200)).getMany();
+    const rows = await qb.orderBy('a.createdAt', 'DESC').take(Math.min(Math.max(limit, 1), 200)).getMany();
+    // 审计表只存角色 ID，按本地账号表补齐角色名用于展示（缺失时前端回退显示 ID）
+    const ids = [...new Set(rows.map((r) => r.characterId).filter(Boolean))];
+    const accounts = ids.length
+      ? await this.accounts.find({ where: { characterId: In(ids) } })
+      : [];
+    const nameMap = new Map(accounts.map((a) => [a.characterId, a.characterName]));
+    return rows.map((r) => ({ ...r, characterName: nameMap.get(r.characterId) ?? null }));
   }
 
   private async writeAudit(
