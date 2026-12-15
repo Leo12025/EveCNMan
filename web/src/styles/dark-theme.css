@@ -1,5 +1,8 @@
 /* Element Plus 深色主题变量覆盖：消除白底输入框/弹层与深色后台的割裂感 */
 :root {
+  --app-font-family: 'MiSans VF', 'MiSans', 'Helvetica Neue', Helvetica, 'PingFang SC', 'Microsoft YaHei', Arial, sans-serif;
+  --el-font-family: var(--app-font-family);
+
   --el-color-primary: #4f7cff;
   --el-color-primary-light-3: #6f93ff;
   --el-color-primary-light-5: #8fa9ff;
