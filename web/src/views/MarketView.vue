@@ -52,8 +52,10 @@
       <el-tab-pane label="多区域比价" name="compare">
         <div class="toolbar">
           <div class="toolbar-left">
-            <el-input v-model="compareTypeId" placeholder="物品 TypeID" size="small" style="width: 130px" />
-            <el-select v-model="compareRegions" multiple size="small" style="width: 320px" placeholder="选择对比区域">
+            <el-autocomplete v-model="compareTypeId" :fetch-suggestions="(q: string, cb: any) => queryTypes(q).then(() => cb(typeSuggestions.map((t) => ({ value: String(t.typeId), ...t }))))" placeholder="物品名/TypeID" size="small" style="width: 150px" @select="pickCompareType">
+              <template #default="{ item }"><span>{{ item.name }} <small style="color:#7d89a8">#{{ item.typeId }}</small></span></template>
+            </el-autocomplete>
+            <el-select v-model="compareRegions" multiple filterable size="small" style="width: 320px" placeholder="选择对比区域（可搜索）">
               <el-option v-for="r in regions" :key="r.id" :label="r.name" :value="r.id" />
             </el-select>
             <el-button size="small" type="primary" plain @click="doCompare">查询比价</el-button>
@@ -84,8 +86,10 @@
       <el-tab-pane label="价格走势" name="trend">
         <div class="toolbar">
           <div class="toolbar-left">
-            <el-input v-model="trendTypeId" placeholder="物品 TypeID" size="small" style="width: 130px" />
-            <el-select v-model="trendRegion" size="small" style="width: 180px" placeholder="区域">
+            <el-autocomplete v-model="trendTypeId" :fetch-suggestions="(q: string, cb: any) => queryTypes(q).then(() => cb(typeSuggestions.map((t) => ({ value: String(t.typeId), ...t }))))" placeholder="物品名/TypeID" size="small" style="width: 150px" @select="pickTrendType">
+              <template #default="{ item }"><span>{{ item.name }} <small style="color:#7d89a8">#{{ item.typeId }}</small></span></template>
+            </el-autocomplete>
+            <el-select v-model="trendRegion" filterable size="small" style="width: 180px" placeholder="区域（可搜索）">
               <el-option v-for="r in regions" :key="r.id" :label="r.name" :value="r.id" />
             </el-select>
             <el-select v-model="trendDays" size="small" style="width: 130px">
@@ -140,10 +144,14 @@
             <el-option v-for="o in orgOptions" :key="o.id" :label="o.name" :value="o.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="物品名" required><el-input v-model="orderForm.typeName" /></el-form-item>
+        <el-form-item label="物品名" required>
+          <el-autocomplete v-model="orderForm.typeName" :fetch-suggestions="(q: string, cb: any) => queryTypes(q).then(() => cb(typeSuggestions.map((t) => ({ value: t.name, ...t }))))" placeholder="输入物品名模糊搜索" style="width: 100%" @select="(item: any) => pickType(item, orderForm)">
+            <template #default="{ item }"><span>{{ item.name }} <small style="color:#7d89a8">#{{ item.typeId }}</small></span></template>
+          </el-autocomplete>
+        </el-form-item>
         <el-form-item label="TypeID"><el-input-number v-model="orderForm.typeId" :min="0" style="width: 100%" /></el-form-item>
         <el-form-item label="区域">
-          <el-select v-model="orderForm.regionId" style="width: 100%">
+          <el-select v-model="orderForm.regionId" filterable style="width: 100%" placeholder="区域（可搜索）">
             <el-option v-for="r in regions" :key="r.id" :label="r.name" :value="r.id" />
           </el-select>
         </el-form-item>
@@ -171,10 +179,14 @@
             <el-option v-for="o in orgOptions" :key="o.id" :label="o.name" :value="o.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="物品名" required><el-input v-model="watchForm.typeName" /></el-form-item>
+        <el-form-item label="物品名" required>
+          <el-autocomplete v-model="watchForm.typeName" :fetch-suggestions="(q: string, cb: any) => queryTypes(q).then(() => cb(typeSuggestions.map((t) => ({ value: t.name, ...t }))))" placeholder="输入物品名模糊搜索" style="width: 100%" @select="(item: any) => pickType(item, watchForm)">
+            <template #default="{ item }"><span>{{ item.name }} <small style="color:#7d89a8">#{{ item.typeId }}</small></span></template>
+          </el-autocomplete>
+        </el-form-item>
         <el-form-item label="TypeID"><el-input-number v-model="watchForm.typeId" :min="0" style="width: 100%" /></el-form-item>
         <el-form-item label="区域">
-          <el-select v-model="watchForm.regionId" style="width: 100%">
+          <el-select v-model="watchForm.regionId" filterable style="width: 100%" placeholder="区域（可搜索）">
             <el-option v-for="r in regions" :key="r.id" :label="r.name" :value="r.id" />
           </el-select>
         </el-form-item>
@@ -191,7 +203,7 @@
 import { onMounted, reactive, ref, nextTick, onUnmounted } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import * as echarts from 'echarts';
-import { marketApi, orgApi } from '../api';
+import { marketApi, orgApi, universeApi } from '../api';
 import { fmtNumber } from '../utils/format';
 import { useUserStore } from '../stores/user';
 
@@ -207,25 +219,45 @@ const compareResult = ref<any[]>([]);
 const compareTypeId = ref('');
 const compareRegions = ref<number[]>([]);
 const trendTypeId = ref('');
-const trendRegion = ref(10000001);
+const trendRegion = ref<number | undefined>(undefined);
 const trendDays = ref(30);
 const trendLoaded = ref(false);
 const trendChartRef = ref<HTMLElement | null>(null);
 let trendChart: echarts.ECharts | null = null;
-const regions = [
-  { id: 10000001, name: '德里克' },
-  { id: 10000002, name: '长征' },
-  { id: 10000043, name: '外域' },
-  { id: 10000030, name: '瑰丽海' },
-  { id: 10000048, name: '普莱克特' },
-  { id: 10000068, name: '埃索' },
-];
+// 区域字典来自本地 universe 字典（非硬编码数组），下拉支持模糊搜索
+const regions = ref<{ id: number; name: string }[]>([]);
+
+/** 物品模糊搜索：从物品字典 suggest，选中后回填 typeId/typeName */
+const typeSuggestions = ref<any[]>([]);
+async function queryTypes(q: string) {
+  if (!q) { typeSuggestions.value = []; return; }
+  typeSuggestions.value = (await universeApi.suggest(q, 10)) as any[];
+}
+function pickType(item: any, target: { typeName: string; typeId: number }) {
+  target.typeName = item.name;
+  target.typeId = item.typeId;
+}
+function pickCompareType(item: any) { compareTypeId.value = String(item.typeId); }
+function pickTrendType(item: any) { trendTypeId.value = String(item.typeId); }
 const query = reactive({ orgId: undefined as number | undefined, side: undefined as string | undefined });
-const orderForm = reactive({ orgId: undefined as number | undefined, typeName: '', typeId: 0, regionId: 10000001, side: 'buy', price: 0, volumeRemain: 1, watchPrice: undefined as number | undefined });
-const watchForm = reactive({ orgId: undefined as number | undefined, typeName: '', typeId: 0, regionId: 10000001 });
+const orderForm = reactive({ orgId: undefined as number | undefined, typeName: '', typeId: 0, regionId: undefined as number | undefined, side: 'buy', price: 0, volumeRemain: 1, watchPrice: undefined as number | undefined });
+const watchForm = reactive({ orgId: undefined as number | undefined, typeName: '', typeId: 0, regionId: undefined as number | undefined });
 
 onMounted(async () => {
-  orgOptions.value = (await orgApi.list({ managedOnly: true, type: 'corporation' })).filter((o: any) => o.type === 'corporation');
+  const [orgs, hierarchy] = await Promise.all([
+    orgApi.list({ managedOnly: true, type: 'corporation' }),
+    universeApi.hierarchy() as Promise<{ regions: { id: number; name: string }[] }>,
+  ]);
+  orgOptions.value = orgs.filter((o: any) => o.type === 'corporation');
+  regions.value = hierarchy.regions || [];
+  // 默认选中字典中的第一个区域（不再写死 10000001）
+  const first = regions.value[0]?.id;
+  if (first != null) {
+    orderForm.regionId = first;
+    watchForm.regionId = first;
+    trendRegion.value = first;
+    if (!compareRegions.value.length) compareRegions.value = [first];
+  }
   loadOrders();
   loadWatches();
 });
@@ -245,7 +277,7 @@ async function loadWatches() {
 
 async function doCreateOrder() {
   if (!orderForm.orgId || !orderForm.typeName || !orderForm.price) return ElMessage.warning('请填写必填项');
-  const region = regions.find((r) => r.id === orderForm.regionId);
+  const region = regions.value.find((r) => r.id === orderForm.regionId);
   await marketApi.createOrder({ ...orderForm, orgType: 'corporation', regionName: region?.name, volumeTotal: orderForm.volumeRemain, state: 'open' });
   ElMessage.success('挂单已创建');
   orderVisible.value = false;
@@ -298,7 +330,7 @@ onUnmounted(() => { trendChart?.dispose(); });
 
 async function doWatch() {
   if (!watchForm.orgId || !watchForm.typeName) return ElMessage.warning('请选择军团并输入物品名');
-  const region = regions.find((r) => r.id === watchForm.regionId);
+  const region = regions.value.find((r) => r.id === watchForm.regionId);
   await marketApi.watch({ ...watchForm, typeName: watchForm.typeName, regionName: region?.name, buy: 0, sell: 0, volume: 0, outOfStock: false });
   ElMessage.success('监控已添加');
   watchVisible.value = false;
@@ -306,7 +338,7 @@ async function doWatch() {
 }
 
 function regionName(id: number) {
-  return regions.find((r) => r.id === id)?.name || String(id);
+  return regions.value.find((r) => r.id === id)?.name || String(id);
 }
 function orderStatusLabel(s: string) {
   return { open: '挂单中', closed: '已成交', cancelled: '已撤销' }[s] || s;

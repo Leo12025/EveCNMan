@@ -42,7 +42,9 @@
             </el-table-column>
             <el-table-column label="归属" width="130" prop="ownerName" />
             <el-table-column label="标题/内容" min-width="180" prop="title" show-overflow-tooltip />
-            <el-table-column label="关联角色ID" width="120" prop="relatedId" />
+            <el-table-column label="关联对象" width="140">
+              <template #default="{ row }">{{ row.relatedName || (row.relatedId != null ? '#' + row.relatedId : '—') }}</template>
+            </el-table-column>
             <el-table-column label="数值" width="120" align="right">
               <template #default="{ row }">{{ row.value ? fmtNumber(row.value) : '—' }}</template>
             </el-table-column>

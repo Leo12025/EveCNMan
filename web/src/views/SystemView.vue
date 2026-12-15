@@ -103,7 +103,9 @@
           <template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template>
         </el-table-column>
         <el-table-column prop="actorUsername" label="操作人" width="110" />
-        <el-table-column prop="characterId" label="角色ID" width="120" />
+        <el-table-column label="执行角色" width="140">
+          <template #default="{ row }">{{ row.characterName || (row.characterId != null ? '#' + row.characterId : '—') }}</template>
+        </el-table-column>
         <el-table-column prop="feature" label="功能" min-width="130" />
         <el-table-column prop="action" label="动作" width="100" />
         <el-table-column label="结果" width="80" align="center">
