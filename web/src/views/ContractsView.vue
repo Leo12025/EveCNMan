@@ -75,7 +75,7 @@
         <el-table-column label="归属" width="150">
           <template #default="{ row }">
             <el-tag size="small" effect="plain">{{ ownerLabel(row.ownerType) }}</el-tag>
-            <span class="muted"> {{ row.ownerId }}</span>
+            <span class="muted"> {{ ownerDisplay(row) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="类型" width="100">
@@ -123,7 +123,7 @@
           <el-descriptions-item label="标题">{{ detail.title }}</el-descriptions-item>
           <el-descriptions-item label="状态">{{ statusLabel(detail.status) }}</el-descriptions-item>
           <el-descriptions-item label="类型">{{ typeLabel(detail.type) }}</el-descriptions-item>
-          <el-descriptions-item label="归属">{{ ownerLabel(detail.ownerType) }} #{{ detail.ownerId }}</el-descriptions-item>
+          <el-descriptions-item label="归属">{{ ownerLabel(detail.ownerType) }} {{ ownerDisplay(detail) }}</el-descriptions-item>
           <el-descriptions-item label="发布者">{{ detail.issuerName || `#${detail.issuerId || '-'}` }}</el-descriptions-item>
           <el-descriptions-item label="承接方">{{ detail.assigneeName || `#${detail.assigneeId || '-'}` }}</el-descriptions-item>
           <el-descriptions-item label="接受方">{{ detail.acceptorName || `#${detail.acceptorId || '-'}` }}</el-descriptions-item>
@@ -139,7 +139,12 @@
           <el-table-column label="记录" width="80">
             <template #default="{ row }">#{{ row.recordId }}</template>
           </el-table-column>
-          <el-table-column label="TypeID" width="110" prop="typeId" />
+          <el-table-column label="物品" min-width="160">
+            <template #default="{ row }">
+              <span>{{ row.typeName || (row.typeId ? `#${row.typeId}` : '-') }}</span>
+              <span v-if="row.typeName && row.typeId" class="muted"> #{{ row.typeId }}</span>
+            </template>
+          </el-table-column>
           <el-table-column label="物品实例 ID" width="130">
             <template #default="{ row }">{{ row.itemId || '-' }}</template>
           </el-table-column>
@@ -158,7 +163,7 @@
         <el-table :data="detail.bids || []" size="small" border style="width: 100%">
           <el-table-column label="出价 ID" width="110" prop="bidId" />
           <el-table-column label="出价者" min-width="130">
-            <template #default="{ row }">{{ row.bidderName || `#${row.bidderId || '-'}` }}</template>
+            <template #default="{ row }">{{ row.bidderName || (row.bidderId ? `#${row.bidderId}` : '-') }}</template>
           </el-table-column>
           <el-table-column label="价格" width="150" align="right">
             <template #default="{ row }">{{ fmtNumber(row.price) }}</template>
@@ -230,6 +235,9 @@ function typeLabel(v?: string) {
 }
 function ownerLabel(v?: string) {
   return v === 'character' ? '角色' : v === 'corporation' ? '军团' : v === 'alliance' ? '联盟' : v || '-';
+}
+function ownerDisplay(row: any) {
+  return row?.ownerName || (row?.ownerId ? `#${row.ownerId}` : '-');
 }
 function statusTag(v?: string): 'success' | 'warning' | 'info' | 'danger' | undefined {
   if (v === 'finished' || v === 'completed') return 'success';

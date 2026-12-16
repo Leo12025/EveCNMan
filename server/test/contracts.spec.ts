@@ -31,12 +31,16 @@ function makeQueryBuilder(result: any = [[], 0]) {
   return qb;
 }
 
-function createService(options: { access?: any } = {}) {
+function makeUniverse(seed: Record<number, string> = {}) {
+  return { resolve: jest.fn().mockResolvedValue(seed) };
+}
+
+function createService(options: { access?: any; universe?: any } = {}) {
   const contracts = makeRepo();
   const items = makeRepo();
   const bids = makeRepo();
   const accounts = { findOne: jest.fn(), find: jest.fn().mockResolvedValue([]), save: jest.fn(async (a: any) => a) };
-  const orgs = { findOne: jest.fn() };
+  const orgs = { findOne: jest.fn(), find: jest.fn().mockResolvedValue([]) };
   const esi = {
     getCharacterContracts: jest.fn().mockResolvedValue([]),
     getCharacterContractItems: jest.fn().mockResolvedValue([]),
@@ -52,20 +56,25 @@ function createService(options: { access?: any } = {}) {
     scopeFor: jest.fn().mockResolvedValue({ unrestricted: true, orgIds: [], characterIds: [] }),
     assertCan: jest.fn().mockResolvedValue(undefined),
   };
-  const svc = new ContractsService(
-    contracts as any,
-    items as any,
-    bids as any,
-    accounts as any,
-    orgs as any,
-    esi as any,
-    access as any,
-  );
-  return { svc, contracts, items, bids, accounts, orgs, esi, access };
+  // 不传 universe 时保持旧测试的 7 参数构造方式，验证第 8 个可选参数兼容性
+  const svc = options.universe
+    ? new ContractsService(
+        contracts as any, items as any, bids as any, accounts as any, orgs as any,
+        esi as any, access as any, options.universe as any,
+      )
+    : new ContractsService(
+        contracts as any, items as any, bids as any, accounts as any, orgs as any,
+        esi as any, access as any,
+      );
+  const universe = options.universe || makeUniverse();
+  return { svc, contracts, items, bids, accounts, orgs, esi, access, universe };
 }
 
 const account: any = { id: 1, characterId: 111, characterName: '张三', accessToken: 'tok', scopes: '' };
 const org: any = { id: 981, name: '第三位面', type: 'corporation' };
+const CHAR_SCOPE = 'esi-contracts.read_character_contracts.v1';
+const CORP_SCOPE = 'esi-contracts.read_corporation_contracts.v1';
+const validToken = { accessToken: 'tok', tokenExpiresAt: new Date(Date.now() + 3_600_000) };
 
 describe('ContractsService 同步幂等', () => {
   it('重复同步同一合同不会重复写入头/物品/出价', async () => {
@@ -184,6 +193,89 @@ describe('ContractsService 角色/军团同步', () => {
   });
 });
 
+describe('ContractsService 定时同步', () => {
+  it('委托全部合格角色/军团同步，并在需要时刷新 token', async () => {
+    const { svc, accounts, orgs, esi, access } = createService();
+    const charAccount = {
+      id: 1, characterId: 111, accessToken: 'old', refreshToken: 'refresh',
+      tokenExpiresAt: new Date(Date.now() - 1000), scopes: CHAR_SCOPE,
+    };
+    const director = { id: 2, characterId: 222, corporationId: 981, ...validToken, scopes: CORP_SCOPE };
+    accounts.find.mockImplementation((opts?: any) => Promise.resolve(
+      opts?.where?.corporationId ? [director] : [charAccount],
+    ));
+    orgs.find.mockResolvedValue([org]);
+    esi.refreshAccessToken.mockResolvedValue({ accessToken: 'fresh', refreshToken: 'refresh2', expiresIn: 3600 });
+    const charSpy = jest.spyOn(svc, 'syncCharacterContracts').mockResolvedValue({ contracts: 1, items: 0, bids: 0, failed: 0 });
+    const corpSpy = jest.spyOn(svc, 'syncCorporationContracts').mockResolvedValue({ contracts: 1, items: 0, bids: 0, failed: 0 });
+
+    await svc.syncAllContracts();
+
+    expect(esi.refreshAccessToken).toHaveBeenCalledTimes(1);
+    expect(charSpy).toHaveBeenCalledWith(charAccount, 'fresh');
+    expect(corpSpy).toHaveBeenCalledWith(org, 'tok');
+    expect(access.assertCan).not.toHaveBeenCalled();
+    expect((svc as any).contractSyncRunning).toBe(false);
+  });
+
+  it('上一轮未结束时直接跳过，不加载账号或组织', async () => {
+    const { svc, accounts, orgs } = createService();
+    (svc as any).contractSyncRunning = true;
+    const warn = jest.spyOn((svc as any).logger, 'warn').mockImplementation(() => undefined);
+
+    await svc.syncAllContracts();
+
+    expect(accounts.find).not.toHaveBeenCalled();
+    expect(orgs.find).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('尚未结束'));
+  });
+
+  it('缺少合同 scope 时 warn 跳过，不作为授权失败抛出', async () => {
+    const { svc, accounts, orgs } = createService();
+    const warn = jest.spyOn((svc as any).logger, 'warn').mockImplementation(() => undefined);
+    accounts.find.mockImplementation((opts?: any) => Promise.resolve(
+      opts?.where?.corporationId
+        ? [{ id: 2, corporationId: 981, ...validToken, scopes: '' }]
+        : [{ id: 1, characterId: 111, ...validToken, scopes: '' }],
+    ));
+    orgs.find.mockResolvedValue([org]);
+    const charSpy = jest.spyOn(svc, 'syncCharacterContracts');
+    const corpSpy = jest.spyOn(svc, 'syncCorporationContracts');
+
+    await expect(svc.syncAllContracts()).resolves.toBeUndefined();
+
+    expect(charSpy).not.toHaveBeenCalled();
+    expect(corpSpy).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(CHAR_SCOPE));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(CORP_SCOPE));
+  });
+
+  it('单个角色失败后继续同步其余角色和军团', async () => {
+    const { svc, accounts, orgs } = createService();
+    const warn = jest.spyOn((svc as any).logger, 'warn').mockImplementation(() => undefined);
+    const bad = { id: 1, characterId: 111, ...validToken, scopes: CHAR_SCOPE };
+    const good = { id: 2, characterId: 222, ...validToken, scopes: CHAR_SCOPE };
+    const director = { id: 3, characterId: 333, corporationId: 981, ...validToken, scopes: CORP_SCOPE };
+    accounts.find.mockImplementation((opts?: any) => Promise.resolve(
+      opts?.where?.corporationId ? [director] : [bad, good],
+    ));
+    orgs.find.mockResolvedValue([org]);
+    const charSpy = jest.spyOn(svc, 'syncCharacterContracts').mockImplementation((a: any) => {
+      if (a.id === bad.id) return Promise.reject(new Error('boom'));
+      return Promise.resolve({ contracts: 1, items: 0, bids: 0, failed: 0 });
+    });
+    const corpSpy = jest.spyOn(svc, 'syncCorporationContracts').mockResolvedValue({ contracts: 1, items: 0, bids: 0, failed: 0 });
+
+    await svc.syncAllContracts();
+
+    expect(charSpy).toHaveBeenCalledTimes(2);
+    expect(charSpy).toHaveBeenCalledWith(good, 'tok');
+    expect(corpSpy).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('boom'));
+    expect((svc as any).contractSyncRunning).toBe(false);
+  });
+});
+
 describe('ContractsService 查询筛选', () => {
   it('列表应用状态/类型/归属/关键字/日期/金额/分页条件', async () => {
     const { svc, contracts } = createService();
@@ -234,6 +326,77 @@ describe('ContractsService 查询筛选', () => {
       byStatus: { outstanding: 2, finished: 1 },
       byType: { public: 2, courier: 1 },
     });
+  });
+});
+
+describe('ContractsService 查询时名称映射', () => {
+  it('列表一次批量补齐 ownerName 与缺失的参与人名称，已有名称优先', async () => {
+    const universe = makeUniverse({ 910604: '第三位面', 111: '张三' });
+    const { svc, contracts } = createService({ universe });
+    const qb = makeQueryBuilder([[
+      { id: 1, ownerId: 910604, issuerId: 111, issuerName: '', assigneeId: 222, assigneeName: '原名称' },
+      { id: 2, ownerId: 910604, issuerId: 111, issuerName: '已存名称', assigneeId: 222, assigneeName: null },
+    ], 2]);
+    contracts.createQueryBuilder.mockReturnValue(qb);
+
+    const result = await svc.list();
+
+    expect(universe.resolve).toHaveBeenCalledTimes(1);
+    expect(universe.resolve).toHaveBeenCalledWith(expect.arrayContaining([910604, 111, 222]));
+    expect(result.items[0]).toEqual(expect.objectContaining({
+      ownerName: '第三位面', issuerName: '张三', assigneeName: '原名称',
+    }));
+    expect(result.items[1]).toEqual(expect.objectContaining({
+      ownerName: '第三位面', issuerName: '已存名称', assigneeName: null,
+    }));
+  });
+
+  it('详情一次批量补齐 ownerName/typeName 与空名称回退', async () => {
+    const universe = makeUniverse({
+      910604: '第三位面', 111: '张三', 333: '王五', 32205: '氚燃料', 9001: '竞价者',
+    });
+    const { svc, contracts, items, bids } = createService({ universe });
+    const qb = makeQueryBuilder();
+    qb.getOne.mockResolvedValue({
+      id: 7, ownerType: 'corporation', ownerId: 910604,
+      issuerId: 111, issuerName: null,
+      assigneeId: 222, assigneeName: '原有承接方',
+      acceptorId: 333, acceptorName: '',
+    });
+    contracts.createQueryBuilder.mockReturnValue(qb);
+    items.find.mockResolvedValue([{ id: 1, contractId: 7, recordId: 1, typeId: 32205, itemId: 555 }]);
+    bids.find.mockResolvedValue([{ id: 2, contractId: 7, bidId: 9, bidderId: 9001, bidderName: null }]);
+
+    const result = await svc.detail(7);
+
+    expect(universe.resolve).toHaveBeenCalledTimes(1);
+    expect(universe.resolve).toHaveBeenCalledWith(
+      expect.arrayContaining([910604, 111, 222, 333, 32205, 9001]),
+    );
+    expect(result).toEqual(expect.objectContaining({
+      ownerName: '第三位面', issuerName: '张三', assigneeName: '原有承接方', acceptorName: '王五',
+    }));
+    expect(result.items[0]).toEqual(expect.objectContaining({ typeId: 32205, typeName: '氚燃料', itemId: 555 }));
+    expect(result.bids[0]).toEqual(expect.objectContaining({ bidderName: '竞价者' }));
+  });
+
+  it('Universe 解析失败时降级为空映射，不影响详情返回', async () => {
+    const universe = makeUniverse();
+    universe.resolve.mockRejectedValue(new Error('universe down'));
+    const { svc, contracts, items, bids } = createService({ universe });
+    const qb = makeQueryBuilder();
+    qb.getOne.mockResolvedValue({ id: 7, ownerId: 910604, issuerId: 111, issuerName: null });
+    contracts.createQueryBuilder.mockReturnValue(qb);
+    items.find.mockResolvedValue([{ typeId: 32205 }]);
+    bids.find.mockResolvedValue([{ bidderId: 9001, bidderName: null }]);
+    const warn = jest.spyOn((svc as any).logger, 'warn').mockImplementation(() => undefined);
+
+    const result = await svc.detail(7);
+
+    expect(result.ownerName).toBeNull();
+    expect(result.items[0].typeName).toBeNull();
+    expect(result.bids[0].bidderName).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('展示名称解析失败'));
   });
 });
 

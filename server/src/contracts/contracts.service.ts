@@ -7,6 +7,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { Repository, SelectQueryBuilder } from 'typeorm';
 import { Contract } from './contract.entity';
 import { ContractItem } from './contract-item.entity';
@@ -15,8 +16,10 @@ import { ContractQuery, ContractSyncCounts } from './contract.dto';
 import { EsiService } from '../esi/esi.service';
 import { AccessActor, CorpAccessService } from '../access/corp-access.service';
 import { EveAccount } from '../common/entities/eve-account.entity';
-import { Organization } from '../common/entities/organization.entity';
+import { Organization, OrgType } from '../common/entities/organization.entity';
+import { UniverseService } from '../universe/universe.service';
 
+const CHAR_CONTRACTS_SCOPE = 'esi-contracts.read_character_contracts.v1';
 const CORP_CONTRACTS_SCOPE = 'esi-contracts.read_corporation_contracts.v1';
 
 type OwnerType = 'character' | 'corporation';
@@ -31,6 +34,7 @@ interface ContractFetchers {
 @Injectable()
 export class ContractsService {
   private readonly logger = new Logger(ContractsService.name);
+  private contractSyncRunning = false;
 
   constructor(
     @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
@@ -40,7 +44,60 @@ export class ContractsService {
     @InjectRepository(Organization) private readonly orgs: Repository<Organization>,
     private readonly esi: EsiService,
     @Optional() private readonly access?: CorpAccessService,
+    @Optional() private readonly universe?: UniverseService,
   ) {}
+
+  // ------------------------------------------------------------ 定时同步 ======
+
+  /** 每 6 小时同步全部已授权角色与军团的合同；无 actor，不触发任何用户级权限判定 */
+  @Cron(CronExpression.EVERY_6_HOURS)
+  async syncAllContracts(): Promise<void> {
+    if (this.contractSyncRunning) {
+      this.logger.warn('上次合同定时同步尚未结束，跳过本轮');
+      return;
+    }
+    this.contractSyncRunning = true;
+    try {
+      const accounts = await this.accounts.find();
+      for (const account of accounts) {
+        const label = `角色 ${account.characterId}`;
+        if (!this.hasAnyToken(account)) {
+          this.logger.warn(`${label} 无可用 token，跳过定时合同同步`);
+          continue;
+        }
+        if (!this.hasScope(account.scopes, CHAR_CONTRACTS_SCOPE)) {
+          this.logger.warn(`${label} 缺少 ${CHAR_CONTRACTS_SCOPE} scope，跳过定时合同同步`);
+          continue;
+        }
+        try {
+          const token = await this.freshToken(account);
+          await this.syncCharacterContracts(account, token);
+        } catch (e: any) {
+          this.logger.warn(`${label} 定时合同同步失败: ${e?.message || e}`);
+        }
+      }
+
+      const orgs = await this.orgs.find({ where: { type: OrgType.CORPORATION } });
+      for (const org of orgs) {
+        try {
+          const members = await this.accounts.find({ where: { corporationId: org.id } });
+          const director = members.find((a) => this.hasAnyToken(a) && this.hasScope(a.scopes, CORP_CONTRACTS_SCOPE));
+          if (!director) {
+            this.logger.warn(`军团 ${org.id} 无具备 ${CORP_CONTRACTS_SCOPE} scope 的授权角色，跳过定时合同同步`);
+            continue;
+          }
+          const token = await this.freshToken(director);
+          await this.syncCorporationContracts(org, token);
+        } catch (e: any) {
+          this.logger.warn(`军团 ${org.id} 定时合同同步失败: ${e?.message || e}`);
+        }
+      }
+    } catch (e: any) {
+      this.logger.error(`合同定时同步失败: ${e?.message || e}`);
+    } finally {
+      this.contractSyncRunning = false;
+    }
+  }
 
   // ------------------------------------------------------------ 同步 ======
 
@@ -269,10 +326,24 @@ export class ContractsService {
     qb.orderBy('c.issuedAt', 'DESC').addOrderBy('c.id', 'DESC')
       .skip((page - 1) * pageSize).take(pageSize);
     const [items, total] = await qb.getManyAndCount();
-    return { items, total, page, pageSize };
+    const ids: number[] = [];
+    for (const row of items) ids.push(row.ownerId, row.issuerId, row.assigneeId, row.acceptorId);
+    const names = await this.resolveDisplayNames(ids);
+    return {
+      items: items.map((row) => ({
+        ...row,
+        ownerName: names[row.ownerId] || null,
+        issuerName: this.preferredName(row.issuerName, names[row.issuerId]),
+        assigneeName: this.preferredName(row.assigneeName, names[row.assigneeId]),
+        acceptorName: this.preferredName(row.acceptorName, names[row.acceptorId]),
+      })),
+      total,
+      page,
+      pageSize,
+    };
   }
 
-  /** 合同详情：含物品与出价 */
+  /** 合同详情：含物品与出价；查询时批量补齐展示名称，不改表结构 */
   async detail(id: number, actor?: AccessActor) {
     const qb = this.contracts.createQueryBuilder('c').where('c.id = :id', { id: Number(id) });
     await this.applyScope(qb, actor);
@@ -282,7 +353,19 @@ export class ContractsService {
       this.items.find({ where: { contractId: contract.id }, order: { isIncluded: 'DESC', typeId: 'ASC' } }),
       this.bids.find({ where: { contractId: contract.id }, order: { price: 'DESC' } }),
     ]);
-    return { ...contract, items, bids };
+    const ids: number[] = [contract.ownerId, contract.issuerId, contract.assigneeId, contract.acceptorId];
+    for (const item of items) ids.push(item.typeId);
+    for (const bid of bids) ids.push(bid.bidderId);
+    const names = await this.resolveDisplayNames(ids);
+    return {
+      ...contract,
+      ownerName: names[contract.ownerId] || null,
+      issuerName: this.preferredName(contract.issuerName, names[contract.issuerId]),
+      assigneeName: this.preferredName(contract.assigneeName, names[contract.assigneeId]),
+      acceptorName: this.preferredName(contract.acceptorName, names[contract.acceptorId]),
+      items: items.map((item) => ({ ...item, typeName: names[item.typeId] || null })),
+      bids: bids.map((bid) => ({ ...bid, bidderName: this.preferredName(bid.bidderName, names[bid.bidderId]) })),
+    };
   }
 
   /** 统计：总数、状态/类型分布、金额汇总（均按可见范围收口） */
@@ -355,6 +438,32 @@ export class ContractsService {
   }
 
   // ------------------------------------------------------------ 工具 ======
+
+  private hasAnyToken(account: EveAccount): boolean {
+    return Boolean(account.accessToken || account.refreshToken);
+  }
+
+  private hasScope(scopes: string | null | undefined, scope: string): boolean {
+    return new Set((scopes || '').split(/[\s,]+/).filter(Boolean)).has(scope);
+  }
+
+  /** 批量解析展示名称；Universe 不可用时降级为空映射，不阻断查询 */
+  private async resolveDisplayNames(ids: number[]): Promise<Record<number, string>> {
+    const unique = [...new Set(ids.map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0))];
+    if (!this.universe || !unique.length) return {};
+    try {
+      return (await this.universe.resolve(unique)) || {};
+    } catch (e: any) {
+      this.logger.warn(`合同展示名称解析失败: ${e?.message || e}`);
+      return {};
+    }
+  }
+
+  /** 已落库的非空名称优先，仅在缺失时采用查询时解析结果 */
+  private preferredName(stored: string | null | undefined, resolved?: string): string | null {
+    if (stored && stored.trim()) return stored;
+    return resolved || null;
+  }
 
   private isPrivileged(actor: AccessActor): boolean {
     if (this.access?.isPlatformPrivileged(actor.role)) return true;

@@ -7,6 +7,7 @@ import { ContractsService } from './contracts.service';
 import { ContractsController } from './contracts.controller';
 import { EsiModule } from '../esi/esi.module';
 import { CorpAccessModule } from '../access/corp-access.module';
+import { UniverseModule } from '../universe/universe.module';
 import { EveAccount } from '../common/entities/eve-account.entity';
 import { Organization } from '../common/entities/organization.entity';
 
@@ -20,6 +21,7 @@ import { Organization } from '../common/entities/organization.entity';
     TypeOrmModule.forFeature([Contract, ContractItem, ContractBid, EveAccount, Organization]),
     EsiModule,
     CorpAccessModule,
+    UniverseModule,
   ],
   controllers: [ContractsController],
   providers: [ContractsService],
