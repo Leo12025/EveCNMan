@@ -15,6 +15,7 @@ import { MaterialNeed } from '../../assets/material-need.entity';
 import { Expense } from '../../finance/expense.entity';
 import { Payout } from '../../finance/payout.entity';
 import { MarketOrder } from '../../market/order.entity';
+import { MarketPrice } from '../../market/market-price.entity';
 import { PriceWatch } from '../../market/price-watch.entity';
 import { IndustryJob } from '../../industry/job.entity';
 import { MiningLedger } from '../../industry/mining-ledger.entity';
@@ -27,9 +28,10 @@ import { Transfer } from '../../diplomacy/transfer.entity';
 import { Notification } from '../../notify/notification.entity';
 import { NotifyConfig } from '../../notify/notify-config.entity';
 import { Structure } from './structure.entity';
-import { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory } from './universe.entity';
+import { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory, UniverseDogmaAttribute, UniverseTypeAttribute, UniverseDogmaEffect, UniverseEffectModifier, UniverseTypeEffect } from './universe.entity';
 import { CharacterSkill, CharacterSkillQueue } from './skill.entity';
 import { Killmail, KillmailParticipant } from './killmail.entity';
+import { Fitting } from './fitting.entity';
 import { StructureAlert } from '../../structures/structure-alert.entity';
 import { EsiRecord } from './esi-record.entity';
 import { EsiWriteFlag } from './esi-write-flag.entity';
@@ -56,6 +58,7 @@ export { MaterialNeed } from '../../assets/material-need.entity';
 export { Expense } from '../../finance/expense.entity';
 export { Payout } from '../../finance/payout.entity';
 export { MarketOrder } from '../../market/order.entity';
+export { MarketPrice } from '../../market/market-price.entity';
 export { PriceWatch } from '../../market/price-watch.entity';
 export { IndustryJob } from '../../industry/job.entity';
 export { MiningLedger } from '../../industry/mining-ledger.entity';
@@ -76,9 +79,10 @@ export { VisitorAlert } from '../../visitor-alerts/visitor-alert.entity';
 export { CorpGrant, type CorpGrantLevel, type CorpGrantStatus } from './corp-grant.entity';
 export { CorpGrantAudit } from './corp-grant-audit.entity';
 export { EveAccountToken, type EveTokenKind } from './eve-account-token.entity';
-export { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory } from './universe.entity';
+export { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory, UniverseDogmaAttribute, UniverseTypeAttribute, UniverseDogmaEffect, UniverseEffectModifier, UniverseTypeEffect } from './universe.entity';
 export { CharacterSkill, CharacterSkillQueue } from './skill.entity';
 export { Killmail, KillmailParticipant } from './killmail.entity';
+export { Fitting } from './fitting.entity';
 
 export default [
   User,
@@ -98,6 +102,7 @@ export default [
   Expense,
   Payout,
   MarketOrder,
+  MarketPrice,
   PriceWatch,
   IndustryJob,
   MiningLedger,
@@ -120,10 +125,16 @@ export default [
   UniverseType,
   UniverseGroup,
   UniverseCategory,
+  UniverseDogmaAttribute,
+  UniverseTypeAttribute,
+  UniverseDogmaEffect,
+  UniverseEffectModifier,
+  UniverseTypeEffect,
   CharacterSkill,
   CharacterSkillQueue,
   Killmail,
   KillmailParticipant,
+  Fitting,
   VisitorAlert,
   CorpGrant,
   CorpGrantAudit,
