@@ -19,13 +19,13 @@
             <el-icon class="group-arrow" :class="{ open: !isGroupCollapsed(group.title) }"><arrow-down /></el-icon>
           </button>
           <template v-if="!collapsed && !isGroupCollapsed(group.title)">
-            <router-link v-for="item in group.items" :key="item.path" :to="item.path" class="nav-item">
+            <router-link v-for="item in group.items" :key="item.path" :to="{ name: item.name }" class="nav-item">
               <el-icon class="nav-icon"><component :is="item.icon" /></el-icon>
               <span class="nav-text">{{ item.title }}</span>
             </router-link>
           </template>
           <template v-if="collapsed">
-            <router-link v-for="item in group.items" :key="item.path" :to="item.path" class="nav-item nav-item-collapsed" :title="item.title">
+            <router-link v-for="item in group.items" :key="item.path" :to="{ name: item.name }" class="nav-item nav-item-collapsed" :title="item.title">
               <el-icon class="nav-icon"><component :is="item.icon" /></el-icon>
             </router-link>
           </template>
@@ -109,141 +109,53 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import GlobalSearch from '../components/GlobalSearch.vue';
 import BrandLogo from '../components/BrandLogo.vue';
-import {
-  ArrowDown,
-  Aim,
-  Avatar,
-  Bell,
-  Box,
-  Briefcase,
-  Collection,
-  Compass,
-  Connection,
-  Document,
-  Expand,
-  Files,
-  Fold,
-  Grid,
-  House,
-  Location,
-  Money,
-  Odometer,
-  OfficeBuilding,
-  Operation,
-  Refresh,
-  Search,
-  Setting,
-  Sort,
-  Ticket,
-  Tickets,
-  Tools,
-  TrendCharts,
-  User,
-  UserFilled,
-  Wallet,
-  Warning,
-} from '@element-plus/icons-vue';
+import { ArrowDown, Expand, Fold, Search } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { useUserStore } from '../stores/user';
 import { authApi, esiApi } from '../api';
+import { allGroups as menuGroupsDef } from '../router/menu';
 
 const route = useRoute();
 const router = useRouter();
 const store = useUserStore();
 
-interface MenuItem {
-  path: string;
-  title: string;
-  icon: any;
-  roles: string[];
-}
-interface MenuGroup {
-  title: string;
-  items: MenuItem[];
-}
-
-const allGroups: MenuGroup[] = [
-  {
-    title: '工作台',
-    items: [
-      { path: '/dashboard', title: '总览', icon: Odometer, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-    ],
-  },
-  {
-    title: '组织与人员',
-    items: [
-      { path: '/orgs', title: '组织架构', icon: OfficeBuilding, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/members', title: '成员管理', icon: User, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/recruits', title: '入团审核', icon: UserFilled, roles: ['super_admin', 'admin', 'officer'] },
-    ],
-  },
-  {
-    title: '资产与财务',
-    items: [
-      { path: '/assets', title: '资产管理', icon: Box, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/items', title: '物品查询', icon: Search, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/skills', title: '技能中心', icon: Collection, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/blueprints', title: '蓝图库', icon: Files, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/asset-logs', title: '资产流水', icon: Sort, roles: ['super_admin', 'admin', 'officer'] },
-      { path: '/structures', title: '建筑管理', icon: House, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/structure-alerts', title: '结构预警', icon: Warning, roles: ['super_admin', 'admin', 'officer'] },
-      { path: '/wallets', title: '钱包流水', icon: Wallet, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/taxes', title: '军税财务', icon: Money, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/finance', title: '支出审批', icon: Tickets, roles: ['super_admin', 'admin', 'officer', 'member'] },
-      { path: '/market', title: '市场挂单', icon: TrendCharts, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/contracts', title: '合同管理', icon: Tickets, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/industry', title: '制造工业', icon: Tools, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-    ],
-  },
-  {
-    title: '舰队与外交',
-    items: [
-      { path: '/killboard', title: 'Killboard', icon: Aim, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/fitting-lab', title: '配装模拟器', icon: Tools, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/srp', title: 'SRP 报销', icon: Ticket, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/fleets', title: '舰队作战', icon: Aim, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/diplomacy', title: '外交关系', icon: Connection, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/notify', title: '通知中心', icon: Bell, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/intel', title: '情报中心', icon: Compass, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/map', title: 'EVE 星图', icon: Location, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-      { path: '/visitors', title: '来人预警', icon: Bell, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-    ],
-  },
-  {
-    title: '管理',
-    items: [
-      { path: '/users', title: '用户管理', icon: Avatar, roles: ['super_admin'] },
-      { path: '/system', title: '系统设置', icon: Operation, roles: ['super_admin'] },
-      { path: '/settings', title: '个人设置', icon: Setting, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
-    ],
-  },
-];
-
 const menuGroups = computed(() => {
   const role = store.user?.role || '';
-  return allGroups
+  return menuGroupsDef
     .map((g) => ({ ...g, items: g.items.filter((m) => m.roles.includes(role)) }))
     .filter((g) => g.items.length > 0);
 });
 
 const collapsed = ref(localStorage.getItem('eveman_sidebar_collapsed') === '1');
+const groupTitles = menuGroupsDef.map((g) => g.title);
 const collapsedGroups = ref<Set<string>>(loadCollapsedGroups());
 const esiOk = ref<boolean | null>(null);
 const esiText = computed(() =>
   esiOk.value === null ? 'ESI 检测中…' : esiOk.value ? '国服 ESI 正常' : '国服 ESI 异常',
 );
 
+/** 当前路径所属分组；详情页等不在菜单中的路径返回 undefined */
+function groupOf(path: string) {
+  const normalized = path.replace(/^\//, '');
+  return menuGroupsDef.find((g) =>
+    g.items.some((m) => normalized === m.path || normalized.startsWith(`${m.path}/`)),
+  )?.title;
+}
+
 function loadCollapsedGroups(): Set<string> {
   try {
     const raw = localStorage.getItem('eveman_menu_groups_collapsed');
-    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+    if (raw) return new Set(JSON.parse(raw) as string[]);
   } catch {
-    return new Set();
+    /* 本地数据损坏时回退到默认折叠策略 */
   }
+  // 首次访问：仅展开「工作台」与当前路由所在分组，其余折叠
+  const current = groupOf(route.path);
+  return new Set(groupTitles.filter((t) => t !== '工作台' && t !== current));
 }
 function persistCollapsedGroups() {
   localStorage.setItem('eveman_menu_groups_collapsed', JSON.stringify([...collapsedGroups.value]));
@@ -260,6 +172,12 @@ function toggleCollapsed() {
   collapsed.value = !collapsed.value;
   localStorage.setItem('eveman_sidebar_collapsed', collapsed.value ? '1' : '0');
 }
+
+// 导航到某分组时自动展开，保证当前菜单项始终可见
+watch(() => route.path, (path) => {
+  const group = groupOf(path);
+  if (group && collapsedGroups.value.delete(group)) persistCollapsedGroups();
+}, { immediate: true });
 
 const displayName = computed(() => {
   const name = store.user?.username || '';

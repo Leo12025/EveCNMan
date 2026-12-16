@@ -510,7 +510,7 @@ async function openCustomAuthorize() {
 const roleDesc = [
   { role: 'super_admin', desc: '全部权限；系统设置、用户管理仅此角色可见' },
   { role: 'admin', desc: '组织/成员/税务管理，数据同步' },
-  { role: 'officer', desc: '资产流水、结构预警、财务审批等协作管理' },
+  { role: 'officer', desc: '资产流水、结构预警、支出审批等协作管理' },
   { role: 'member', desc: '查看仪表盘、成员、资产、税收' },
   { role: 'viewer', desc: '只读浏览' },
 ];
