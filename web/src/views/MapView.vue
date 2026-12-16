@@ -76,31 +76,41 @@
       <div class="stage-canvas">
         <StarMap2D
           v-if="view === 'force' || view === 'plane'"
-          :nodes="graphNodes" :links="graphLinks" :layout="view === 'force' ? 'force' : 'plane'"
-          :highlight-id="selected?.id || null" :route-path="routePath"
+          ref="map2dRef"
+          :nodes="displayNodes" :links="displayLinks" :layout="view === 'force' ? 'force' : 'plane'"
+          :highlight-id="mapHighlightId" :route-path="routePath"
           @node-click="onGraphNodeClick" @link-click="onGraphLinkClick"
         />
         <StarMap3D
           v-else
-          :nodes="graphNodes" :links="graphLinks"
-          :highlight-id="selected?.id || null" :route-path="routePath"
+          ref="map3dRef"
+          :nodes="displayNodes" :links="displayLinks"
+          :highlight-id="mapHighlightId" :route-path="routePath"
           @node-click="onGraphNodeClick"
         />
       </div>
 
       <div class="stage-toolbar glass">
-        <el-select v-model="graphRegionId" size="small" placeholder="区域" style="width:150px" @change="onGraphFilter">
+        <el-select v-model="graphScope" size="small" placeholder="显示范围" style="width:158px" @change="onScopeChange">
+          <el-option label="全星系范围（显示星座）" value="all" />
+          <el-option label="星域范围（显示星座）" value="region" />
+          <el-option label="星座范围（显示星系）" value="constellation" />
+          <el-option v-if="graphScope === 'route'" label="航线范围" value="route" />
+        </el-select>
+        <el-select v-model="graphRegionId" size="small" clearable placeholder="全部星域" style="width:140px" @change="onRegionChange">
           <el-option v-for="r in treeData" :key="r.id" :label="r.name" :value="r.id" />
         </el-select>
-        <el-select v-model="graphConstellationId" size="small" clearable placeholder="全部星座" style="width:150px" @change="onGraphFilter">
+        <el-select v-model="graphConstellationId" size="small" clearable placeholder="全部星座" style="width:140px" @change="onConstellationChange">
           <el-option v-for="c in graphConstellations" :key="c.id" :label="c.name" :value="c.id" />
         </el-select>
+        <span class="stage-scope">{{ scopePath }}</span>
+        <el-button v-if="graphScope !== 'all'" size="small" text type="primary" @click="resetScope">全星系</el-button>
         <el-autocomplete v-model="searchText" :fetch-suggestions="searchSystems" size="small" clearable
           placeholder="搜索星系定位" style="width:180px" :trigger-on-focus="false" @select="onSearchSelect">
           <template #default="{ item }"><div class="search-item"><span>{{ item.name }}</span><span class="muted">#{{ item.entityId }}</span></div></template>
         </el-autocomplete>
         <el-button size="small" type="primary" plain @click="routeDialog = true">交通规划</el-button>
-        <span class="stage-count">{{ graphNodes.length }} 星系 · {{ graphLinks.length }} 星门</span>
+        <span class="stage-count">{{ displayNodes.length }} {{ isAggregateScope ? '星座' : '星系' }} · {{ displayLinks.length }} {{ isAggregateScope ? '星座连接' : '星门' }}</span>
         <span class="sec-legend">
           <span><i class="legend-dot" :style="{ background: secColor(0.7) }"></i>高安</span>
           <span><i class="legend-dot" :style="{ background: secColor(0.3) }"></i>低安</span>
@@ -177,17 +187,24 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { FullScreen, Refresh } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { universeApi } from '../api';
 import { secColorHex } from '../starmap/theme';
+import { buildConstellationGraph, filterConstellationGraph } from '../starmap/aggregate';
 import StarMap2D from '../components/StarMap2D.vue';
 import StarMap3D from '../components/StarMap3D.vue';
 import DetailPanel from '../components/MapDetailPanel.vue';
 
 const route = useRoute();
+const router = useRouter();
 const root = ref<HTMLElement | null>(null);
+const map2dRef = ref<any>(null);
+const map3dRef = ref<any>(null);
+type GraphScope = 'all' | 'region' | 'constellation' | 'route';
+const graphScope = ref<GraphScope>('region');
+const scopeBeforeRoute = ref<GraphScope>('region');
 const view = ref<'tree' | 'force' | 'plane' | '3d'>('tree');
 const detailCollapsed = ref(false);
 const isFullscreen = ref(false);
@@ -195,6 +212,7 @@ const graphNodes = ref<any[]>([]);
 const graphLinks = ref<any[]>([]);
 const graphRegionId = ref<number | null>(null);
 const graphConstellationId = ref<number | null>(null);
+const hierarchy = ref<{ regions: any[]; constellations: any[] }>({ regions: [], constellations: [] });
 const loadingGraph = ref(false);
 const loading = ref(false);
 const syncing = ref(false);
@@ -221,7 +239,7 @@ const treeProps = { children: 'children', label: 'name' };
 watch(filterText, (v) => treeRef.value?.filter(v));
 watch(view, (v) => {
   detailCollapsed.value = false;
-  if (v !== 'tree') loadGraph();
+  if (v !== 'tree' && graphScope.value === 'constellation') loadGraph();
   if (isFullscreen.value && v === 'tree') document.exitFullscreen?.();
 });
 
@@ -238,6 +256,38 @@ const graphConstellations = computed(() => {
   const regions = graphRegionId.value ? treeData.value.filter((r) => r.id === graphRegionId.value) : treeData.value;
   return regions.flatMap((r) => r.children.map((c: any) => ({ id: c.id, name: c.name })));
 });
+const constellationGraph = computed(() => buildConstellationGraph(treeData.value, hierarchy.value));
+const isAggregateScope = computed(() => graphScope.value === 'all' || graphScope.value === 'region');
+const scopedConstellationGraph = computed(() =>
+  filterConstellationGraph(constellationGraph.value, graphScope.value === 'all' ? null : graphRegionId.value),
+);
+const displayNodes = computed(() => (isAggregateScope.value ? scopedConstellationGraph.value.nodes : graphNodes.value));
+const displayLinks = computed(() => (isAggregateScope.value ? scopedConstellationGraph.value.links : graphLinks.value));
+// 聚合层级下高亮所选星系所属的星座，下钻到星座后才高亮具体星系
+const mapHighlightId = computed(() => {
+  if (!selected.value) return null;
+  if (isAggregateScope.value) return selected.value.constellationId ?? detail.value?.constellationId ?? null;
+  return selected.value.id;
+});
+const scopePath = computed(() => {
+  if (graphScope.value === 'route') return '航线';
+  if (graphScope.value === 'all' || !graphRegionId.value) return '全星系';
+  const regionLabel = regionName(graphRegionId.value);
+  if (graphScope.value === 'region' || !graphConstellationId.value) return regionLabel;
+  return `${regionLabel} / ${constellationName(graphConstellationId.value)}`;
+});
+
+// URL 双向同步：切范围/定位星系后链接可分享、刷新不丢状态
+watch([graphScope, graphRegionId, graphConstellationId, () => selected.value?.id], () => {
+  const q: Record<string, any> = { ...route.query };
+  delete q.systemId;
+  delete q.regionId;
+  delete q.constellationId;
+  if (graphScope.value === 'constellation' && graphConstellationId.value) q.constellationId = String(graphConstellationId.value);
+  else if (graphScope.value === 'region' && graphRegionId.value) q.regionId = String(graphRegionId.value);
+  else if (selected.value?.id) q.systemId = String(selected.value.id);
+  router.replace({ query: q });
+});
 
 onMounted(async () => {
   await loadAll();
@@ -252,10 +302,18 @@ onMounted(async () => {
     await onSearchSelect({ entityId: systemId, name: '' });
   } else if (constellationId || regionId) {
     view.value = 'force';
-    if (regionId) graphRegionId.value = regionId;
-    if (constellationId) graphConstellationId.value = constellationId;
+    if (constellationId) {
+      graphScope.value = 'constellation';
+      graphConstellationId.value = constellationId;
+      const parent = findRegionByConstellation(constellationId);
+      if (parent) graphRegionId.value = parent.id;
+    } else {
+      graphScope.value = 'region';
+      graphRegionId.value = regionId;
+      graphConstellationId.value = null;
+    }
     await nextTick();
-    await loadGraph();
+    if (graphScope.value === 'constellation') await loadGraph();
   }
   document.addEventListener('fullscreenchange', onFullscreenChange);
 });
@@ -277,19 +335,74 @@ async function onSearchSelect(item: any) {
   const id = Number(item.entityId);
   if (!id) return;
   searchText.value = item.name;
-  // 单星系视图：以该星系为中心加载图并定位详情
   routePath.value = [];
-  if (view.value !== 'tree') {
-    await loadGraph({ systemIds: [id] });
-  }
+  // 保持当前显示范围，只同步下拉框并在图上高亮居中该星系
   await jumpTo(id);
 }
 
-function onGraphFilter() {
+function findRegionByConstellation(id: number | null) {
+  if (!id) return null;
+  for (const region of treeData.value) {
+    if (region.children.some((c: any) => c.id === id)) return region;
+  }
+  return null;
+}
+
+async function focusCurrentMap() {
+  await nextTick();
+  const id = mapHighlightId.value;
+  if (id == null) return;
+  if (view.value === 'force' || view.value === 'plane') map2dRef.value?.focusNode?.(id);
+  else map3dRef.value?.focusNode?.(id);
+}
+
+async function onScopeChange() {
+  routePath.value = [];
+  if (graphScope.value === 'all') {
+    graphRegionId.value = null;
+    graphConstellationId.value = null;
+  } else if (graphScope.value === 'region') {
+    graphConstellationId.value = null;
+    if (!graphRegionId.value) graphRegionId.value = treeData.value[0]?.id ?? null;
+  } else if (graphScope.value === 'constellation') {
+    if (!graphConstellationId.value) {
+      const region = treeData.value.find((r) => r.id === graphRegionId.value) || treeData.value[0];
+      graphConstellationId.value = region?.children?.[0]?.id ?? null;
+      if (region) graphRegionId.value = region.id;
+    }
+    await loadGraph();
+  }
+  await focusCurrentMap();
+}
+
+async function onRegionChange() {
+  routePath.value = [];
+  if (graphScope.value === 'all' || graphScope.value === 'route') graphScope.value = 'region';
+  if (graphScope.value === 'constellation') {
+    const region = treeData.value.find((r) => r.id === graphRegionId.value);
+    const stillValid = region?.children?.some((c: any) => c.id === graphConstellationId.value);
+    if (!stillValid) graphConstellationId.value = region?.children?.[0]?.id ?? null;
+    await loadGraph();
+  }
+  await focusCurrentMap();
+}
+
+async function onConstellationChange() {
+  routePath.value = [];
+  const parent = findRegionByConstellation(graphConstellationId.value);
+  if (parent) graphRegionId.value = parent.id;
+  graphScope.value = 'constellation';
+  await loadGraph();
+  await focusCurrentMap();
+}
+
+function resetScope() {
+  graphScope.value = 'all';
+  graphRegionId.value = null;
   graphConstellationId.value = null;
   routePath.value = [];
-  loadGraph();
 }
+
 async function loadGraph(extra?: { systemIds?: number[] }) {
   if (view.value === 'tree') return;
   loadingGraph.value = true;
@@ -307,14 +420,35 @@ async function loadGraph(extra?: { systemIds?: number[] }) {
     graphLinks.value = [];
   } finally { loadingGraph.value = false; }
 }
-async function onGraphNodeClick(id: number) { await jumpTo(id); }
-async function onGraphLinkClick(targetId: number) { await jumpTo(targetId); }
+
+async function drillConstellation(node: any) {
+  graphRegionId.value = node.regionId ?? graphRegionId.value;
+  graphConstellationId.value = node.id;
+  graphScope.value = 'constellation';
+  routePath.value = [];
+  selected.value = null;
+  detail.value = null;
+  await loadGraph();
+  await focusCurrentMap();
+}
+
+async function onGraphNodeClick(id: number) {
+  const node = displayNodes.value.find((n: any) => n.id === id);
+  if (node?.kind === 'constellation') { await drillConstellation(node); return; }
+  await jumpTo(id);
+}
+async function onGraphLinkClick(targetId: number) {
+  const node = displayNodes.value.find((n: any) => n.id === targetId);
+  if (node?.kind === 'constellation') { await drillConstellation(node); return; }
+  await jumpTo(targetId);
+}
 
 async function loadAll() {
   loading.value = true;
   try {
-    const [st, tree] = await Promise.all([universeApi.stats(), universeApi.tree()]);
+    const [st, tree, hier] = await Promise.all([universeApi.stats(), universeApi.tree(), universeApi.hierarchy()]);
     stats.value = st as any;
+    hierarchy.value = (hier as any) || { regions: [], constellations: [] };
     const rawTree = tree as any[];
     treeData.value = rawTree.map((r) => ({
       key: `r-${r.id}`, id: r.id, name: r.name, kind: 'region',
@@ -324,7 +458,7 @@ async function loadAll() {
       })),
     }));
     if (!defaultExpanded.value.length && treeData.value.length) defaultExpanded.value = [treeData.value[0].key];
-    if (!graphRegionId.value && treeData.value.length) graphRegionId.value = treeData.value[0].id;
+    if (!graphRegionId.value && treeData.value.length && graphScope.value === 'region') graphRegionId.value = treeData.value[0].id;
   } catch {
     // 拦截器已提示
   } finally { loading.value = false; }
@@ -335,7 +469,7 @@ async function sync() {
     const res: any = await universeApi.sync();
     ElMessage.success(`同步完成：${res.systems} 星系 / ${res.stargates} 星门 / ${res.regions} 区域`);
     await loadAll();
-    if (view.value !== 'tree') await loadGraph();
+    if (view.value !== 'tree' && graphScope.value === 'constellation') await loadGraph();
   } catch {
     // 拦截器已提示
   } finally { syncing.value = false; }
@@ -360,10 +494,12 @@ async function loadDetail(id: number) {
   detail.value = null;
   try {
     detail.value = await universeApi.detail(id);
-    if (!selected.value || selected.value.id !== id) selected.value = {
-      ...selected.value, id, name: detail.value.name || selected.value?.name,
+    if (detail.value) selected.value = {
+      ...(selected.value || {}), id,
+      name: detail.value.name || selected.value?.name,
       security: detail.value.security ?? selected.value?.security ?? 0,
-      regionId: detail.value.regionId, constellationId: detail.value.constellationId,
+      regionId: detail.value.regionId ?? selected.value?.regionId ?? null,
+      constellationId: detail.value.constellationId ?? selected.value?.constellationId ?? null,
       sovereignty: detail.value.sovereignty || selected.value?.sovereignty,
     };
   } catch { detail.value = null; }
@@ -391,6 +527,20 @@ async function jumpTo(id: number) {
   selected.value = { id, name: routeNames.value[id] || systemName(id), security: graphNodes.value.find((n: any) => n.id === id)?.security ?? 0, regionId: null, constellationId: null };
   detailCollapsed.value = false;
   await loadDetail(id);
+
+  // 定位星系后同步区域/星座下拉框，并按当前范围粒度重载以保持地图联动
+  const previousRegion = graphRegionId.value;
+  const previousConstellation = graphConstellationId.value;
+  if (detail.value?.regionId) graphRegionId.value = detail.value.regionId;
+  if (detail.value?.constellationId) graphConstellationId.value = detail.value.constellationId;
+  if (view.value !== 'tree' && graphScope.value === 'constellation'
+    && (graphRegionId.value !== previousRegion || graphConstellationId.value !== previousConstellation)) {
+    await loadGraph();
+  } else if (view.value !== 'tree' && graphScope.value === 'route'
+    && !graphNodes.value.some((n: any) => n.id === id)) {
+    await loadGraph({ systemIds: [id] });
+  }
+  await focusCurrentMap();
 }
 
 async function planFromDetail() {
@@ -416,6 +566,8 @@ async function submitPlan() {
     routePath.value = res.path;
     routeSearched.value = true;
     routeDialog.value = false;
+    scopeBeforeRoute.value = graphScope.value === 'route' ? 'region' : graphScope.value;
+    graphScope.value = 'route';
     await loadGraph({ systemIds: res.path });
     if (res.path.length) {
       selected.value = { id: res.path[0], name: routeNames.value[res.path[0]] || `#${res.path[0]}`, security: 0 };
@@ -426,11 +578,13 @@ async function submitPlan() {
     // 拦截器已提示
   } finally { planning.value = false; }
 }
-function clearRoute() {
+async function clearRoute() {
   routePath.value = [];
   routeResult.value = [];
   routeSearched.value = false;
-  loadGraph();
+  graphScope.value = scopeBeforeRoute.value === 'route' ? 'region' : scopeBeforeRoute.value;
+  if (graphScope.value === 'constellation') await loadGraph();
+  await focusCurrentMap();
 }
 
 function secColor(sec: number) { return secColorHex(sec); }
@@ -492,6 +646,7 @@ async function planRoute() {
 .stage-canvas { position:absolute; inset:0; }
 .stage-toolbar { position:absolute; top:14px; left:14px; z-index:10; display:flex; align-items:center; gap:8px; padding:8px 12px; border-radius:10px; flex-wrap:wrap; max-width:calc(100% - 28px); }
 .stage-count { font-size:12px; color:#c6cfe8; white-space:nowrap; }
+.stage-scope { font-size:12px; color:#5eead4; white-space:nowrap; border-left:1px solid var(--border); padding-left:10px; }
 .sec-legend { display:flex; gap:10px; font-size:11px; color:#7d89a8; border-left:1px solid var(--border); padding-left:10px; }
 .sec-legend span { display:flex; align-items:center; gap:4px; }
 .legend-dot { width:8px; height:8px; border-radius:50%; display:inline-block; }

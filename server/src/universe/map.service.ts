@@ -31,8 +31,8 @@ export class MapService {
   async hierarchy() {
     const rows = await this.names.find({ where: [{ category: 'region' }, { category: 'constellation' }] });
     return {
-      regions: rows.filter((r) => r.category === 'region').map((r) => ({ id: r.entityId, name: r.name })),
-      constellations: rows.filter((r) => r.category === 'constellation').map((r) => ({ id: r.entityId, name: r.name, meta: this.parse(r.meta) })),
+      regions: rows.filter((r) => r.category === 'region').map((r) => ({ id: r.entityId, name: r.name, meta: this.parseObject(r.meta) })),
+      constellations: rows.filter((r) => r.category === 'constellation').map((r) => ({ id: r.entityId, name: r.name, meta: this.parseObject(r.meta) })),
     };
   }
 
@@ -285,6 +285,12 @@ export class MapService {
   private parse(v: string | null): any[] {
     if (!v) return [];
     try { const r = JSON.parse(v); return Array.isArray(r) ? r : []; } catch { return []; }
+  }
+
+  /** 解析字典中的对象型 meta（星座/区域含 position、systems 等字段） */
+  private parseObject(v: string | null): Record<string, any> {
+    if (!v) return {};
+    try { const r = JSON.parse(v); return r && typeof r === 'object' && !Array.isArray(r) ? r : {}; } catch { return {}; }
   }
 
   /** 本地字典优先的名称解析（缺失回源 ESI） */

@@ -41,6 +41,45 @@ function isEdgeInRoute(a: number, b: number, edges: Set<string>) {
   return edges.has(`${a}-${b}`) || edges.has(`${b}-${a}`);
 }
 
+function baseSymbolSize(n: any) {
+  if (n.kind === 'constellation') return Math.min(30, 9 + Math.sqrt(Number(n.systemCount) || 1) * 3.2);
+  return Math.max(6, 7 + Number(n.security || 0) * 5);
+}
+
+function nodeTooltipHtml(n: any, onRoute: boolean) {
+  const color = onRoute ? MAP_THEME.accent : secColorHex(n.security);
+  const routeTag = onRoute ? ' · <span style="color:#5eead4">航线节点</span>' : '';
+  if (n.kind === 'constellation') {
+    return `<div style="min-width:180px"><b style="color:${color}">${n.name}</b> 星座 #${n.id}<br/>区域 #${n.regionId ?? '—'} · ${n.systemCount ?? 0} 星系 · 安全均值 <b style="color:${color}">${Number(n.security || 0).toFixed(2)}</b>${routeTag}<br/><span style="color:#7d89a8">点击下钻到该星座星系</span></div>`;
+  }
+  const sec = Number(n.security || 0);
+  const extra = n.boundary ? ' · <span style="color:#fbbf24">跨星域边界</span>' : '';
+  return `<div style="min-width:160px"><b style="color:${color}">${n.name}</b> #${n.id}<br/>安全等级 <b style="color:${color}">${sec.toFixed(1)}</b> · ${sec >= 0.5 ? '高安' : sec >= 0.1 ? '低安' : '00区'}${extra}${routeTag}<br/><span style="color:#7d89a8">点击查看详情 / 星门跳转</span></div>`;
+}
+
+function linkTooltipHtml(l: any) {
+  if (l.count) {
+    return `<div style="min-width:160px">星座连接 · <b>${l.count}</b> 条星门<br/>→ <b>${l.targetName || '#' + l.target}</b>（星座 #${l.target}）<br/><span style="color:#7d89a8">点击下钻到目标星座</span></div>`;
+  }
+  return `<div style="min-width:150px">星门 <b>#${l.stargateId}</b><br/>${l.source} → <b>${l.targetName}</b> (#${l.target})<br/>${l.boundary ? '<span style="color:#fbbf24">跨星域星门，点击跳转</span>' : '<span style="color:#7d89a8">点击跳转目标星系</span>'}</div>`;
+}
+
+function planeBounds() {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const n of props.nodes) {
+    const x = Number(n.x);
+    const y = Number(n.y);
+    if (Number.isFinite(x)) xs.push(x);
+    if (Number.isFinite(y)) ys.push(y);
+  }
+  if (!xs.length || !ys.length) return { minX: -1150, maxX: 1150, minY: -1150, maxY: 1150 };
+  return {
+    minX: Math.min(...xs) - 80, maxX: Math.max(...xs) + 80,
+    minY: Math.min(...ys) - 80, maxY: Math.max(...ys) + 80,
+  };
+}
+
 function nodeItem(n: any, isHi: boolean, onRoute: boolean) {
   const color = onRoute ? MAP_THEME.accent : secColorHex(n.security);
   return {
@@ -59,14 +98,11 @@ function forceOption() {
   const nodes = props.nodes.map((n) => {
     const isHi = n.id === highlight;
     const onRoute = rs.has(n.id);
-    const color = onRoute ? MAP_THEME.accent : secColorHex(n.security);
-    const extra = n.boundary ? ' · <span style="color:#fbbf24">跨星域边界</span>' : '';
-    const routeTag = onRoute ? ' · <span style="color:#5eead4">航线节点</span>' : '';
     return {
       id: n.id,
       name: n.name,
       value: n.security,
-      symbolSize: isHi ? 20 : onRoute ? 15 : Math.max(6, 7 + n.security * 5),
+      symbolSize: isHi ? baseSymbolSize(n) + 6 : onRoute ? baseSymbolSize(n) + 3 : baseSymbolSize(n),
       itemStyle: nodeItem(n, isHi, onRoute),
       label: {
         show: isHi || onRoute || props.nodes.length <= 120,
@@ -76,9 +112,7 @@ function forceOption() {
         textBorderColor: MAP_THEME.bg,
         textBorderWidth: 3,
       },
-      tooltip: {
-        formatter: () => `<div style="min-width:160px"><b style="color:${color}">${n.name}</b> #${n.id}<br/>安全等级 <b style="color:${color}">${n.security.toFixed(1)}</b> · ${n.security >= 0.5 ? '高安' : n.security >= 0.1 ? '低安' : '00区'}${extra}${routeTag}<br/><span style="color:#7d89a8">点击查看详情 / 星门跳转</span></div>`,
-      },
+      tooltip: { formatter: () => nodeTooltipHtml(n, onRoute) },
     };
   });
   const edges = routeEdgeSet();
@@ -91,6 +125,7 @@ function forceOption() {
       stargateId: l.stargateId,
       targetName: l.targetName,
       boundary: l.boundary,
+      count: l.count,
       lineStyle: {
         color: onRoute ? MAP_THEME.accent : (hi ? MAP_THEME.linkHighlight : (l.boundary ? '#fbbf24' : MAP_THEME.link)),
         width: onRoute ? 3.4 : hi ? 2.6 : (l.boundary ? 1.4 : 0.9),
@@ -100,9 +135,7 @@ function forceOption() {
         shadowBlur: onRoute || hi ? 12 : 0,
         shadowColor: MAP_THEME.accent,
       },
-      tooltip: {
-        formatter: () => `<div style="min-width:150px">星门 <b>#${l.stargateId}</b><br/>${l.source} → <b>${l.targetName}</b> (#${l.target})<br/>${l.boundary ? '<span style="color:#fbbf24">跨星域星门，点击跳转</span>' : '<span style="color:#7d89a8">点击跳转目标星系</span>'}</div>`,
-      },
+      tooltip: { formatter: () => linkTooltipHtml(l) },
     };
   });
   // 关键：转成字符串 id，ECharts 才能按节点 id 正确关联星门连线（数字会被当成数组下标）
@@ -131,11 +164,10 @@ function planeOption() {
   const points = props.nodes.map((n) => {
     const isHi = n.id === highlight;
     const onRoute = rs.has(n.id);
-    const color = onRoute ? MAP_THEME.accent : secColorHex(n.security);
     return {
       name: n.name,
       value: [n.x, n.y, n.id, n.security],
-      symbolSize: isHi ? 18 : onRoute ? 14 : Math.max(6, 7 + n.security * 5),
+      symbolSize: isHi ? baseSymbolSize(n) + 6 : onRoute ? baseSymbolSize(n) + 3 : baseSymbolSize(n),
       itemStyle: nodeItem(n, isHi, onRoute),
       label: {
         show: isHi || onRoute || props.nodes.length <= 120,
@@ -147,9 +179,7 @@ function planeOption() {
         textBorderColor: MAP_THEME.bg,
         textBorderWidth: 3,
       },
-      tooltip: {
-        formatter: () => `<b style="color:${color}">${n.name}</b> #${n.id}<br/>安全等级 <b style="color:${color}">${n.security.toFixed(1)}</b>${n.boundary ? ' · 跨星域边界' : ''}`,
-      },
+      tooltip: { formatter: () => nodeTooltipHtml(n, onRoute) },
     };
   });
   const nodeById = new Map(props.nodes.map((n) => [n.id, n]));
@@ -166,6 +196,7 @@ function planeOption() {
         stargateId: l.stargateId,
         targetId: l.target,
         targetName: l.targetName,
+        count: l.count,
         lineStyle: {
           color: onRoute ? MAP_THEME.accent : (hi ? MAP_THEME.linkHighlight : (l.boundary ? '#fbbf24' : MAP_THEME.link)),
           width: onRoute ? 3.2 : hi ? 2.2 : (l.boundary ? 1.3 : 0.7),
@@ -175,17 +206,16 @@ function planeOption() {
           shadowBlur: onRoute || hi ? 12 : 0,
           shadowColor: MAP_THEME.accent,
         },
-        tooltip: {
-          formatter: () => `<div style="min-width:150px">星门 <b>#${l.stargateId}</b><br/>→ <b>${l.targetName}</b> (#${l.target})${l.boundary ? '<br/><span style="color:#fbbf24">跨星域星门，点击跳转</span>' : ''}</div>`,
-        },
+        tooltip: { formatter: () => linkTooltipHtml(l) },
       };
     });
+  const bounds = planeBounds();
   return {
     backgroundColor: 'transparent',
     animationDuration: 400,
     grid: { left: 10, right: 10, top: 10, bottom: 10 },
-    xAxis: { type: 'value', min: -1150, max: 1150, show: false },
-    yAxis: { type: 'value', min: -1150, max: 1150, show: false },
+    xAxis: { type: 'value', min: bounds.minX, max: bounds.maxX, show: false },
+    yAxis: { type: 'value', min: bounds.minY, max: bounds.maxY, show: false },
     // 滚轮缩放 + 拖拽平移
     dataZoom: [
       { type: 'inside', xAxisIndex: 0, filterMode: 'none', zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false },
@@ -199,10 +229,75 @@ function planeOption() {
   };
 }
 
+function focusIndex(dataIndex: number, id: number, force: boolean) {
+  if (!chart) return;
+  if (force) {
+    chart.dispatchAction({ type: 'focusNodeAdjacency', seriesIndex: 0, dataIndex });
+    try {
+      const series: any = (chart as any).getModel().getSeriesByIndex(0);
+      const layout = series?.getData()?.getItemLayout(dataIndex);
+      const pixel = Array.isArray(layout) ? (chart as any).convertToPixel({ seriesIndex: 0 }, layout) : null;
+      if (Array.isArray(pixel)) {
+        chart.dispatchAction({
+          type: 'graphRoam',
+          seriesIndex: 0,
+          dx: (chart as any).getWidth() / 2 - pixel[0],
+          dy: (chart as any).getHeight() / 2 - pixel[1],
+        });
+      }
+    } catch { /* 力导向尚未收敛时忽略居中失败，高亮仍然生效 */ }
+    return;
+  }
+  const node = props.nodes.find((n: any) => n.id === id);
+  if (!node) return;
+  const bounds = planeBounds();
+  const half = Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY, 400) / 4;
+  // dataZoom 只接受落在当前坐标轴范围内的 startValue/endValue，越界会被整体忽略
+  const windowFor = (center: number, min: number, max: number): [number, number] => {
+    let lo = center - half;
+    let hi = center + half;
+    if (lo < min) { hi += min - lo; lo = min; }
+    if (hi > max) { lo -= hi - max; hi = max; }
+    return [Math.max(min, lo), Math.min(max, hi)];
+  };
+  const [x0, x1] = windowFor(Number(node.x), bounds.minX, bounds.maxX);
+  const [y0, y1] = windowFor(Number(node.y), bounds.minY, bounds.maxY);
+  // 用 dataZoomIndex 精确控制 x/y 两个 inside 组件，避免一次 dispatch 同时改写两者
+  chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, startValue: x0, endValue: x1 });
+  chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 1, startValue: y0, endValue: y1 });
+}
+
+/** 高亮并把指定节点移到视野中心；供父组件通过 ref 调用 */
+function focusNode(id: number | null, focus = true) {
+  if (!chart || id == null) return;
+  const force = props.layout === 'force';
+  const seriesIndex = force ? 0 : 1;
+  const optionData: any[] = ((chart.getOption() as any)?.series?.[seriesIndex]?.data) || [];
+  const dataIndex = optionData.findIndex(
+    (d: any) => String(d?.nodeId ?? d?.id) === String(id)
+      || (Array.isArray(d?.value) && Number(d.value[2]) === id),
+  );
+  if (dataIndex < 0) return;
+  chart.dispatchAction({ type: 'downplay', seriesIndex });
+  chart.dispatchAction({ type: 'highlight', seriesIndex, dataIndex });
+  if (focus) focusIndex(dataIndex, id, force);
+}
+
+defineExpose({ focusNode });
+
 function render() {
   if (!el.value) return;
   if (!chart) chart = echarts.init(el.value, undefined, { renderer: 'canvas' });
   chart.setOption((props.layout === 'force' ? forceOption() : planeOption()) as any, true);
+  focusNode(props.highlightId);
+  if (props.layout === 'force' && props.highlightId != null) {
+    // force 布局异步收敛，收敛完成后再居中一次
+    const onFinished = () => {
+      chart?.off('finished', onFinished);
+      focusNode(props.highlightId);
+    };
+    chart.on('finished', onFinished);
+  }
 }
 
 function onClick(p: any) {
@@ -227,7 +322,8 @@ onBeforeUnmount(() => {
   chart?.dispose();
   chart = null;
 });
-watch(() => [props.nodes, props.links, props.layout, props.highlightId, props.routePath], render, { deep: true });
+watch(() => [props.nodes, props.links, props.layout, props.routePath], render, { deep: true });
+watch(() => props.highlightId, () => focusNode(props.highlightId));
 </script>
 
 <style scoped>

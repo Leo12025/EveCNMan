@@ -3,6 +3,7 @@
     <div ref="tip" class="map-tip" v-show="tipVisible" :style="{ left: tipX + 'px', top: tipY + 'px' }">
       <b>{{ tipData?.name }}</b> #{{ tipData?.id }}<br />
       安全 {{ Number(tipData?.security || 0).toFixed(1) }}
+      <span v-if="tipData?.kind === 'constellation'" style="color:#818cf8"> · {{ tipData?.systemCount }} 星系</span>
       <span v-if="tipData?.boundary" style="color:#fbbf24"> · 跨星域边界</span>
     </div>
     <div class="map-legend">
@@ -141,6 +142,7 @@ function build() {
     controls.target.copy(center);
     camera.position.set(center.x, center.y, center.z + Math.max(size * 1.3, 500));
     controls.update();
+    focusNode(props.highlightId);
   }
 
   const lp: number[] = [];
@@ -174,6 +176,20 @@ function build() {
   }
 
 }
+
+/** 把相机对准指定星系/星座；供父组件通过 ref 调用 */
+function focusNode(id: number | null) {
+  if (id == null || !camera || !controls) return;
+  const target = nodePos.get(id);
+  if (!target) return;
+  const distance = Math.max(camera.position.distanceTo(controls.target), 320);
+  const direction = new THREE.Vector3().subVectors(camera.position, target).normalize();
+  if (!Number.isFinite(direction.x) || direction.lengthSq() < 0.01) direction.set(0, 0, 1);
+  controls.target.copy(target);
+  camera.position.copy(target).addScaledVector(direction, distance);
+  controls.update();
+}
+defineExpose({ focusNode });
 
 function animate() {
   frame = requestAnimationFrame(animate);
@@ -267,7 +283,8 @@ onBeforeUnmount(() => {
   glowTexture?.dispose();
   if (renderer?.domElement?.parentNode) renderer.domElement.parentNode.removeChild(renderer.domElement);
 });
-watch(() => [props.nodes, props.links, props.highlightId, props.routePath], build, { deep: true });
+watch(() => [props.nodes, props.links, props.routePath], build, { deep: true });
+watch(() => props.highlightId, () => focusNode(props.highlightId));
 </script>
 
 <style scoped>
