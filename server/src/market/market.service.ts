@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { MarketOrder, OrderState } from './order.entity';
 import { PriceWatch } from './price-watch.entity';
 import { PriceHistory } from './price-history.entity';
+import { MarketPrice } from './market-price.entity';
 import { EsiService } from '../esi/esi.service';
 import { AccessActor, CorpAccessService } from '../access/corp-access.service';
 
@@ -13,6 +14,7 @@ export class MarketService {
     @InjectRepository(MarketOrder) private readonly orders: Repository<MarketOrder>,
     @InjectRepository(PriceWatch) private readonly watches: Repository<PriceWatch>,
     @InjectRepository(PriceHistory) private readonly history: Repository<PriceHistory>,
+    @InjectRepository(MarketPrice) private readonly prices: Repository<MarketPrice>,
     private readonly esi: EsiService,
     private readonly access?: CorpAccessService,
   ) {}
@@ -136,5 +138,26 @@ export class MarketService {
       lowest: r.lowest,
       volume: r.volume,
     }));
+  }
+
+  /** 同步 ESI 全市场参考价（约 1 万条，数量少） */
+  async syncPrices() {
+    const rows = await this.esi.getMarketPrices();
+    const list = (rows || [])
+      .filter((r: any) => Number(r.type_id) > 0)
+      .map((r: any) => ({
+        typeId: Number(r.type_id),
+        averagePrice: Number(r.average_price || 0),
+        adjustedPrice: Number(r.adjusted_price || 0),
+      }));
+    for (let i = 0; i < list.length; i += 400) {
+      await this.prices.save(list.slice(i, i + 400));
+    }
+    return { synced: list.length };
+  }
+
+  /** 查询本地参考价（配装估值用） */
+  async pricesList() {
+    return this.prices.find({ select: ['typeId', 'averagePrice', 'adjustedPrice', 'syncedAt'] });
   }
 }

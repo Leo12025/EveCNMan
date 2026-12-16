@@ -18,6 +18,17 @@ export class MarketController {
     return this.svc.createOrder(body, user);
   }
 
+  @Get('prices')
+  prices() {
+    return this.svc.pricesList();
+  }
+
+  /** 管理员：同步 ESI 全市场参考价 */
+  @Post('sync-prices')
+  syncPrices() {
+    return this.svc.syncPrices();
+  }
+
   @Get('orders')
   list(
     @CurrentUser() user: AuthUser,

@@ -202,6 +202,7 @@ const allGroups: MenuGroup[] = [
     title: '舰队与外交',
     items: [
       { path: '/killboard', title: 'Killboard', icon: Aim, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
+      { path: '/fitting-lab', title: '配装模拟器', icon: Tools, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
       { path: '/srp', title: 'SRP 报销', icon: Ticket, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
       { path: '/fleets', title: '舰队作战', icon: Aim, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
       { path: '/diplomacy', title: '外交关系', icon: Connection, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },

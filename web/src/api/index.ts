@@ -167,6 +167,22 @@ export const marketApi = {
   compare: (typeId: number, regions: number[]) => client.get('/market/compare', { params: { typeId, regions: regions.join(',') } }),
   history: (params: { regionId: number; typeId: number; typeName?: string; days?: number }) =>
     client.get('/market/history', { params }),
+  prices: () => client.get('/market/prices'),
+  syncPrices: () => client.post('/market/sync-prices'),
+};
+
+export const dogmaApi = {
+  syncDefinitions: () => client.post('/dogma/sync-definitions'),
+  syncTypes: (force = false) => client.post('/dogma/sync-types', undefined, { params: { force }, timeout: 600000 }),
+  typeDogma: (typeId: number) => client.get(`/dogma/types/${typeId}`),
+  calculate: (data: { shipTypeId: number; items: any[]; skills?: Record<number, number> }, timeout = 30000) =>
+    client.post('/dogma/calculate', data, { timeout }),
+};
+
+export const fittingsApi = {
+  list: (characterId?: number) => client.get('/fittings', { params: characterId ? { characterId } : undefined }),
+  detail: (id: number) => client.get(`/fittings/${id}`),
+  sync: (accountId: number) => client.post(`/fittings/sync/${accountId}`, undefined, { timeout: 120000 }),
 };
 
 export const industryApi = {

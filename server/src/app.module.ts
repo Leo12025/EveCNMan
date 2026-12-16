@@ -33,6 +33,8 @@ import { DiplomacyModule } from './diplomacy/diplomacy.module';
 import { NotifyModule } from './notify/notify.module';
 import { CorpAccessModule } from './access/corp-access.module';
 import { SearchModule } from './search/search.module';
+import { DogmaModule } from './dogma/dogma.module';
+import { FittingsModule } from './fittings/fittings.module';
 import entities from './common/entities';
 
 @Module({
@@ -93,6 +95,8 @@ import entities from './common/entities';
     DiplomacyModule,
     NotifyModule,
     SearchModule,
+    DogmaModule,
+    FittingsModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
