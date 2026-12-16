@@ -83,7 +83,17 @@ export class EsiService {
   private http: AxiosInstance;
   private active = 0;
   private waiters: (() => void)[] = [];
-  private readonly maxConcurrent = 3;
+  /** 并发上限，可用 ESI_MAX_CONCURRENCY 调小以降低触发国服错误额度的概率 */
+  private readonly maxConcurrent = this.readPositiveInt('ESI_MAX_CONCURRENCY', 2);
+  /** 相邻请求最小间隔（ESI_MIN_INTERVAL_MS），削平突发请求 */
+  private readonly minIntervalMs = this.readNonNegativeInt('ESI_MIN_INTERVAL_MS', 150);
+  /** 限流退避基数 / 上限 / 最大尝试次数 */
+  private readonly limitBackoffBaseMs = this.readPositiveInt('ESI_LIMIT_BACKOFF_BASE_MS', 5000);
+  private readonly limitBackoffCapMs = this.readPositiveInt('ESI_LIMIT_BACKOFF_CAP_MS', 60000);
+  private readonly limitMaxAttempts = this.readPositiveInt('ESI_LIMIT_MAX_ATTEMPTS', 3);
+  /** 全局限流冷却截止：任一请求触发 420/429 后，后续请求统一等待，避免继续撞错误额度 */
+  private cooldownUntil = 0;
+  private lastRequestAt = 0;
 
   constructor() {
     // 官方无申请渠道：默认复用官方 ESI 网页自带 client_id（第三方工具/KB网均用此 ID）
@@ -319,35 +329,86 @@ export class EsiService {
     if (next) next();
   }
 
-  /** ESI 错误频率限制（420/429）不能继续重试，统一转成 503 而不是冒泡成 500 */
+  /** ESI 错误频率限制（420/429）重试耗尽后统一转成 503，而不是冒泡成 500 */
   private rateLimitError(status?: number): ServiceUnavailableException | null {
     if (status === 420) return new ServiceUnavailableException('国服 ESI 触发错误频率限制，请稍后再试');
     if (status === 429) return new ServiceUnavailableException('国服 ESI 请求过于频繁，请稍后再试');
     return null;
   }
 
+  /** 读取正整数环境变量，非法或缺失时用默认值 */
+  private readPositiveInt(name: string, fallback: number): number {
+    const raw = Number(process.env[name]);
+    return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallback;
+  }
+
+  /** 读取非负整数环境变量（0 表示关闭该节流），非法或缺失时用默认值 */
+  private readNonNegativeInt(name: string, fallback: number): number {
+    const raw = Number(process.env[name]);
+    return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : fallback;
+  }
+
+  /** 等待全局限流冷却，避免封禁窗口内继续打 ESI 扩大错误额度 */
+  private async waitCooldown() {
+    const delay = this.cooldownUntil - Date.now();
+    if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+  }
+
+  /** 请求间隔节流：把相邻请求摊到时间轴上，削平突发 */
+  private async pace() {
+    const now = Date.now();
+    const target = this.lastRequestAt + this.minIntervalMs;
+    this.lastRequestAt = Math.max(now, target);
+    const wait = target - now;
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  }
+
+  /** 限流退避时长：优先用 Retry-After（秒或 HTTP 日期），否则指数退避并封顶 */
+  private retryDelayMs(e: any, attempt: number): number {
+    const raw = e?.response?.headers?.['retry-after'];
+    if (raw != null) {
+      const seconds = Number(raw);
+      if (Number.isFinite(seconds) && seconds > 0) {
+        return Math.min(seconds * 1000, this.limitBackoffCapMs);
+      }
+      const at = Date.parse(String(raw));
+      if (!Number.isNaN(at)) return Math.min(Math.max(0, at - Date.now()), this.limitBackoffCapMs);
+    }
+    return Math.min(this.limitBackoffBaseMs * 2 ** attempt, this.limitBackoffCapMs);
+  }
+
   /**
-   * GET 请求（带 Bearer、限流、429/5xx 重试；420 为 ESI 错误额度封禁，不做重试）。
-   * raw=true 时返回 axios response（用于 /verify/ 这种无分页接口）。
+   * 统一请求包装：并发控制 + 间隔节流 + 全局冷却 + 420/429 退避重试 + 5xx 重试。
+   * retryOnLimit=false 用于状态探测等需要快速失败的场景（保持只请求一次）。
    */
-  async get<T = any>(path: string, token?: string, params?: Record<string, any>, raw = false): Promise<T> {
+  private async request<T>(executor: () => Promise<any>, retryOnLimit = true): Promise<T> {
     let lastError: any;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < this.limitMaxAttempts; attempt++) {
+      await this.waitCooldown();
       await this.acquire();
       try {
-        const resp = await this.http.get(this.urlFor(path), {
-          params,
-          headers: this.langHeaders(token),
-        });
-        return raw ? (resp as any) : resp.data;
+        await this.pace();
+        return await executor();
       } catch (e: any) {
         lastError = e;
         const status = e?.response?.status;
         const limited = this.rateLimitError(status);
-        if (limited) throw limited;
-        if (status === 429 || status >= 500 || !status) {
-          await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
-          continue;
+        if (limited) {
+          // 触发限流即设置全局冷却：并发中的其它请求会一并退避，不再继续消耗错误额度
+          const delay = this.retryDelayMs(e, attempt);
+          this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + delay);
+          if (retryOnLimit && attempt < this.limitMaxAttempts - 1) {
+            this.logger.warn(`ESI ${status} 限流，${Math.round(delay / 1000)}s 后重试（${attempt + 1}/${this.limitMaxAttempts - 1}）`);
+            continue;
+          }
+          throw limited;
+        }
+        if (status >= 500 || !status) {
+          if (attempt < this.limitMaxAttempts - 1) {
+            await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+            continue;
+          }
+          throw e;
         }
         throw e;
       } finally {
@@ -357,6 +418,19 @@ export class EsiService {
     const limited = this.rateLimitError(lastError?.response?.status);
     if (limited) throw limited;
     throw lastError;
+  }
+
+  /**
+   * GET 请求（Bearer + 并发/间隔节流 + 420/429 退避重试 + 5xx 重试）。
+   * raw=true 时返回 axios response（用于 /verify/ 这种无分页接口）。
+   * retryOnLimit=false 时遇限流立即抛 503（状态探测用，保持单次请求）。
+   */
+  async get<T = any>(path: string, token?: string, params?: Record<string, any>, raw = false, retryOnLimit = true): Promise<T> {
+    const resp = await this.request<any>(
+      () => this.http.get(this.urlFor(path), { params, headers: this.langHeaders(token) }),
+      retryOnLimit,
+    );
+    return raw ? resp : resp.data;
   }
 
   /** 分页拉取全部数据（ESI 使用 X-Pages 约定） */
@@ -373,32 +447,10 @@ export class EsiService {
   }
 
   private async getWithHeaders<T>(path: string, token?: string, params?: Record<string, any>): Promise<{ data: T; headers: Record<string, any> }> {
-    let lastError: any;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      await this.acquire();
-      try {
-        const resp = await this.http.get(this.urlFor(path), {
-          params,
-          headers: this.langHeaders(token),
-        });
-        return { data: resp.data, headers: resp.headers };
-      } catch (e: any) {
-        lastError = e;
-        const status = e?.response?.status;
-        const limited = this.rateLimitError(status);
-        if (limited) throw limited;
-        if (status === 429 || status >= 500 || !status) {
-          await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
-          continue;
-        }
-        throw e;
-      } finally {
-        this.release();
-      }
-    }
-    const limited = this.rateLimitError(lastError?.response?.status);
-    if (limited) throw limited;
-    throw lastError;
+    const resp = await this.request<any>(
+      () => this.http.get(this.urlFor(path), { params, headers: this.langHeaders(token) }),
+    );
+    return { data: resp.data, headers: resp.headers };
   }
 
   /** 请求头：国服统一请求中文语言（universe 类型/分组/星系/血统等返回汉化名称） */
@@ -406,53 +458,55 @@ export class EsiService {
     return token ? { Authorization: `Bearer ${token}`, 'Accept-Language': 'zh' } : { 'Accept-Language': 'zh' };
   }
 
-  /** POST 请求（universe/names 等） */
-  async post<T = any>(path: string, body: any, token?: string): Promise<T> {
+  /**
+   * 写操作包装：遵守全局冷却与间隔节流；限流映射 503 并延长冷却，
+   * 但不自动重试（写请求重试可能产生重复副作用）。
+   */
+  private async writeRequest<T>(executor: () => Promise<any>): Promise<T> {
+    await this.waitCooldown();
     await this.acquire();
     try {
-      const resp = await this.http.post(this.urlFor(path), body, {
-        headers: this.langHeaders(token),
-      });
+      await this.pace();
+      const resp = await executor();
       return resp.data;
+    } catch (e: any) {
+      const limited = this.rateLimitError(e?.response?.status);
+      if (limited) {
+        this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + this.retryDelayMs(e, 0));
+        throw limited;
+      }
+      throw e;
     } finally {
       this.release();
     }
+  }
+
+  /** POST 请求（universe/names 等） */
+  async post<T = any>(path: string, body: any, token?: string): Promise<T> {
+    return this.writeRequest<T>(() =>
+      this.http.post(this.urlFor(path), body, { headers: this.langHeaders(token) }),
+    );
   }
 
   /** PUT 请求（日历响应、舰队调整、联系人编辑等写操作） */
   async put<T = any>(path: string, body: any, token?: string): Promise<T> {
-    await this.acquire();
-    try {
-      const resp = await this.http.put(this.urlFor(path), body, { headers: this.langHeaders(token) });
-      return resp.data;
-    } finally {
-      this.release();
-    }
+    return this.writeRequest<T>(() =>
+      this.http.put(this.urlFor(path), body, { headers: this.langHeaders(token) }),
+    );
   }
 
   /** DELETE 请求（删除邮件标签、配装、舰队成员等写操作） */
   async delete<T = any>(path: string, token?: string): Promise<T> {
-    await this.acquire();
-    try {
-      const resp = await this.http.delete(this.urlFor(path), { headers: this.langHeaders(token) });
-      return resp.data;
-    } finally {
-      this.release();
-    }
+    return this.writeRequest<T>(() =>
+      this.http.delete(this.urlFor(path), { headers: this.langHeaders(token) }),
+    );
   }
 
   /** 带请求体的 DELETE（ESI 删除联系人等端点需要 body） */
   async deleteWithBody<T = any>(path: string, body: any, token?: string): Promise<T> {
-    await this.acquire();
-    try {
-      const resp = await this.http.delete(this.urlFor(path), {
-        data: body,
-        headers: this.langHeaders(token),
-      });
-      return resp.data;
-    } finally {
-      this.release();
-    }
+    return this.writeRequest<T>(() =>
+      this.http.delete(this.urlFor(path), { data: body, headers: this.langHeaders(token) }),
+    );
   }
 
   // ------------------------------------------------------------ 名称解析 ----
@@ -784,7 +838,8 @@ export class EsiService {
   async getStatus(): Promise<any> {
     const now = Date.now();
     if (this.statusCache && this.statusCache.exp > now) return this.statusCache.value;
-    const value = await this.get<any>(`/status/`);
+    // 状态探测是高频轻量请求：遇限流快速失败，由 60s 缓存兜底，避免退避重试占满额度
+    const value = await this.get<any>(`/status/`, undefined, undefined, false, false);
     this.statusCache = { value, exp: now + 60_000 };
     return value;
   }
