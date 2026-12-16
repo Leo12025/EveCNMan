@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { EsiService } from '../esi/esi.service';
 import { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory } from '../common/entities';
 
@@ -30,6 +30,22 @@ export class UniverseService {
     for (const id of unique) {
       if (known.has(id)) result[id] = known.get(id)!;
       else missing.push(id);
+    }
+    // 物品类型 ID 通常在 universe_types 字典中，universe/names 不保证返回；先查本地类型表。
+    if (missing.length) {
+      const typeRows = await this.types.find({
+        where: { typeId: In(missing) },
+        select: ['typeId', 'name'],
+      });
+      const typeKnown = new Set<number>();
+      for (const row of typeRows) {
+        if (!row?.name) continue;
+        result[row.typeId] = row.name;
+        typeKnown.add(row.typeId);
+      }
+      for (let i = missing.length - 1; i >= 0; i--) {
+        if (typeKnown.has(missing[i])) missing.splice(i, 1);
+      }
     }
     if (missing.length) {
       const live = await this.esi.resolveNames(missing);
