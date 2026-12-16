@@ -1,0 +1,95 @@
+{
+  "base_url": {
+    "type": "string",
+    "description": "eveMan 后端地址",
+    "default": "http://127.0.0.1:3000",
+    "hint": "只需要填协议+主机+端口，插件会自动拼接 /api 前缀"
+  },
+  "username": {
+    "type": "string",
+    "description": "服务账号用户名",
+    "default": "",
+    "hint": "建议使用只读或 officer 账号；写操作需要相应权限"
+  },
+  "password": {
+    "type": "string",
+    "description": "服务账号密码",
+    "default": "",
+    "secret": true
+  },
+  "service_token": {
+    "type": "string",
+    "description": "服务账号 JWT（可替代用户名密码）",
+    "default": "",
+    "secret": true,
+    "hint": "填写后优先使用此 Token；过期时需清空并重新登录"
+  },
+  "timeout": {
+    "type": "int",
+    "description": "HTTP 超时（秒）",
+    "default": 15
+  },
+  "enable_scheduler": {
+    "type": "bool",
+    "description": "启用定时推送",
+    "default": true
+  },
+  "poll_interval": {
+    "type": "int",
+    "description": "推送检查间隔（秒）",
+    "default": 300,
+    "hint": "所有预警类订阅都在每个检查周期统一拉取"
+  },
+  "daily_report_hour": {
+    "type": "int",
+    "description": "每日战报推送小时（0-23，北京时间）",
+    "default": 9
+  },
+  "weekly_report_weekday": {
+    "type": "int",
+    "description": "每周战报推送星期（0=周一，6=周日）",
+    "default": 0
+  },
+  "max_items": {
+    "type": "int",
+    "description": "单次回复最多展示条目数",
+    "default": 8
+  },
+  "market_regions": {
+    "type": "string",
+    "description": "市场比价默认星域 ID（逗号分隔）",
+    "default": "10000002,10000043,10000030",
+    "hint": "默认为伽勒特/辛迪加/德源，按需修改"
+  },
+  "admin_senders": {
+    "type": "list",
+    "description": "写操作白名单（发送者 ID）",
+    "default": [],
+    "hint": "留空时仅允许私聊或 AstrBot 管理员执行写操作"
+  },
+  "write_groups": {
+    "type": "list",
+    "description": "允许写操作的群号",
+    "default": []
+  },
+  "allow_private_write": {
+    "type": "bool",
+    "description": "允许私聊执行写操作",
+    "default": true
+  },
+  "write_cooldown": {
+    "type": "int",
+    "description": "写操作冷却（秒）",
+    "default": 3
+  },
+  "default_org_id": {
+    "type": "int",
+    "description": "默认组织 ID（0 表示自动选择）",
+    "default": 0
+  },
+  "enable_llm_tools": {
+    "type": "bool",
+    "description": "注册自然语言查询工具",
+    "default": true
+  }
+}

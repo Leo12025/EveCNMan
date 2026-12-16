@@ -1,0 +1,25 @@
+name: astrbot_plugin_eveman
+author: eveman
+version: "1.0.0"
+desc: |
+  eveMan 军团管理助手：在聊天中查询角色/技能/资产/击杀/军税/市场/建筑/外交/星图，
+  定时推送预警与战报，并支持舰队、SRP、财务、招募、外交及 ESI 写操作。
+display_name: eveMan 军团助手
+short_desc: 在聊天里查询与管理 eveMan 军团数据
+category: game
+tags:
+  - eve
+  - eveman
+  - killboard
+  - fleet
+support_platforms:
+  - aiocqhttp
+  - qq_official
+  - telegram
+  - wecom
+  - lark
+  - dingtalk
+  - discord
+  - kook
+  - webchat
+astrbot_version: ">=4.9.2,<5"
