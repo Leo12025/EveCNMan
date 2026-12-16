@@ -195,6 +195,7 @@ const allGroups: MenuGroup[] = [
       { path: '/taxes', title: '军税财务', icon: Money, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
       { path: '/finance', title: '支出审批', icon: Tickets, roles: ['super_admin', 'admin', 'officer', 'member'] },
       { path: '/market', title: '市场挂单', icon: TrendCharts, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
+      { path: '/contracts', title: '合同管理', icon: Tickets, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
       { path: '/industry', title: '制造工业', icon: Tools, roles: ['super_admin', 'admin', 'officer', 'member', 'viewer'] },
     ],
   },

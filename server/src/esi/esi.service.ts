@@ -856,6 +856,12 @@ export class EsiService {
   getCorpContracts(corporationId: number, token: string) {
     return this.getAll<any>(`/corporations/${corporationId}/contracts/`, token);
   }
+  getCorpContractItems(corporationId: number, contractId: number, token: string) {
+    return this.getAll<any>(`/corporations/${corporationId}/contracts/${contractId}/items/`, token);
+  }
+  getCorpContractBids(corporationId: number, contractId: number, token: string) {
+    return this.getAll<any>(`/corporations/${corporationId}/contracts/${contractId}/bids/`, token);
+  }
 
   // 市场订单（角色/军团）
   getCharacterOrders(characterId: number, token: string, history = false) {

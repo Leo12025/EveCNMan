@@ -27,6 +27,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'taxes', name: 'taxes', component: () => import('../views/TaxesView.vue'), meta: { title: '军税财务' } },
       { path: 'finance', name: 'finance', component: () => import('../views/FinanceView.vue'), meta: { title: '财务审批' } },
       { path: 'market', name: 'market', component: () => import('../views/MarketView.vue'), meta: { title: '市场挂单' } },
+      { path: 'contracts', name: 'contracts', component: () => import('../views/ContractsView.vue'), meta: { title: '合同管理' } },
       { path: 'industry', name: 'industry', component: () => import('../views/IndustryView.vue'), meta: { title: '制造工业' } },
       { path: 'srp', name: 'srp', component: () => import('../views/SrpView.vue'), meta: { title: 'SRP 报销' } },
       { path: 'fleets', name: 'fleets', component: () => import('../views/FleetsView.vue'), meta: { title: '舰队作战' } },

@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
 import { EveAccount } from '../common/entities/eve-account.entity';
@@ -34,6 +34,7 @@ import { MembersService } from '../members/members.service';
 import { EsiService } from './esi.service';
 import { StructuresService } from '../structures/structures.service';
 import { NotifyService } from '../notify/notify.service';
+import { ContractsService } from '../contracts/contracts.service';
 import { mockCorporationMembers, mockCorporationAssets, mockTaxRecords, mockCorporationStructures, mockStructureNames, mockSystemCosmic, mockAllianceStructures, CORPS, ALLIANCES } from './mock-data';
 
 const TAX_REF_TYPES = ['player_tax', 'player_donation'];
@@ -373,6 +374,7 @@ export class EsiSyncService {
     private readonly structures: StructuresService,
     private readonly notify: NotifyService,
     private readonly dataSource: DataSource,
+    @Optional() private readonly contracts?: ContractsService,
   ) {}
 
   /** 从物品字典批量解析技能 type_id -> {name, groupId, categoryId}，字典缺失时回退空名称 */
@@ -1253,6 +1255,16 @@ export class EsiSyncService {
       this.logger.warn(`角色 ${cid} 扩展领域同步失败: ${e?.message}`);
     }
 
+    // 合同专用模块：合同头 + items/bids 的幂等明细同步（可选依赖，失败只 warn）
+    if (this.contracts && scopes.includes(ESI_SCOPES.CHAR_CONTRACTS)) {
+      try {
+        const contractCounts = await this.contracts.syncCharacterContracts(account, account.accessToken);
+        Object.assign(counts, contractCounts);
+      } catch (e: any) {
+        this.logger.warn(`角色 ${cid} 合同明细同步失败: ${e?.message}`);
+      }
+    }
+
     return counts;
   }
 
@@ -1556,6 +1568,17 @@ export class EsiSyncService {
         Object.assign(counts, extra);
       } catch (e: any) {
         this.logger.warn(`军团 ${id} 扩展领域同步失败: ${e?.message}`);
+      }
+    }
+
+    // 合同专用模块：军团合同头 + items/bids 的幂等明细同步（可选依赖，失败只 warn）
+    // 不写入 warnings、不改变本方法返回值，保持现有组织同步语义不变。
+    if (this.contracts && !unavailableMessage && scopes.includes(ESI_SCOPES.CORP_CONTRACTS)) {
+      try {
+        const contractCounts = await this.contracts.syncCorporationContracts(org, director.accessToken);
+        Object.assign(counts, contractCounts);
+      } catch (e: any) {
+        this.logger.warn(`军团 ${id} 合同明细同步失败: ${e?.message}`);
       }
     }
     return true;

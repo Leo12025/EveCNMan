@@ -26,6 +26,7 @@ import { StructureAlertModule } from './structures/structure-alert.module';
 import { SystemModule } from './system/system.module';
 import { FinanceModule } from './finance/finance.module';
 import { MarketModule } from './market/market.module';
+import { ContractsModule } from './contracts/contracts.module';
 import { IndustryModule } from './industry/industry.module';
 import { SrpModule } from './srp/srp.module';
 import { FleetModule } from './fleet/fleet.module';
@@ -89,6 +90,7 @@ import entities from './common/entities';
     SystemModule,
     FinanceModule,
     MarketModule,
+    ContractsModule,
     IndustryModule,
     SrpModule,
     FleetModule,

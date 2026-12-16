@@ -1,0 +1,400 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository, SelectQueryBuilder } from 'typeorm';
+import { Contract } from './contract.entity';
+import { ContractItem } from './contract-item.entity';
+import { ContractBid } from './contract-bid.entity';
+import { ContractQuery, ContractSyncCounts } from './contract.dto';
+import { EsiService } from '../esi/esi.service';
+import { AccessActor, CorpAccessService } from '../access/corp-access.service';
+import { EveAccount } from '../common/entities/eve-account.entity';
+import { Organization } from '../common/entities/organization.entity';
+
+const CORP_CONTRACTS_SCOPE = 'esi-contracts.read_corporation_contracts.v1';
+
+type OwnerType = 'character' | 'corporation';
+
+interface ContractFetchers {
+  headers: () => Promise<any[]>;
+  items: (contractId: number) => Promise<any[]>;
+  bids: (contractId: number) => Promise<any[]>;
+}
+
+/** 合同模块：同步（角色/军团）、幂等落库、筛选查询与统计 */
+@Injectable()
+export class ContractsService {
+  private readonly logger = new Logger(ContractsService.name);
+
+  constructor(
+    @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
+    @InjectRepository(ContractItem) private readonly items: Repository<ContractItem>,
+    @InjectRepository(ContractBid) private readonly bids: Repository<ContractBid>,
+    @InjectRepository(EveAccount) private readonly accounts: Repository<EveAccount>,
+    @InjectRepository(Organization) private readonly orgs: Repository<Organization>,
+    private readonly esi: EsiService,
+    @Optional() private readonly access?: CorpAccessService,
+  ) {}
+
+  // ------------------------------------------------------------ 同步 ======
+
+  /** 角色合同同步：合同头 + 每个合同的物品/出价，按所有者隔离幂等 */
+  async syncCharacterContracts(account: EveAccount, token?: string): Promise<ContractSyncCounts> {
+    const accessToken = token || account.accessToken;
+    const characterId = account.characterId;
+    return this.syncContracts('character', characterId, accessToken, {
+      headers: () => this.esi.getCharacterContracts(characterId, accessToken),
+      items: (contractId) => this.esi.getCharacterContractItems(characterId, contractId, accessToken),
+      bids: (contractId) => this.esi.getCharacterContractBids(characterId, contractId, accessToken),
+    });
+  }
+
+  /** 军团合同同步：合同头 + 每个合同的物品/出价 */
+  async syncCorporationContracts(org: Organization, token: string): Promise<ContractSyncCounts> {
+    const corporationId = org.id;
+    return this.syncContracts('corporation', corporationId, token, {
+      headers: () => this.esi.getCorpContracts(corporationId, token),
+      items: (contractId) => this.esi.getCorpContractItems(corporationId, contractId, token),
+      bids: (contractId) => this.esi.getCorpContractBids(corporationId, contractId, token),
+    });
+  }
+
+  /** 通用同步流程：任何单个合同的明细失败只记 warn，不影响其余合同 */
+  private async syncContracts(
+    ownerType: OwnerType,
+    ownerId: number,
+    token: string,
+    fetchers: ContractFetchers,
+  ): Promise<ContractSyncCounts> {
+    const counts: ContractSyncCounts = { contracts: 0, items: 0, bids: 0, failed: 0 };
+    if (!token) return counts;
+
+    let headers: any[] = [];
+    try {
+      headers = (await fetchers.headers()) || [];
+    } catch (e: any) {
+      this.logger.warn(`${ownerType} ${ownerId} 合同头同步失败: ${e?.message || e}`);
+      return counts;
+    }
+    if (!headers.length) return counts;
+
+    // 先拉取每个合同的 items/bids，再连同合同头涉及的角色 ID 一次性批量解析名称。
+    const allNameIds: number[] = [];
+    for (const h of headers) allNameIds.push(h?.issuer_id, h?.assignee_id, h?.acceptor_id);
+    const prepared: Array<{ header: any; items: any[]; bids: any[] }> = [];
+    for (const header of headers) {
+      const contractId = Number(header?.contract_id);
+      let itemRows: any[] = [];
+      let bidRows: any[] = [];
+      try {
+        itemRows = (await fetchers.items(contractId)) || [];
+      } catch (e: any) {
+        counts.failed++;
+        this.logger.warn(`${ownerType} ${ownerId} 合同 ${contractId} 物品同步失败: ${e?.message || e}`);
+      }
+      try {
+        bidRows = (await fetchers.bids(contractId)) || [];
+        for (const b of bidRows) allNameIds.push(b?.bidder_id);
+      } catch (e: any) {
+        counts.failed++;
+        this.logger.warn(`${ownerType} ${ownerId} 合同 ${contractId} 出价同步失败: ${e?.message || e}`);
+      }
+      prepared.push({ header, items: itemRows, bids: bidRows });
+    }
+
+    const names = await this.resolveNames(allNameIds);
+    for (const { header, items, bids } of prepared) {
+      let contract: Contract;
+      try {
+        contract = await this.upsertContract(ownerType, ownerId, header, names);
+        counts.contracts++;
+      } catch (e: any) {
+        counts.failed++;
+        this.logger.warn(`${ownerType} ${ownerId} 合同 ${header?.contract_id} 落库失败: ${e?.message || e}`);
+        continue;
+      }
+      try {
+        counts.items += await this.upsertItems(contract.id, items);
+      } catch (e: any) {
+        counts.failed++;
+        this.logger.warn(`合同 ${contract.id} 物品落库失败: ${e?.message || e}`);
+      }
+      try {
+        counts.bids += await this.upsertBids(contract.id, bids, names);
+      } catch (e: any) {
+        counts.failed++;
+        this.logger.warn(`合同 ${contract.id} 出价落库失败: ${e?.message || e}`);
+      }
+    }
+    return counts;
+  }
+
+  /** 名称批量解析；失败时降级为空映射，不阻断同步 */
+  private async resolveNames(ids: number[]): Promise<Record<number, { name?: string; category?: string }>> {
+    const unique = [...new Set(ids.map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0))];
+    if (!unique.length) return {};
+    try {
+      return (await this.esi.resolveNames(unique)) || {};
+    } catch (e: any) {
+      this.logger.warn(`合同相关名称解析失败: ${e?.message || e}`);
+      return {};
+    }
+  }
+
+  /** 合同头 upsert：ownerType + ownerId + externalContractId */
+  private async upsertContract(
+    ownerType: OwnerType,
+    ownerId: number,
+    raw: any,
+    names: Record<number, { name?: string; category?: string }>,
+  ): Promise<Contract> {
+    const externalContractId = Number(raw?.contract_id);
+    if (!Number.isFinite(externalContractId)) throw new Error('合同缺少 contract_id');
+    const issuerId = this.asId(raw?.issuer_id);
+    const assigneeId = this.asId(raw?.assignee_id);
+    const acceptorId = this.asId(raw?.acceptor_id);
+    const existing = await this.contracts.findOne({ where: { ownerType, ownerId, externalContractId } });
+    const patch: Partial<Contract> = {
+      ownerType,
+      ownerId,
+      externalContractId,
+      type: raw?.type ?? null,
+      status: raw?.status ?? null,
+      title: raw?.title || raw?.description || `合同 #${externalContractId}`,
+      issuerId,
+      issuerName: names[issuerId]?.name ?? null,
+      assigneeId,
+      assigneeName: names[assigneeId]?.name ?? null,
+      acceptorId,
+      acceptorName: names[acceptorId]?.name ?? null,
+      price: this.asNum(raw?.price),
+      reward: this.asNum(raw?.reward),
+      collateral: this.asNum(raw?.collateral),
+      issuedAt: this.toDate(raw?.issued),
+      expiresAt: this.toDate(raw?.expires_date),
+      acceptedAt: this.toDate(raw?.accepted),
+      completedAt: this.toDate(raw?.completed),
+      raw: JSON.stringify(raw ?? {}),
+    };
+    return this.contracts.save(this.contracts.merge(existing ?? this.contracts.create(), patch));
+  }
+
+  /** 物品 upsert：contract + recordId；同时清理本次未再出现的旧记录 */
+  private async upsertItems(contractId: number, rows: any[]): Promise<number> {
+    const existing = await this.items.find({ where: { contractId } });
+    const map = new Map(existing.map((e) => [Number(e.recordId), e]));
+    const keep = new Set<number>();
+    const batch: ContractItem[] = [];
+    rows.forEach((raw, index) => {
+      const recordId = Number(raw?.record_id ?? index + 1);
+      if (!Number.isFinite(recordId)) return;
+      keep.add(recordId);
+      const patch = {
+        contractId,
+        recordId,
+        typeId: this.asId(raw?.type_id),
+        itemId: this.asId(raw?.item_id),
+        quantity: this.asNum(raw?.quantity),
+        isIncluded: raw?.is_included !== false,
+        raw: JSON.stringify(raw ?? {}),
+      };
+      batch.push(this.items.merge(map.get(recordId) ?? this.items.create(), patch));
+    });
+    for (let i = 0; i < batch.length; i += 500) await this.items.save(batch.slice(i, i + 500));
+    const stale = existing.filter((e) => !keep.has(Number(e.recordId))).map((e) => e.id);
+    if (stale.length) await this.items.delete(stale);
+    return batch.length;
+  }
+
+  /** 出价 upsert：bidId；同时清理本次未再出现的旧记录 */
+  private async upsertBids(contractId: number, rows: any[], names: Record<number, { name?: string; category?: string }>): Promise<number> {
+    const existing = await this.bids.find({ where: { contractId } });
+    const map = new Map(existing.map((e) => [Number(e.bidId), e]));
+    const keep = new Set<number>();
+    const batch: ContractBid[] = [];
+    for (const raw of rows) {
+      const bidId = Number(raw?.bid_id);
+      if (!Number.isFinite(bidId)) continue;
+      keep.add(bidId);
+      const bidderId = this.asId(raw?.bidder_id);
+      const patch = {
+        contractId,
+        bidId,
+        bidderId,
+        bidderName: names[bidderId]?.name ?? null,
+        price: this.asNum(raw?.price),
+        date: this.toDate(raw?.date),
+        raw: JSON.stringify(raw ?? {}),
+      };
+      batch.push(this.bids.merge(map.get(bidId) ?? this.bids.create(), patch));
+    }
+    for (let i = 0; i < batch.length; i += 500) await this.bids.save(batch.slice(i, i + 500));
+    const stale = existing.filter((e) => !keep.has(Number(e.bidId))).map((e) => e.id);
+    if (stale.length) await this.bids.delete(stale);
+    return batch.length;
+  }
+
+  // ------------------------------------------------------------ 查询 ======
+
+  /** 合同列表：多维筛选 + 分页 + 可见范围收口 */
+  async list(query: ContractQuery = {}, actor?: AccessActor) {
+    const qb = this.contracts.createQueryBuilder('c');
+    await this.applyScope(qb, actor);
+    if (query.status) qb.andWhere('c.status = :status', { status: query.status });
+    if (query.type) qb.andWhere('c.type = :type', { type: query.type });
+    if (query.ownerType) qb.andWhere('c.ownerType = :ownerType', { ownerType: query.ownerType });
+    if (query.ownerId) qb.andWhere('c.ownerId = :ownerId', { ownerId: Number(query.ownerId) });
+    if (query.keyword) {
+      qb.andWhere(
+        '(c.title LIKE :kw OR c.issuerName LIKE :kw OR c.assigneeName LIKE :kw OR c.acceptorName LIKE :kw OR CAST(c.externalContractId AS TEXT) LIKE :kw)',
+        { kw: `%${query.keyword}%` },
+      );
+    }
+    if (query.dateFrom) qb.andWhere('c.issuedAt >= :dateFrom', { dateFrom: query.dateFrom });
+    if (query.dateTo) qb.andWhere('c.issuedAt <= :dateTo', { dateTo: this.endOfDay(query.dateTo) });
+    if (query.minValue != null && Number.isFinite(Number(query.minValue))) {
+      qb.andWhere('max(c.price, c.reward) >= :minValue', { minValue: Number(query.minValue) });
+    }
+    if (query.maxValue != null && Number.isFinite(Number(query.maxValue))) {
+      qb.andWhere('max(c.price, c.reward) <= :maxValue', { maxValue: Number(query.maxValue) });
+    }
+    const page = Math.max(1, Math.floor(Number(query.page) || 1));
+    const pageSize = Math.min(200, Math.max(1, Math.floor(Number(query.pageSize) || 50)));
+    qb.orderBy('c.issuedAt', 'DESC').addOrderBy('c.id', 'DESC')
+      .skip((page - 1) * pageSize).take(pageSize);
+    const [items, total] = await qb.getManyAndCount();
+    return { items, total, page, pageSize };
+  }
+
+  /** 合同详情：含物品与出价 */
+  async detail(id: number, actor?: AccessActor) {
+    const qb = this.contracts.createQueryBuilder('c').where('c.id = :id', { id: Number(id) });
+    await this.applyScope(qb, actor);
+    const contract = await qb.getOne();
+    if (!contract) return null;
+    const [items, bids] = await Promise.all([
+      this.items.find({ where: { contractId: contract.id }, order: { isIncluded: 'DESC', typeId: 'ASC' } }),
+      this.bids.find({ where: { contractId: contract.id }, order: { price: 'DESC' } }),
+    ]);
+    return { ...contract, items, bids };
+  }
+
+  /** 统计：总数、状态/类型分布、金额汇总（均按可见范围收口） */
+  async stats(actor?: AccessActor) {
+    const qb = this.contracts.createQueryBuilder('c');
+    await this.applyScope(qb, actor);
+    qb.select('c.status', 'status').addSelect('c.type', 'type')
+      .addSelect('c.price', 'price').addSelect('c.reward', 'reward').addSelect('c.collateral', 'collateral');
+    const rows = await qb.getRawMany();
+    const byStatus: Record<string, number> = {};
+    const byType: Record<string, number> = {};
+    let totalValue = 0;
+    let active = 0;
+    for (const r of rows) {
+      const status = r.status || 'unknown';
+      const type = r.type || 'unknown';
+      byStatus[status] = (byStatus[status] || 0) + 1;
+      byType[type] = (byType[type] || 0) + 1;
+      totalValue += this.asNum(r.price) + this.asNum(r.reward);
+      if (status === 'outstanding' || status === 'in_progress') active++;
+    }
+    return { total: rows.length, active, totalValue, byStatus, byType };
+  }
+
+  // ------------------------------------------------------------ 手动同步入口 ======
+
+  /** 手动同步某角色合同：仅本人角色或平台管理员可触发 */
+  async syncCharacterByAccountId(accountId: number, actor?: AccessActor) {
+    const account = await this.accounts.findOne({
+      where: { id: Number(accountId) },
+      relations: ['user', 'platformUser'],
+    });
+    if (!account) throw new NotFoundException('角色账号不存在');
+    if (actor && !this.isPrivileged(actor)) {
+      if (account.user?.id !== actor.sub && account.platformUser?.id !== actor.sub) {
+        throw new ForbiddenException('只能同步自己名下角色的合同');
+      }
+    }
+    const token = await this.freshToken(account);
+    const counts = await this.syncCharacterContracts(account, token);
+    return { ok: true, accountId: account.id, characterId: account.characterId, ...counts };
+  }
+
+  /** 手动同步某军团合同：需该组织的 esi:sync 权限（守卫也已校验，这里纵深防御） */
+  async syncCorporationByOrgId(orgId: number, actor?: AccessActor) {
+    const org = await this.orgs.findOne({ where: { id: Number(orgId) } });
+    if (!org) throw new NotFoundException('组织不存在');
+    if (org.type !== 'corporation') throw new BadRequestException('仅军团支持合同同步');
+    if (actor && this.access) await this.access.assertCan(actor, org.id, 'esi:sync');
+    const accounts = await this.accounts.find({ where: { corporationId: org.id } });
+    const director = accounts.find((a) => a.accessToken && (a.scopes || '').split(/[\s,]+/).includes(CORP_CONTRACTS_SCOPE))
+      || accounts.find((a) => a.accessToken);
+    if (!director) throw new BadRequestException('未找到可用的军团授权角色，请先完成 SSO 授权');
+    const token = await this.freshToken(director);
+    const counts = await this.syncCorporationContracts(org, token);
+    return { ok: true, orgId: org.id, ...counts };
+  }
+
+  /** token 过期时刷新一次并持久化（不重试第二次） */
+  private async freshToken(account: EveAccount): Promise<string> {
+    const expires = account.tokenExpiresAt ? new Date(account.tokenExpiresAt).getTime() : 0;
+    if (account.accessToken && expires > Date.now() + 60_000) return account.accessToken;
+    if (!account.refreshToken) throw new BadRequestException('角色授权已过期，请重新完成 ESI 授权');
+    const pair = await this.esi.refreshAccessToken(account.refreshToken);
+    account.accessToken = pair.accessToken;
+    account.tokenExpiresAt = new Date(Date.now() + (pair.expiresIn || 3600) * 1000);
+    if (pair.refreshToken) account.refreshToken = pair.refreshToken;
+    await this.accounts.save(account);
+    return account.accessToken;
+  }
+
+  // ------------------------------------------------------------ 工具 ======
+
+  private isPrivileged(actor: AccessActor): boolean {
+    if (this.access?.isPlatformPrivileged(actor.role)) return true;
+    return ['super_admin', 'admin', 'officer'].includes(actor.role || '');
+  }
+
+  private async applyScope(qb: SelectQueryBuilder<Contract>, actor?: AccessActor): Promise<void> {
+    if (!actor || !this.access) return;
+    const scope = await this.access.scopeFor(actor);
+    if (scope.unrestricted) return;
+    const parts: string[] = [];
+    const params: Record<string, unknown> = {};
+    if (scope.characterIds.length) {
+      parts.push("(c.ownerType = 'character' AND c.ownerId IN (:...cids))");
+      params.cids = scope.characterIds;
+    }
+    if (scope.orgIds.length) {
+      parts.push("(c.ownerType IN ('corporation','alliance') AND c.ownerId IN (:...oids))");
+      params.oids = scope.orgIds;
+    }
+    qb.andWhere(parts.length ? `(${parts.join(' OR ')})` : '1 = 0', params);
+  }
+
+  private asId(value: any): number {
+    const id = Number(value);
+    return Number.isFinite(id) && id > 0 ? id : null;
+  }
+
+  private asNum(value: any): number {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  private toDate(value: any): Date | null {
+    if (!value) return null;
+    const d = new Date(value);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  private endOfDay(value: string): string {
+    return /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T23:59:59.999Z` : value;
+  }
+}

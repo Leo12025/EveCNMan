@@ -17,6 +17,10 @@ import { Payout } from '../../finance/payout.entity';
 import { MarketOrder } from '../../market/order.entity';
 import { MarketPrice } from '../../market/market-price.entity';
 import { PriceWatch } from '../../market/price-watch.entity';
+import { PriceHistory } from '../../market/price-history.entity';
+import { Contract } from '../../contracts/contract.entity';
+import { ContractItem } from '../../contracts/contract-item.entity';
+import { ContractBid } from '../../contracts/contract-bid.entity';
 import { IndustryJob } from '../../industry/job.entity';
 import { MiningLedger } from '../../industry/mining-ledger.entity';
 import { SrpClaim } from '../../srp/srp.entity';
@@ -60,6 +64,10 @@ export { Payout } from '../../finance/payout.entity';
 export { MarketOrder } from '../../market/order.entity';
 export { MarketPrice } from '../../market/market-price.entity';
 export { PriceWatch } from '../../market/price-watch.entity';
+export { PriceHistory } from '../../market/price-history.entity';
+export { Contract } from '../../contracts/contract.entity';
+export { ContractItem } from '../../contracts/contract-item.entity';
+export { ContractBid } from '../../contracts/contract-bid.entity';
 export { IndustryJob } from '../../industry/job.entity';
 export { MiningLedger } from '../../industry/mining-ledger.entity';
 export { SrpClaim } from '../../srp/srp.entity';
@@ -104,6 +112,10 @@ export default [
   MarketOrder,
   MarketPrice,
   PriceWatch,
+  PriceHistory,
+  Contract,
+  ContractItem,
+  ContractBid,
   IndustryJob,
   MiningLedger,
   SrpClaim,

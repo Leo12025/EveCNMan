@@ -169,6 +169,20 @@ export const marketApi = {
     client.get('/market/history', { params }),
   prices: () => client.get('/market/prices'),
   syncPrices: () => client.post('/market/sync-prices'),
+  regionTypes: (regionId: number) => client.get(`/market/region-types/${regionId}`),
+  structureOrders: (structureId: number, accountId?: number) =>
+    client.get(`/market/structure-orders/${structureId}`, { params: accountId ? { accountId } : undefined }),
+  importOrders: (data: { source: 'character' | 'corporation' | 'all'; orgId?: number; accountId?: number }) =>
+    client.post('/market/orders/import', data, { timeout: 120000 }),
+  orderStats: (params: any = {}) => client.get('/market/orders/stats', { params }),
+};
+
+export const contractsApi = {
+  list: (params: any = {}) => client.get('/contracts', { params }),
+  detail: (id: number) => client.get(`/contracts/${id}`),
+  stats: () => client.get('/contracts/stats'),
+  syncCharacter: (accountId: number) => client.post(`/contracts/sync/character/${accountId}`),
+  syncCorporation: (orgId: number) => client.post(`/contracts/sync/corporation/${orgId}`),
 };
 
 export const dogmaApi = {

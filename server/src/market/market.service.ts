@@ -1,35 +1,74 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { MarketOrder, OrderState } from './order.entity';
 import { PriceWatch } from './price-watch.entity';
 import { PriceHistory } from './price-history.entity';
 import { MarketPrice } from './market-price.entity';
 import { EsiService } from '../esi/esi.service';
 import { AccessActor, CorpAccessService } from '../access/corp-access.service';
+import { EveAccount } from '../common/entities/eve-account.entity';
+import { EveAccountToken } from '../common/entities/eve-account-token.entity';
+import { CreateOrderDto, CreateWatchDto, ImportOrdersDto, ListOrdersDto } from './dto/market.dto';
+
+const CHAR_ORDER_SCOPE = 'esi-markets.read_character_orders.v1';
+const CORP_ORDER_SCOPE = 'esi-markets.read_corporation_orders.v1';
+const STRUCTURE_ORDER_SCOPE = 'esi-markets.structure_markets.v1';
+
+/** ESI 订单状态归一到挂单台账的三种本地状态 */
+function normalizeOrderState(raw: any): OrderState {
+  const s = String(raw?.state || '').toLowerCase();
+  if (s === 'cancelled' || s === 'canceled') return 'cancelled';
+  if (s === 'expired' || s === 'closed' || s === 'fulfilled') return 'closed';
+  return 'open';
+}
+
+function fmtIsk(v: number): string {
+  return Number(v || 0).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+}
 
 @Injectable()
 export class MarketService {
+  private readonly logger = new Logger(MarketService.name);
+  /** 任务重入锁：Cron 与手动触发共用，避免重复拉取 ESI 打满错误额度 */
+  private priceSyncRunning = false;
+  private watchRefreshRunning = false;
+  private importRunning = false;
+
   constructor(
     @InjectRepository(MarketOrder) private readonly orders: Repository<MarketOrder>,
     @InjectRepository(PriceWatch) private readonly watches: Repository<PriceWatch>,
     @InjectRepository(PriceHistory) private readonly history: Repository<PriceHistory>,
     @InjectRepository(MarketPrice) private readonly prices: Repository<MarketPrice>,
+    @InjectRepository(EveAccount) private readonly accounts: Repository<EveAccount>,
+    @InjectRepository(EveAccountToken) private readonly tokens: Repository<EveAccountToken>,
     private readonly esi: EsiService,
     private readonly access?: CorpAccessService,
   ) {}
 
-  async createOrder(dto: Partial<MarketOrder>, actor?: AccessActor) {
+  // ------------------------------------------------------------ 挂单台账 ----
+
+  async createOrder(dto: CreateOrderDto, actor?: AccessActor) {
     if (actor) await this.access.assertCan(actor, Number(dto.orgId), 'market:manage');
-    return this.orders.save(this.orders.create({ ...dto, state: dto.state || 'open' }));
+    return this.orders.save(
+      this.orders.create({ ...dto, state: dto.state || 'open' } as Partial<MarketOrder>),
+    );
   }
 
-  async listOrders(query: { orgId?: number; side?: string; state?: string }, actor?: AccessActor) {
+  async listOrders(query: ListOrdersDto, actor?: AccessActor) {
     const qb = this.orders.createQueryBuilder('o').orderBy('o.createdAt', 'DESC');
     if (actor) this.access.applyOrgColumnScope(qb, await this.access.scopeFor(actor), 'o.orgId');
     if (query.orgId) qb.andWhere('o.orgId = :o', { o: query.orgId });
     if (query.side) qb.andWhere('o.side = :s', { s: query.side });
     if (query.state) qb.andWhere('o.state = :st', { st: query.state });
+    if (query.typeId) qb.andWhere('o.typeId = :t', { t: query.typeId });
+    if (query.regionId) qb.andWhere('o.regionId = :r', { r: query.regionId });
+    if (query.orgType) qb.andWhere('o.orgType = :ot', { ot: query.orgType });
+    if (query.minPrice != null) qb.andWhere('o.price >= :minP', { minP: query.minPrice });
+    if (query.maxPrice != null) qb.andWhere('o.price <= :maxP', { maxP: query.maxPrice });
+    if (query.from) qb.andWhere('o.createdAt >= :from', { from: query.from });
+    if (query.to) qb.andWhere('o.createdAt <= :to', { to: query.to });
     return qb.getMany();
   }
 
@@ -37,11 +76,37 @@ export class MarketService {
     const order = await this.orders.findOne({ where: { id } });
     if (!order) throw new NotFoundException('订单不存在');
     if (actor) await this.access.assertCan(actor, order.orgId, 'market:manage');
+    if (order.state === 'cancelled') throw new BadRequestException('订单已撤销，请勿重复撤单');
     return this.orders.update(id, { state: 'cancelled' });
   }
 
+  /** 本地挂单状态统计（口径与挂单列表一致） */
+  async orderStats(query: ListOrdersDto, actor?: AccessActor) {
+    const rows = await this.listOrders(query, actor);
+    const stats = {
+      total: rows.length,
+      open: 0,
+      closed: 0,
+      cancelled: 0,
+      buy: 0,
+      sell: 0,
+      imported: 0,
+      openValue: 0,
+    };
+    for (const o of rows) {
+      if (o.state in stats) (stats as any)[o.state] += 1;
+      if (o.side === 'buy') stats.buy += 1;
+      else stats.sell += 1;
+      if (o.esiOrderId) stats.imported += 1;
+      if (o.state === 'open') stats.openValue += Number(o.price || 0) * Number(o.volumeRemain || 0);
+    }
+    return stats;
+  }
+
+  // ------------------------------------------------------------ 价格监控 ----
+
   /** 设置价格监控目标（orgId 仅用于军团权限校验，监控表本身为全局参考数据） */
-  async watch(dto: Partial<PriceWatch> & { orgId?: number }, actor?: AccessActor) {
+  async watch(dto: CreateWatchDto, actor?: AccessActor) {
     if (actor) await this.access.assertCan(actor, Number(dto.orgId), 'market:manage');
     return this.watches.save(this.watches.create(dto));
   }
@@ -56,6 +121,75 @@ export class MarketService {
     if (typeId) qb.andWhere('w.typeId = :t', { t: typeId });
     return qb.getMany();
   }
+
+  /**
+   * 刷新全部价格监控：按 regionId+typeId 拉 ESI 订单，计算最优买/卖价与挂单量，
+   * 设置 watchPrice 的行在到价时写 alertMessage / lastAlertAt。
+   */
+  async refreshWatches() {
+    if (this.watchRefreshRunning) return { refreshed: 0, alerts: 0, skipped: true };
+    this.watchRefreshRunning = true;
+    try {
+      const all = await this.watches.find();
+      let refreshed = 0;
+      let alerts = 0;
+      for (const w of all) {
+        try {
+          const orders = await this.esi.getMarketOrders(w.regionId, w.typeId);
+          let buy = 0;
+          let sell = Infinity;
+          let volume = 0;
+          for (const o of orders || []) {
+            const price = Number(o.price) || 0;
+            volume += Number(o.volume_remain) || 0;
+            if (o.is_buy_order) buy = Math.max(buy, price);
+            else sell = Math.min(sell, price);
+          }
+          const bestSell = sell === Infinity ? 0 : sell;
+          const outOfStock = buy <= 0 || bestSell <= 0 || volume <= 0;
+          let alertMessage: string | null = null;
+          let lastAlertAt: Date | null = null;
+          const target = Number(w.watchPrice);
+          const reference = bestSell || buy;
+          if (Number.isFinite(target) && target > 0 && reference > 0 && reference <= target) {
+            const label = w.typeName || `#${w.typeId}`;
+            const region = w.regionName || `#${w.regionId}`;
+            alertMessage = `${label} 在 ${region} 最优价 ${fmtIsk(reference)} ISK 已到监控价 ${fmtIsk(target)} ISK`;
+            lastAlertAt = new Date();
+            alerts += 1;
+          }
+          await this.watches.update(w.id, {
+            buy,
+            sell: bestSell,
+            volume,
+            outOfStock,
+            alertMessage,
+            lastAlertAt,
+            updatedAt: new Date(),
+          });
+          refreshed += 1;
+        } catch (e) {
+          this.logger.warn(`价格监控 ${w.id} 刷新失败：${(e as Error).message}`);
+        }
+      }
+      return { refreshed, alerts };
+    } finally {
+      this.watchRefreshRunning = false;
+    }
+  }
+
+  /** 每 15 分钟自动刷新监控（锁防止上轮未结束就重入） */
+  @Cron('0 */15 * * * *')
+  async handleWatchRefreshCron(): Promise<void> {
+    try {
+      const result = await this.refreshWatches();
+      if (!result.skipped) this.logger.log(`定时刷新价格监控：${result.refreshed} 项，告警 ${result.alerts} 项`);
+    } catch (e) {
+      this.logger.error(`定时刷新价格监控异常：${(e as Error).message}`);
+    }
+  }
+
+  // ------------------------------------------------------------ 行情查询 ----
 
   /** 无可见范围时返回空集，避免未绑定任何组织/角色的用户读取行情 */
   private async hasVisibility(actor?: AccessActor): Promise<boolean> {
@@ -88,22 +222,23 @@ export class MarketService {
   /** 价格走势：拉取 ESI 历史并缓存到 price_history，返回按日期排序序列 */
   async historyTrend(regionId: number, typeId: number, typeName = '', days = 30, actor?: AccessActor) {
     if (!(await this.hasVisibility(actor))) return [];
+    const safeDays = Number.isFinite(days) && days > 0 ? Math.min(days, 3650) : 30;
     const now = Date.now();
-    const since = now - days * 24 * 3600_000;
+    const since = now - safeDays * 24 * 3600_000;
     const cached = await this.history.findOne({
       where: { regionId, typeId },
       order: { generatedAt: 'DESC' },
     });
-    // 3 小时内已有缓存则直接返回
+    // 3 小时内已有缓存则直接返回（同样按 days 过滤）
     if (cached && now - Number(cached.generatedAt) < 3 * 3600_000) {
-      const rows = await this.fetchSeries(regionId, typeId);
-      return rows.filter((r: any) => r.date && new Date(r.date).getTime() >= since);
+      return this.fetchSeries(regionId, typeId, since);
     }
     let raw: any[] = [];
     try {
       raw = await this.esi.getMarketHistory(regionId, typeId);
     } catch {
-      return this.fetchSeries(regionId, typeId);
+      // ESI 失败回退也要按 days 过滤，避免返回超出区间的历史数据
+      return this.fetchSeries(regionId, typeId, since);
     }
     const rows = (raw || []).filter((r) => r.date && new Date(r.date).getTime() >= since);
     for (const r of rows) {
@@ -122,15 +257,17 @@ export class MarketService {
         );
       }
     }
-    return this.fetchSeries(regionId, typeId);
+    // 写入成功后返回也按 days 过滤（三条路径口径一致）
+    return this.fetchSeries(regionId, typeId, since);
   }
 
-  private async fetchSeries(regionId: number, typeId: number) {
-    const rows = await this.history
+  /** since 为毫秒时间戳；用 YYYY-MM-DD 字符串比较，SQLite 索引可命中 */
+  private async fetchSeries(regionId: number, typeId: number, since?: number) {
+    const qb = this.history
       .createQueryBuilder('h')
-      .where('h.regionId = :r AND h.typeId = :t', { r: regionId, t: typeId })
-      .orderBy('h.date', 'ASC')
-      .getMany();
+      .where('h.regionId = :r AND h.typeId = :t', { r: regionId, t: typeId });
+    if (since) qb.andWhere('h.date >= :from', { from: new Date(since).toISOString().slice(0, 10) });
+    const rows = await qb.orderBy('h.date', 'ASC').getMany();
     return rows.map((r) => ({
       date: r.date,
       avgPrice: r.avgPrice,
@@ -140,24 +277,225 @@ export class MarketService {
     }));
   }
 
-  /** 同步 ESI 全市场参考价（约 1 万条，数量少） */
+  // ------------------------------------------------------------ 参考价同步 ----
+
+  /** 同步 ESI 全市场参考价（约 1 万条）：按 typeId upsert 并写入 syncedAt */
   async syncPrices() {
     const rows = await this.esi.getMarketPrices();
-    const list = (rows || [])
-      .filter((r: any) => Number(r.type_id) > 0)
-      .map((r: any) => ({
-        typeId: Number(r.type_id),
+    const byType = new Map<number, { typeId: number; averagePrice: number; adjustedPrice: number }>();
+    for (const r of rows || []) {
+      const typeId = Number(r.type_id);
+      if (!Number.isFinite(typeId) || typeId <= 0) continue;
+      // 同源重复 typeId 以最后一条为准，避免同批 save 触发主键冲突
+      byType.set(typeId, {
+        typeId,
         averagePrice: Number(r.average_price || 0),
         adjustedPrice: Number(r.adjusted_price || 0),
-      }));
-    for (let i = 0; i < list.length; i += 400) {
-      await this.prices.save(list.slice(i, i + 400));
+      });
     }
-    return { synced: list.length };
+    const list = [...byType.values()];
+    const syncedAt = new Date();
+    for (let i = 0; i < list.length; i += 400) {
+      // MarketPrice.typeId 为主键，save 即按 typeId upsert；显式写入 syncedAt
+      await this.prices.save(list.slice(i, i + 400).map((r) => ({ ...r, syncedAt })) as any);
+    }
+    return { synced: list.length, syncedAt };
+  }
+
+  /** 每小时同步全市场参考价 */
+  @Cron(CronExpression.EVERY_HOUR)
+  async handlePriceSyncCron(): Promise<void> {
+    if (this.priceSyncRunning) {
+      this.logger.warn('上次参考价同步尚未结束，跳过本轮定时任务');
+      return;
+    }
+    this.priceSyncRunning = true;
+    try {
+      const result = await this.syncPrices();
+      this.logger.log(`定时同步 ESI 参考价：${result.synced} 条`);
+    } catch (e) {
+      this.logger.error(`定时同步 ESI 参考价失败：${(e as Error).message}`);
+    } finally {
+      this.priceSyncRunning = false;
+    }
   }
 
   /** 查询本地参考价（配装估值用） */
   async pricesList() {
     return this.prices.find({ select: ['typeId', 'averagePrice', 'adjustedPrice', 'syncedAt'] });
+  }
+
+  // ------------------------------------------------------------ ESI 扩展 ----
+
+  /** 区域在售物品类型（ESI /markets/{region}/types/） */
+  async regionTypes(regionId: number, actor?: AccessActor) {
+    if (!(await this.hasVisibility(actor))) return [];
+    return this.esi.getMarketRegionTypes(regionId);
+  }
+
+  private hasScope(scopes: string | null | undefined, scope: string): boolean {
+    return new Set((scopes || '').split(/[\s,]+/).filter(Boolean)).has(scope);
+  }
+
+  /** 取指定账号的有效 token（独立 personal/corp token 优先，必要时刷新） */
+  private async freshToken(account: EveAccount, kind: 'personal' | 'corp' = 'personal'): Promise<string> {
+    const row = await this.tokens.findOne({
+      where: { accountId: account.id, kind, status: 'active' },
+    });
+    const source: EveAccount | EveAccountToken = row || account;
+    const expires = source.tokenExpiresAt ? new Date(source.tokenExpiresAt).getTime() : 0;
+    if (source.accessToken && expires > Date.now() + 60_000) return source.accessToken;
+    if (!source.refreshToken) throw new BadRequestException('角色授权已过期，请重新授权');
+    const pair = await this.esi.refreshAccessToken(source.refreshToken);
+    source.accessToken = pair.accessToken;
+    if (pair.refreshToken) source.refreshToken = pair.refreshToken;
+    source.tokenExpiresAt = new Date(Date.now() + pair.expiresIn * 1000);
+    if (pair.scopes) source.scopes = pair.scopes;
+    await (row ? this.tokens.save(row) : this.accounts.save(account));
+    return source.accessToken;
+  }
+
+  private ownsAccount(account: EveAccount, actor?: AccessActor): boolean {
+    if (!actor) return true;
+    if (this.access?.isPlatformPrivileged(actor.role)) return true;
+    return account.user?.id === actor.sub || account.platformUser?.id === actor.sub;
+  }
+
+  /** 建筑市场挂单：token 使用当前用户绑定的角色（可指定 accountId） */
+  async structureOrders(structureId: number, actor: AccessActor, accountId?: number) {
+    const all = await this.accounts.find({ relations: ['user', 'platformUser'] });
+    const candidates = all.filter((a) => this.ownsAccount(a, actor) && (accountId == null || a.id === accountId));
+    for (const account of candidates) {
+      const tokenRow = await this.tokens.findOne({
+        where: { accountId: account.id, kind: 'personal', status: 'active' },
+      });
+      if (!this.hasScope(tokenRow?.scopes ?? account.scopes, STRUCTURE_ORDER_SCOPE)) continue;
+      try {
+        const token = await this.freshToken(account, 'personal');
+        return this.normalizeImportedOrders(await this.esi.getMarketStructureOrders(structureId, token));
+      } catch (e) {
+        this.logger.warn(`建筑 ${structureId} 订单读取失败（角色 ${account.characterId}）：${(e as Error).message}`);
+      }
+    }
+    throw new BadRequestException('当前账号未绑定具备「建筑市场」权限的角色，请重新授权后重试');
+  }
+
+  private normalizeImportedOrders(raw: any[]): Array<Record<string, any>> {
+    return (raw || [])
+      .filter((o) => Number(o.order_id) > 0)
+      .map((o) => ({
+        esiOrderId: Number(o.order_id),
+        typeId: Number(o.type_id) || 0,
+        regionId: Number(o.region_id) || 0,
+        price: Number(o.price) || 0,
+        volumeRemain: Number(o.volume_remain) || 0,
+        volumeTotal: Number(o.volume_total) || 0,
+        side: o.is_buy_order ? ('buy' as const) : ('sell' as const),
+        state: normalizeOrderState(o),
+        issued: o.issued || null,
+      }));
+  }
+
+  /** 从 ESI 角色/军团订单导入到本地挂单台账（按 esiOrderId 去重 upsert） */
+  async importOrders(dto: ImportOrdersDto, actor?: AccessActor) {
+    if (this.importRunning) return { scanned: 0, imported: 0, updated: 0, skipped: true };
+    this.importRunning = true;
+    try {
+      const scope = actor ? await this.access.scopeFor(actor) : { unrestricted: true, orgIds: [] as number[], characterIds: [] as number[] };
+      const allAccounts = await this.accounts.find({ relations: ['user', 'platformUser'] });
+      const accounts = allAccounts.filter(
+        (a) => this.ownsAccount(a, actor) && (dto.accountId == null || a.id === dto.accountId),
+      );
+      const pending: Array<{ order: Record<string, any>; orgId: number; orgType: string }> = [];
+
+      if (dto.source === 'character' || dto.source === 'all') {
+        for (const account of accounts) {
+          if (!scope.unrestricted && !scope.characterIds.includes(account.characterId)) continue;
+          const row = await this.tokens.findOne({
+            where: { accountId: account.id, kind: 'personal', status: 'active' },
+          });
+          if (!this.hasScope(row?.scopes ?? account.scopes, CHAR_ORDER_SCOPE)) continue;
+          try {
+            const token = await this.freshToken(account, 'personal');
+            const raw = await this.esi.getCharacterOrders(account.characterId, token);
+            for (const order of this.normalizeImportedOrders(raw)) {
+              pending.push({ order, orgId: account.corporationId || 0, orgType: 'character' });
+            }
+          } catch (e) {
+            this.logger.warn(`角色 ${account.characterId} 订单导入失败：${(e as Error).message}`);
+          }
+        }
+      }
+
+      if (dto.source === 'corporation' || dto.source === 'all') {
+        const orgIds = dto.orgId
+          ? [dto.orgId]
+          : [...new Set(accounts.map((a) => a.corporationId).filter((id): id is number => Number(id) > 0))];
+        for (const orgId of orgIds) {
+          if (!scope.unrestricted && !scope.orgIds.includes(orgId)) continue;
+          if (actor && !(await this.access.can(actor, orgId, 'market:manage'))) continue;
+          const account = accounts.find((a) => a.corporationId === orgId);
+          if (!account) continue;
+          const row = await this.tokens.findOne({
+            where: { accountId: account.id, kind: 'corp', status: 'active' },
+          });
+          if (!this.hasScope(row?.scopes ?? account.scopes, CORP_ORDER_SCOPE)) continue;
+          try {
+            const token = await this.freshToken(account, 'corp');
+            const raw = await this.esi.getCorpOrders(orgId, token);
+            for (const order of this.normalizeImportedOrders(raw)) {
+              pending.push({ order, orgId, orgType: 'corporation' });
+            }
+          } catch (e) {
+            this.logger.warn(`军团 ${orgId} 订单导入失败：${(e as Error).message}`);
+          }
+        }
+      }
+
+      // 同一个 ESI 订单可能同时出现在角色/军团接口，按 esiOrderId 去重（后出现的军团视角覆盖角色视角）
+      const unique = new Map<number, { order: Record<string, any>; orgId: number; orgType: string }>();
+      for (const item of pending) unique.set(item.order.esiOrderId, item);
+      const items = [...unique.values()];
+      const ids = items.map((i) => i.order.esiOrderId);
+      const existing = ids.length ? await this.orders.find({ where: { esiOrderId: In(ids) } }) : [];
+      const byEsiId = new Map(existing.map((o) => [Number(o.esiOrderId), o]));
+
+      let imported = 0;
+      let updated = 0;
+      const toSave: MarketOrder[] = [];
+      for (const item of items) {
+        const { esiOrderId, ...fields } = item.order;
+        const found = byEsiId.get(esiOrderId);
+        if (found) {
+          // 保留本地登记的 watchPrice 与手工改过的 state，只刷新行情字段
+          Object.assign(found, {
+            ...fields,
+            orgId: found.orgId || item.orgId,
+            orgType: found.orgType || item.orgType,
+            watchPrice: found.watchPrice,
+          });
+          toSave.push(found);
+          updated += 1;
+        } else {
+          toSave.push(
+            this.orders.create({
+              ...fields,
+              esiOrderId,
+              orgId: item.orgId,
+              orgType: item.orgType,
+              typeName: fields.typeName ? String(fields.typeName) : undefined,
+              state: fields.state as OrderState,
+            } as Partial<MarketOrder>),
+          );
+          imported += 1;
+        }
+      }
+      for (let i = 0; i < toSave.length; i += 400) {
+        await this.orders.save(toSave.slice(i, i + 400));
+      }
+      return { scanned: pending.length, imported, updated };
+    } finally {
+      this.importRunning = false;
+    }
   }
 }

@@ -8,9 +8,22 @@ import { PriceHistory } from './price-history.entity';
 import { MarketPrice } from './market-price.entity';
 import { EsiModule } from '../esi/esi.module';
 import { CorpAccessModule } from '../access/corp-access.module';
+import { EveAccount } from '../common/entities/eve-account.entity';
+import { EveAccountToken } from '../common/entities/eve-account-token.entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([MarketOrder, PriceWatch, PriceHistory, MarketPrice]), EsiModule, CorpAccessModule],
+  imports: [
+    TypeOrmModule.forFeature([
+      MarketOrder,
+      PriceWatch,
+      PriceHistory,
+      MarketPrice,
+      EveAccount,
+      EveAccountToken,
+    ]),
+    EsiModule,
+    CorpAccessModule,
+  ],
   controllers: [MarketController],
   providers: [MarketService],
 })

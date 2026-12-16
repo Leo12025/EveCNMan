@@ -2,9 +2,18 @@ import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/co
 import { MarketService } from './market.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
+import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
 import { CorpPermissionGuard } from '../access/corp-permission.guard';
 import { RequireCorpPermission } from '../access/corp-permission.decorator';
+import {
+  CancelOrderDto,
+  CreateOrderDto,
+  CreateWatchDto,
+  ImportOrdersDto,
+  ListOrdersDto,
+  StructureOrdersDto,
+} from './dto/market.dto';
 
 @Controller('market')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -14,7 +23,7 @@ export class MarketController {
   @Post('orders')
   @UseGuards(JwtAuthGuard, CorpPermissionGuard)
   @RequireCorpPermission('market:manage', { orgParam: 'orgId', orgSource: 'body' })
-  create(@Body() body: any, @CurrentUser() user: AuthUser) {
+  create(@Body() body: CreateOrderDto, @CurrentUser() user: AuthUser) {
     return this.svc.createOrder(body, user);
   }
 
@@ -23,33 +32,40 @@ export class MarketController {
     return this.svc.pricesList();
   }
 
-  /** 管理员：同步 ESI 全市场参考价 */
+  /** 管理员：同步 ESI 全市场参考价（定时任务之外也可手动触发） */
   @Post('sync-prices')
+  @Roles('admin')
   syncPrices() {
     return this.svc.syncPrices();
   }
 
+  @Get('orders/stats')
+  orderStats(@CurrentUser() user: AuthUser, @Query() query: ListOrdersDto) {
+    return this.svc.orderStats(query, user);
+  }
+
+  /** 从 ESI 角色/军团订单导入本地台账（仅已授权范围，按 esiOrderId 去重） */
+  @Post('orders/import')
+  importOrders(@Body() body: ImportOrdersDto, @CurrentUser() user: AuthUser) {
+    return this.svc.importOrders(body, user);
+  }
+
   @Get('orders')
-  list(
-    @CurrentUser() user: AuthUser,
-    @Query('orgId') orgId?: string,
-    @Query('side') side?: string,
-    @Query('state') state?: string,
-  ) {
-    return this.svc.listOrders({ orgId: orgId ? +orgId : undefined, side, state }, user);
+  list(@CurrentUser() user: AuthUser, @Query() query: ListOrdersDto) {
+    return this.svc.listOrders(query, user);
   }
 
   @Post('orders/:id/cancel')
   @UseGuards(JwtAuthGuard, CorpPermissionGuard)
   @RequireCorpPermission('market:manage', { orgParam: 'orgId', orgSource: 'body' })
-  cancel(@Param('id') id: string, @Body() body: any, @CurrentUser() user: AuthUser) {
+  cancel(@Param('id') id: string, @Body() body: CancelOrderDto, @CurrentUser() user: AuthUser) {
     return this.svc.cancelOrder(+id, user);
   }
 
   @Post('watches')
   @UseGuards(JwtAuthGuard, CorpPermissionGuard)
   @RequireCorpPermission('market:manage', { orgParam: 'orgId', orgSource: 'body' })
-  watch(@Body() body: any, @CurrentUser() user: AuthUser) {
+  watch(@Body() body: CreateWatchDto, @CurrentUser() user: AuthUser) {
     return this.svc.watch(body, user);
   }
 
@@ -73,5 +89,21 @@ export class MarketController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.svc.historyTrend(+regionId, +typeId, typeName || '', days ? +days : 30, user);
+  }
+
+  /** 区域在售物品类型（复用 ESI /markets/{region}/types/） */
+  @Get('region-types/:regionId')
+  regionTypes(@Param('regionId') regionId: string, @CurrentUser() user: AuthUser) {
+    return this.svc.regionTypes(+regionId, user);
+  }
+
+  /** 建筑市场挂单：token 取当前用户绑定的角色 */
+  @Get('structure-orders/:structureId')
+  structureOrders(
+    @Param('structureId') structureId: string,
+    @Query() query: StructureOrdersDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.svc.structureOrders(+structureId, user, query.accountId);
   }
 }
