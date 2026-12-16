@@ -945,8 +945,14 @@ export class EsiService {
   getDogmaAttributes() {
     return this.getAll<any>(`/dogma/attributes/`);
   }
+  getDogmaAttribute(id: number) {
+    return this.get<any>(`/dogma/attributes/${id}/`);
+  }
   getDogmaEffects() {
     return this.getAll<any>(`/dogma/effects/`);
+  }
+  getDogmaEffect(id: number) {
+    return this.get<any>(`/dogma/effects/${id}/`);
   }
 
   // 钱包交易明细（角色 + 军团）

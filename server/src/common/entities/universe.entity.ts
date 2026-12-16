@@ -146,3 +146,105 @@ export class UniverseCategory {
   @Column({ type: 'datetime', default: () => 'CURRENT_TIMESTAMP' })
   syncedAt: Date;
 }
+
+/** EVE dogma 属性定义（attribute_id -> 名称/单位/默认值），用于配装计算展示 */
+@Entity('universe_dogma_attributes')
+export class UniverseDogmaAttribute {
+  @PrimaryColumn({ type: 'integer' })
+  attributeId: number;
+
+  @Column({ type: 'varchar', length: 255 })
+  name: string;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  displayName: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  description: string | null;
+
+  @Column({ type: 'integer', nullable: true })
+  unitId: number | null;
+
+  @Column({ type: 'float', nullable: true })
+  defaultValue: number | null;
+
+  @Column({ type: 'boolean', default: true })
+  stackable: boolean;
+
+  @Column({ type: 'boolean', default: true })
+  published: boolean;
+}
+
+/** 某 type 的一个 dogma 属性值（type_id + attribute_id -> value） */
+@Entity('universe_type_attributes')
+export class UniverseTypeAttribute {
+  @PrimaryColumn({ type: 'integer' })
+  typeId: number;
+
+  @PrimaryColumn({ type: 'integer' })
+  attributeId: number;
+
+  @Column({ type: 'float' })
+  value: number;
+}
+
+/** EVE dogma effect 定义（effect_id -> 名称/类别/是否默认） */
+@Entity('universe_dogma_effects')
+export class UniverseDogmaEffect {
+  @PrimaryColumn({ type: 'integer' })
+  effectId: number;
+
+  @Column({ type: 'varchar', length: 255 })
+  name: string;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  displayName: string | null;
+
+  @Column({ type: 'integer', nullable: true })
+  effectCategory: number | null;
+
+  @Column({ type: 'boolean', default: false })
+  isDefault: boolean;
+
+  @Column({ type: 'boolean', default: true })
+  published: boolean;
+}
+
+/** effect 的 modifier 明细：驱动完整 dogma 属性计算（域/函数/源属性/目标属性/运算符） */
+@Entity('universe_effect_modifiers')
+export class UniverseEffectModifier {
+  @PrimaryColumn({ type: 'integer' })
+  effectId: number;
+
+  @PrimaryColumn({ type: 'integer' })
+  seq: number;
+
+  @Column({ type: 'varchar', length: 64 })
+  domain: string;
+
+  @Column({ type: 'varchar', length: 64 })
+  func: string;
+
+  @Column({ type: 'integer' })
+  modifiedAttributeId: number;
+
+  @Column({ type: 'integer', nullable: true })
+  modifyingAttributeId: number | null;
+
+  @Column({ type: 'integer' })
+  operator: number;
+}
+
+/** 某 type 关联的默认/可用 effect */
+@Entity('universe_type_effects')
+export class UniverseTypeEffect {
+  @PrimaryColumn({ type: 'integer' })
+  typeId: number;
+
+  @PrimaryColumn({ type: 'integer' })
+  effectId: number;
+
+  @Column({ type: 'boolean', default: false })
+  isDefault: boolean;
+}
+
