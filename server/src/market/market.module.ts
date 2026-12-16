@@ -8,6 +8,7 @@ import { PriceHistory } from './price-history.entity';
 import { MarketPrice } from './market-price.entity';
 import { EsiModule } from '../esi/esi.module';
 import { CorpAccessModule } from '../access/corp-access.module';
+import { UniverseModule } from '../universe/universe.module';
 import { EveAccount } from '../common/entities/eve-account.entity';
 import { EveAccountToken } from '../common/entities/eve-account-token.entity';
 
@@ -23,6 +24,7 @@ import { EveAccountToken } from '../common/entities/eve-account-token.entity';
     ]),
     EsiModule,
     CorpAccessModule,
+    UniverseModule,
   ],
   controllers: [MarketController],
   providers: [MarketService],

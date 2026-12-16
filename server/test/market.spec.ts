@@ -77,6 +77,7 @@ function createService(overrides: Record<string, any> = {}) {
   const service = new MarketService(
     deps.orders, deps.watches, deps.history, deps.prices,
     deps.accounts, deps.tokens, deps.esi, deps.access,
+    overrides.universe,
   );
   return { service, deps };
 }
@@ -255,6 +256,126 @@ describe('MarketService ESI 订单导入', () => {
     expect(existing.watchPrice).toBe(888);
     expect(existing.price).toBe(11);
     expect(saved.filter((o: any) => o.esiOrderId === 1)).toHaveLength(1);
+  });
+
+  it('导入时用 Universe 字典一次性补齐物品与区域名称', async () => {
+    const universe = {
+      resolve: jest.fn(async () => ({ 587: '三钛合金', 10000001: '吉他' })),
+    };
+    const { service, deps } = createService({ universe });
+    deps.accounts.find.mockResolvedValue([
+      { id: 1, characterId: 9001, corporationId: 100, scopes: 'esi-markets.read_character_orders.v1', accessToken: 't', tokenExpiresAt: new Date(Date.now() + 3600_000) },
+    ]);
+    deps.tokens.findOne.mockResolvedValue({
+      scopes: 'esi-markets.read_character_orders.v1', accessToken: 't', tokenExpiresAt: new Date(Date.now() + 3600_000),
+    });
+    const mk = (id: number) => ({
+      order_id: id, type_id: 587, region_id: 10000001, price: 10,
+      volume_remain: 5, volume_total: 10, is_buy_order: true, state: 'open',
+    });
+    deps.esi.getCharacterOrders.mockResolvedValue([mk(1), mk(2)]);
+
+    const result = await service.importOrders({ source: 'all' } as ImportOrdersDto);
+
+    expect(result.imported).toBe(2);
+    expect(universe.resolve).toHaveBeenCalledTimes(1);
+    expect(universe.resolve).toHaveBeenCalledWith([587, 10000001]);
+    const saved = deps.orders.save.mock.calls[0][0];
+    expect(saved).toHaveLength(2);
+    for (const row of saved) {
+      expect(row).toMatchObject({ typeName: '三钛合金', regionName: '吉他' });
+    }
+  });
+
+  it('更新已有订单时保留本地已登记的名称', async () => {
+    const universe = {
+      resolve: jest.fn(async () => ({ 587: 'ESI 名称', 10000001: 'ESI 区域' })),
+    };
+    const { service, deps } = createService({ universe });
+    deps.accounts.find.mockResolvedValue([
+      { id: 1, characterId: 9001, corporationId: 100, scopes: 'esi-markets.read_character_orders.v1', accessToken: 't', tokenExpiresAt: new Date(Date.now() + 3600_000) },
+    ]);
+    deps.tokens.findOne.mockResolvedValue({
+      scopes: 'esi-markets.read_character_orders.v1', accessToken: 't', tokenExpiresAt: new Date(Date.now() + 3600_000),
+    });
+    deps.esi.getCharacterOrders.mockResolvedValue([
+      { order_id: 1, type_id: 587, region_id: 10000001, price: 10, volume_remain: 5, volume_total: 10, is_buy_order: true, state: 'open' },
+      { order_id: 2, type_id: 587, region_id: 10000001, price: 20, volume_remain: 5, volume_total: 10, is_buy_order: true, state: 'open' },
+    ]);
+    deps.orders.find.mockResolvedValue([{
+      id: 9, esiOrderId: 1, watchPrice: 888, state: 'open', orgId: 100,
+      typeName: '本地名称', regionName: '本地区域',
+    }]);
+
+    await service.importOrders({ source: 'all' } as ImportOrdersDto);
+
+    const saved = deps.orders.save.mock.calls[0][0];
+    const existing = saved.find((o: any) => o.id === 9);
+    expect(existing).toMatchObject({ typeName: '本地名称', regionName: '本地区域', watchPrice: 888 });
+    const created = saved.find((o: any) => o.esiOrderId === 2);
+    expect(created).toMatchObject({ typeName: 'ESI 名称', regionName: 'ESI 区域' });
+  });
+
+  it('Universe 解析失败时订单仍导入且名称留空', async () => {
+    const universe = { resolve: jest.fn(async () => { throw new Error('universe down'); }) };
+    const { service, deps } = createService({ universe });
+    deps.accounts.find.mockResolvedValue([
+      { id: 1, characterId: 9001, corporationId: 100, scopes: 'esi-markets.read_character_orders.v1', accessToken: 't', tokenExpiresAt: new Date(Date.now() + 3600_000) },
+    ]);
+    deps.tokens.findOne.mockResolvedValue({
+      scopes: 'esi-markets.read_character_orders.v1', accessToken: 't', tokenExpiresAt: new Date(Date.now() + 3600_000),
+    });
+    deps.esi.getCharacterOrders.mockResolvedValue([
+      { order_id: 1, type_id: 587, region_id: 10000001, price: 10, volume_remain: 5, volume_total: 10, is_buy_order: true, state: 'open' },
+    ]);
+
+    await expect(service.importOrders({ source: 'all' } as ImportOrdersDto)).resolves.toMatchObject({ imported: 1 });
+    const saved = deps.orders.save.mock.calls[0][0][0];
+    expect(saved.typeName).toBeUndefined();
+    expect(saved.regionName).toBeUndefined();
+  });
+
+  it('建筑市场订单同样补齐名称', async () => {
+    const universe = {
+      resolve: jest.fn(async () => ({ 587: '三钛合金', 10000002: '吉他' })),
+    };
+    const { service, deps } = createService({ universe });
+    deps.accounts.find.mockResolvedValue([
+      { id: 1, characterId: 9001, corporationId: 100, scopes: 'esi-markets.structure_markets.v1', accessToken: 't', tokenExpiresAt: new Date(Date.now() + 3600_000) },
+    ]);
+    deps.tokens.findOne.mockResolvedValue({
+      scopes: 'esi-markets.structure_markets.v1', accessToken: 't', tokenExpiresAt: new Date(Date.now() + 3600_000),
+    });
+    deps.esi.getMarketStructureOrders.mockResolvedValue([
+      { order_id: 55, type_id: 587, region_id: 10000002, price: 10, volume_remain: 5, volume_total: 10, is_buy_order: false, state: 'open' },
+    ]);
+
+    const rows = await service.structureOrders(123, { role: 'admin' } as any);
+
+    expect(universe.resolve).toHaveBeenCalledWith([587, 10000002]);
+    expect(rows[0]).toMatchObject({ esiOrderId: 55, typeName: '三钛合金', regionName: '吉他' });
+  });
+});
+
+describe('MarketService 定时订单导入', () => {
+  it('每 6 小时委托全量导入（无 actor）', async () => {
+    const { service } = createService();
+    const spy = jest.spyOn(service, 'importOrders').mockResolvedValue({ scanned: 2, imported: 1, updated: 1 });
+
+    await service.handleOrderImportCron();
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith({ source: 'all' });
+  });
+
+  it('导入锁被占用时跳过定时任务', async () => {
+    const { service } = createService();
+    const spy = jest.spyOn(service, 'importOrders').mockResolvedValue({ scanned: 2, imported: 1, updated: 1 });
+    (service as any).importRunning = true;
+
+    await expect(service.handleOrderImportCron()).resolves.toBeUndefined();
+
+    expect(spy).not.toHaveBeenCalled();
   });
 });
 

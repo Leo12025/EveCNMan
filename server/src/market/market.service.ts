@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -11,6 +11,7 @@ import { AccessActor, CorpAccessService } from '../access/corp-access.service';
 import { EveAccount } from '../common/entities/eve-account.entity';
 import { EveAccountToken } from '../common/entities/eve-account-token.entity';
 import { CreateOrderDto, CreateWatchDto, ImportOrdersDto, ListOrdersDto } from './dto/market.dto';
+import { UniverseService } from '../universe/universe.service';
 
 const CHAR_ORDER_SCOPE = 'esi-markets.read_character_orders.v1';
 const CORP_ORDER_SCOPE = 'esi-markets.read_corporation_orders.v1';
@@ -45,6 +46,7 @@ export class MarketService {
     @InjectRepository(EveAccountToken) private readonly tokens: Repository<EveAccountToken>,
     private readonly esi: EsiService,
     private readonly access?: CorpAccessService,
+    @Optional() private readonly universe?: UniverseService,
   ) {}
 
   // ------------------------------------------------------------ 挂单台账 ----
@@ -372,7 +374,9 @@ export class MarketService {
       if (!this.hasScope(tokenRow?.scopes ?? account.scopes, STRUCTURE_ORDER_SCOPE)) continue;
       try {
         const token = await this.freshToken(account, 'personal');
-        return this.normalizeImportedOrders(await this.esi.getMarketStructureOrders(structureId, token));
+        const orders = this.normalizeImportedOrders(await this.esi.getMarketStructureOrders(structureId, token));
+        await this.enrichOrderNames(orders);
+        return orders;
       } catch (e) {
         this.logger.warn(`建筑 ${structureId} 订单读取失败（角色 ${account.characterId}）：${(e as Error).message}`);
       }
@@ -394,6 +398,28 @@ export class MarketService {
         state: normalizeOrderState(o),
         issued: o.issued || null,
       }));
+  }
+
+  /** 用 Universe 字典补齐订单物品的 typeName / regionName；已有名称不覆盖，解析失败只告警 */
+  private async enrichOrderNames(orders: Array<Record<string, any>>): Promise<void> {
+    if (!this.universe || !orders.length) return;
+    const ids = [...new Set(
+      orders
+        .flatMap((o) => [Number(o.typeId), Number(o.regionId)])
+        .filter((id) => Number.isFinite(id) && id > 0),
+    )];
+    if (!ids.length) return;
+    let names: Record<number, string> = {};
+    try {
+      names = await this.universe.resolve(ids);
+    } catch (e) {
+      this.logger.warn(`订单 ID 名称解析失败：${(e as Error).message}`);
+      return;
+    }
+    for (const order of orders) {
+      if (!order.typeName) order.typeName = names[Number(order.typeId)];
+      if (!order.regionName) order.regionName = names[Number(order.regionId)];
+    }
   }
 
   /** 从 ESI 角色/军团订单导入到本地挂单台账（按 esiOrderId 去重 upsert） */
@@ -452,6 +478,9 @@ export class MarketService {
         }
       }
 
+      // 一次性解析本批订单涉及的物品/区域 ID，避免逐条查询字典
+      await this.enrichOrderNames(pending.map((p) => p.order));
+
       // 同一个 ESI 订单可能同时出现在角色/军团接口，按 esiOrderId 去重（后出现的军团视角覆盖角色视角）
       const unique = new Map<number, { order: Record<string, any>; orgId: number; orgType: string }>();
       for (const item of pending) unique.set(item.order.esiOrderId, item);
@@ -470,6 +499,8 @@ export class MarketService {
           // 保留本地登记的 watchPrice 与手工改过的 state，只刷新行情字段
           Object.assign(found, {
             ...fields,
+            typeName: found.typeName || fields.typeName,
+            regionName: found.regionName || fields.regionName,
             orgId: found.orgId || item.orgId,
             orgType: found.orgType || item.orgType,
             watchPrice: found.watchPrice,
@@ -484,6 +515,7 @@ export class MarketService {
               orgId: item.orgId,
               orgType: item.orgType,
               typeName: fields.typeName ? String(fields.typeName) : undefined,
+              regionName: fields.regionName ? String(fields.regionName) : undefined,
               state: fields.state as OrderState,
             } as Partial<MarketOrder>),
           );
@@ -496,6 +528,23 @@ export class MarketService {
       return { scanned: pending.length, imported, updated };
     } finally {
       this.importRunning = false;
+    }
+  }
+
+  /** 每 6 小时导入一次角色/军团订单；与手动导入共用 importRunning 锁，避免重入 */
+  @Cron(CronExpression.EVERY_6_HOURS)
+  async handleOrderImportCron(): Promise<void> {
+    if (this.importRunning) {
+      this.logger.warn('上次订单导入尚未结束，跳过本轮定时任务');
+      return;
+    }
+    try {
+      const result = await this.importOrders({ source: 'all' });
+      if (!result.skipped) {
+        this.logger.log(`定时导入 ESI 订单：扫描 ${result.scanned} 条，新增 ${result.imported} 条，更新 ${result.updated} 条`);
+      }
+    } catch (e) {
+      this.logger.error(`定时导入 ESI 订单失败：${(e as Error).message}`);
     }
   }
 }
