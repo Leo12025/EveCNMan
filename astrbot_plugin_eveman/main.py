@@ -12,11 +12,25 @@ import time
 import uuid
 from typing import Any
 
-import astrbot.api.message_components as Comp
+try:
+    import astrbot.api.message_components as Comp
+except ImportError:  # 极旧版本可能没有富媒体组件模块
+    Comp = None
+
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star
-from astrbot.api.web import error_response, json_response, request
+try:
+    from astrbot.api.web import (
+        error_response as _web_error,
+        json_response as _web_json,
+        request as _web_request,
+    )
+except ImportError:  # 兼容尚未提供插件 Web API 的 AstrBot 版本
+    _web_error = _web_json = _web_request = None
+error_response: Any = _web_error
+json_response: Any = _web_json
+request: Any = _web_request
 
 from .api import EvemanAPI, EvemanError
 from .charts import chart_for_report
@@ -77,31 +91,49 @@ KIND_LABELS = {
 }
 
 
+def _button_action(name: str) -> Any:
+    """AstrBot < 4.30 没有 button_action，减退化为普通方法。"""
+    decorator: Any = getattr(filter, "button_action", None)
+    if callable(decorator):
+        return decorator(name)
+    return lambda func: func
+
+
 class ConfirmPrompt:
-    """带交互按钮的确认提示；不支持按钮的平台回退为文本令牌。"""
+    """带交互按钮的确认提示；不支持按钮的版本/平台回退为文本令牌。"""
 
     def __init__(self, text: str, token: str, key: str) -> None:
-        data = {"token": token, "key": key}
-        self.chain = [
-            Comp.Plain(text),
-            Comp.ActionRow(
-                buttons=[
-                    Comp.Button(
-                        id="eveman:confirm",
-                        label="确认",
-                        action=Comp.Button.CallbackAction(data=data),
-                        style=Comp.Button.Style.PRIMARY,
-                    ),
-                    Comp.Button(
-                        id="eveman:cancel",
-                        label="取消",
-                        action=Comp.Button.CallbackAction(data=data),
-                    ),
-                ],
-                action_timeout=180,
-                fallback_text="请发送 /eve 确认 <令牌> 或 /eve 取消",
-            ),
-        ]
+        self.text = text
+        self.chain: list | None = None
+        if Comp is None or not hasattr(Comp, "ActionRow") or not hasattr(Comp, "Button"):
+            return
+        try:
+            data = {"token": token, "key": key}
+            style = getattr(getattr(Comp.Button, "Style", object), "PRIMARY", None)
+            confirm = Comp.Button(
+                id="eveman:confirm",
+                label="确认",
+                action=Comp.Button.CallbackAction(data=data),
+            )
+            if style is not None:
+                confirm.style = style
+            self.chain = [
+                Comp.Plain(text),
+                Comp.ActionRow(
+                    buttons=[
+                        confirm,
+                        Comp.Button(
+                            id="eveman:cancel",
+                            label="取消",
+                            action=Comp.Button.CallbackAction(data=data),
+                        ),
+                    ],
+                    action_timeout=180,
+                    fallback_text="请发送 /eve 确认 <令牌> 或 /eve 取消",
+                ),
+            ]
+        except Exception:
+            self.chain = None
 
 
 class ImagePrompt:
@@ -133,6 +165,8 @@ class EveManPlugin(Star):
         self.webhook.start()
 
     def _register_web_api(self, context: Context) -> None:
+        if request is None:
+            return
         try:
             context.register_web_api(
                 f"/{PLUGIN_NAME}/config", self.web_config, ["GET", "POST"], "eveMan 配置"
@@ -740,7 +774,10 @@ class EveManPlugin(Star):
         try:
             result = await handler(event, args)
             if isinstance(result, ConfirmPrompt):
-                yield event.chain_result(result.chain)
+                if result.chain:
+                    yield event.chain_result(result.chain)
+                else:
+                    yield event.plain_result(result.text)
             elif isinstance(result, ImagePrompt):
                 yield event.image_result(result.path)
             elif isinstance(result, str) and result:
@@ -1291,7 +1328,7 @@ class EveManPlugin(Star):
         await self.store.update("wizards", updater)
         return "已取消待确认操作与向导"
 
-    @filter.button_action("eveman:confirm")
+    @_button_action("eveman:confirm")
     async def button_confirm(self, event: AstrMessageEvent):
         interaction = event.get_button_interaction()
         data = interaction.data if interaction and interaction.data else {}
@@ -1309,7 +1346,7 @@ class EveManPlugin(Star):
         await self._audit(event, pending)
         yield event.plain_result(f"已执行：{pending['title']}\n{result}")
 
-    @filter.button_action("eveman:cancel")
+    @_button_action("eveman:cancel")
     async def button_cancel(self, event: AstrMessageEvent):
         interaction = event.get_button_interaction()
         data = interaction.data if interaction and interaction.data else {}
@@ -1517,10 +1554,10 @@ class EveManPlugin(Star):
             yield event.plain_result(f"向导失败：{exc}")
             event.stop_event()
             return
-        if isinstance(hint, ConfirmPrompt):
+        if isinstance(hint, ConfirmPrompt) and hint.chain:
             yield event.chain_result(hint.chain)
         else:
-            yield event.plain_result(hint)
+            yield event.plain_result(hint.text if isinstance(hint, ConfirmPrompt) else hint)
         event.stop_event()
 
     async def cmd_wizard(self, event: AstrMessageEvent, args: list[str]) -> str:
