@@ -55,6 +55,14 @@ const SOVEREIGNTY_EVENT_LABELS: Record<string, string> = {
   sovereignty_dispute: '主权争夺',
 };
 
+/** 入侵阶段中文标签；未收录值回退为原始 state。 */
+const INCURSION_STATE_LABELS: Record<string, string> = {
+  mobilizing: '动员中',
+  established: '已建立',
+  withdrawing: '撤退中',
+  ended: '已结束',
+};
+
 /** 把 EVE 邮件标记语言安全转换为纯文本，避免前端直接渲染 HTML。 */
 export function mailBodyToText(body: unknown): string {
   let text = String(body ?? '');
@@ -132,9 +140,11 @@ export class EsiExtraService {
     });
     const refIds = [...new Set(parsed.flatMap(({ raw }) => [
       raw?.solar_system_id, raw?.staging_solar_system_id, raw?.constellation_id, raw?.structure_id,
+      raw?.moon_id, raw?.planet_id, raw?.type_id, raw?.faction_id, raw?.sender_id, raw?.defender_id,
       raw?.aggressor?.corporation_id, raw?.aggressor?.alliance_id,
       raw?.defender?.corporation_id, raw?.defender?.alliance_id,
-    ]).filter((id) => Number.isFinite(id) && id > 0))] as number[];
+      ...(Array.isArray(raw?.infested_solar_systems) ? raw.infested_solar_systems : []),
+    ]).filter((id) => Number.isFinite(id) && Number(id) > 0).map(Number))] as number[];
     const systemNames = refIds.length ? await this.universe.resolve(refIds) : {};
     return {
       items: parsed.map(({ r, raw }) => {
@@ -142,12 +152,16 @@ export class EsiExtraService {
         if (!title && raw) {
           title = raw.subject ?? raw.title ?? raw.description ??
             (raw.id != null ? `${r.domain} #${raw.id}` : null) ??
+            (raw.structure_id != null ? `建筑 ${raw.structure_id}` : null) ??
+            (raw.moon_id != null ? `月球 ${raw.moon_id}` : null) ??
             (raw.faction_id != null ? `势力 ${raw.faction_id}` : null) ??
             (raw.solar_system_id != null ? `星系 ${raw.solar_system_id}` : null) ??
             (raw.type_id != null ? `类型 ${raw.type_id}` : null);
         }
         const systemId = raw?.solar_system_id ?? raw?.staging_solar_system_id ?? null;
         if (systemId && systemNames[systemId]) title = `${systemNames[systemId]}（${systemId}）`;
+        else if (raw?.structure_id && systemNames[raw.structure_id]) title = systemNames[raw.structure_id];
+        else if (raw?.moon_id && systemNames[raw.moon_id]) title = systemNames[raw.moon_id];
         else if (raw?.constellation_id && systemNames[raw.constellation_id]) title = `${systemNames[raw.constellation_id]} 星座`;
         const warDetail = raw?.aggressor || raw?.defender ? {
           aggressor: raw.aggressor?.corporation_id ?? raw.aggressor?.alliance_id,
@@ -158,7 +172,26 @@ export class EsiExtraService {
           iskDestroyed: (raw.aggressor?.isk_destroyed ?? 0) + (raw.defender?.isk_destroyed ?? 0),
           startedAt: raw.started ?? raw.start_time ?? raw.declared ?? null,
         } : null;
-        return { ...r, title, raw, systemName: systemId ? systemNames[systemId] || null : null, warDetail };
+        const incursionDetail = r.domain === 'incursion' && raw ? {
+          type: raw.type ?? null,
+          state: raw.state ?? null,
+          stateLabel: raw.state ? (INCURSION_STATE_LABELS[raw.state] || raw.state) : null,
+          hasBoss: Boolean(raw.has_boss),
+          influence: Number(raw.influence ?? 0),
+          factionId: raw.faction_id ?? null,
+          factionName: raw.faction_id != null ? systemNames[raw.faction_id] || null : null,
+          stagingSystemId: raw.staging_solar_system_id ?? null,
+          stagingSystemName: raw.staging_solar_system_id != null ? systemNames[raw.staging_solar_system_id] || null : null,
+          constellationId: raw.constellation_id ?? null,
+          constellationName: raw.constellation_id != null ? systemNames[raw.constellation_id] || null : null,
+          infestedSystems: Array.isArray(raw.infested_solar_systems)
+            ? raw.infested_solar_systems.map((id: number) => ({ id, name: systemNames[id] || null }))
+            : [],
+        } : null;
+        const displayAt = r.occurredAt
+          ?? raw?.extraction_start_time ?? raw?.chunk_arrival_time ?? raw?.extraction_end_time
+          ?? raw?.event_date ?? raw?.timestamp ?? raw?.start_time ?? raw?.date ?? null;
+        return { ...r, title, raw, refNames: systemNames, displayAt, systemName: systemId ? systemNames[systemId] || null : null, warDetail, incursionDetail };
       }),
       total, page, pageSize,
     };

@@ -38,13 +38,41 @@
           </div>
           <el-table :data="rows" size="small" class="dark-table" style="width: 100%" v-loading="loading">
             <el-table-column label="时间" width="150">
-              <template #default="{ row }">{{ row.occurredAt ? fmtDate(row.occurredAt) : '—' }}</template>
+              <template #default="{ row }">{{ (row.occurredAt || row.displayAt) ? fmtDate(row.occurredAt || row.displayAt) : '—' }}</template>
             </el-table-column>
             <el-table-column label="归属" width="130" prop="ownerName" />
             <el-table-column label="标题/内容" min-width="180" prop="title" show-overflow-tooltip />
             <el-table-column label="关联对象" width="140">
               <template #default="{ row }">{{ row.relatedName || (row.relatedId != null ? '#' + row.relatedId : '—') }}</template>
             </el-table-column>
+            <template v-if="activeDomain === 'incursion'">
+              <el-table-column label="阶段" width="96" align="center">
+                <template #default="{ row }">
+                  <el-tag v-if="row.incursionDetail?.stateLabel" size="small" :type="stateTagType(row.incursionDetail.state)" effect="plain">
+                    {{ row.incursionDetail.stateLabel }}
+                  </el-tag>
+                  <span v-else>—</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="Boss" width="64" align="center">
+                <template #default="{ row }">
+                  <el-tag v-if="row.incursionDetail" size="small" :type="row.incursionDetail.hasBoss ? 'danger' : 'info'" effect="plain">
+                    {{ row.incursionDetail.hasBoss ? '有' : '无' }}
+                  </el-tag>
+                  <span v-else>—</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="侵占率" width="92" align="right">
+                <template #default="{ row }">
+                  {{ row.incursionDetail ? (row.incursionDetail.influence * 100).toFixed(1) + '%' : '—' }}
+                </template>
+              </el-table-column>
+              <el-table-column label="入侵势力" min-width="130">
+                <template #default="{ row }">
+                  {{ row.incursionDetail?.factionName || (row.incursionDetail?.factionId != null ? '#' + row.incursionDetail.factionId : '—') }}
+                </template>
+              </el-table-column>
+            </template>
             <el-table-column label="数值" width="120" align="right">
               <template #default="{ row }">{{ row.value ? fmtNumber(row.value) : '—' }}</template>
             </el-table-column>
@@ -199,6 +227,20 @@
     </el-tabs>
 
     <el-drawer v-model="rawVisible" :title="String(showRaw?.title || '原始数据')" size="46%">
+      <div v-if="rawFields.length" class="incursion-meta">
+        <div v-for="f in rawFields" :key="f.key">
+          <span>{{ f.label }}</span><strong>{{ f.value }}</strong>
+        </div>
+      </div>
+      <div v-if="idLists.length" class="id-lists">
+        <div v-for="g in idLists" :key="g.label">
+          <div class="mail-section-title">{{ g.label }}（{{ g.items.length }}）</div>
+          <div class="mail-recipients">
+            <el-tag v-for="(it, i) in g.items" :key="i" size="small" effect="plain">{{ it }}</el-tag>
+          </div>
+        </div>
+      </div>
+      <div class="mail-section-title">原始数据</div>
       <pre class="raw-json">{{ showRaw?.raw ? JSON.stringify(showRaw.raw, null, 2) : '—' }}</pre>
     </el-drawer>
 
@@ -260,6 +302,64 @@ const background = ref<any[]>([]);
 
 const currentDomain = computed(() => domains.value.find((d) => d.id === activeDomain.value));
 const fmtDate = (v: any) => new Date(v).toLocaleString();
+
+// raw 字段中文标签；ID 字段自动用 refNames 补名，时间字段格式化展示
+const RAW_LABELS: Record<string, string> = {
+  structure_id: '建筑', moon_id: '月球', planet_id: '行星', solar_system_id: '星系',
+  staging_solar_system_id: '集结星系', constellation_id: '星座', type_id: '类型',
+  faction_id: '势力', sender_id: '发送者', defender_id: '防御方', character_id: '角色',
+  corporation_id: '军团', alliance_id: '联盟', from: '发件人', to: '收件人',
+  mail_id: '邮件ID', contract_id: '合同ID', event_id: '事件ID', notification_id: '通知ID',
+  war_id: '战争ID', observer_id: '观察者ID', fleet_id: '舰队ID',
+  extraction_start_time: '开采开始', chunk_arrival_time: '石块到时', natural_decay_time: '自然衰减',
+  extraction_end_time: '开采结束', event_date: '事件时间', timestamp: '时间',
+  start_time: '开始时间', date: '日期', issued: '签发时间', expires_date: '过期时间',
+  title: '标题', subject: '主题', description: '描述', type: '类型', state: '阶段',
+  name: '名称', text: '内容', sender_type: '发送者类型', event_response: '事件响应',
+  importance: '重要性', influence: '侵占率', has_boss: 'Boss', quantity: '数量',
+  amount: '数量', price: '价格', reward: '报酬', volume_remain: '剩余量',
+  unit_price: '单价', natural_decay: '自然衰减', record_id: '记录ID',
+};
+const TIME_KEYS = new Set(['extraction_start_time', 'chunk_arrival_time', 'natural_decay_time', 'extraction_end_time', 'event_date', 'timestamp', 'start_time', 'date', 'issued', 'expires_date', 'time', 'last_seen']);
+const ID_KEYS = new Set(['structure_id', 'moon_id', 'planet_id', 'solar_system_id', 'staging_solar_system_id', 'constellation_id', 'type_id', 'faction_id', 'sender_id', 'defender_id', 'character_id', 'corporation_id', 'alliance_id']);
+const ARRAY_ID_KEYS: Record<string, string> = {
+  infested_solar_systems: '受影响星系', recipients: '收件人', items: '物品',
+};
+
+const rawFields = computed(() => {
+  const raw = showRaw.value?.raw;
+  if (!raw || typeof raw !== 'object') return [];
+  const names = showRaw.value?.refNames || {};
+  const out: Array<{ key: string; label: string; value: string }> = [];
+  for (const [key, val] of Object.entries(raw)) {
+    if (val == null || typeof val === 'object') continue;
+    if (key in ARRAY_ID_KEYS) continue;
+    let value = String(val);
+    if (ID_KEYS.has(key) && names[val as any]) value = `${names[val as any]}（${val}）`;
+    else if (key === 'has_boss') value = val ? '有' : '无';
+    else if (key === 'influence') value = `${(Number(val) * 100).toFixed(1)}%`;
+    else if (TIME_KEYS.has(key) && !isNaN(Date.parse(String(val)))) value = fmtDate(val);
+    out.push({ key, label: RAW_LABELS[key] || key, value });
+  }
+  return out;
+});
+const idLists = computed(() => {
+  const raw = showRaw.value?.raw;
+  if (!raw || typeof raw !== 'object') return [];
+  const names = showRaw.value?.refNames || {};
+  const out: Array<{ label: string; items: string[] }> = [];
+  const infested = (raw as any).infested_solar_systems;
+  if (Array.isArray(infested)) {
+    out.push({ label: ARRAY_ID_KEYS.infested_solar_systems, items: infested.map((id: number) => names[id] ? `${names[id]}（${id}）` : `#${id}`) });
+  }
+  return out;
+});
+function stateTagType(state: string) {
+  if (state === 'established') return 'danger';
+  if (state === 'mobilizing') return 'warning';
+  if (state === 'withdrawing') return 'success';
+  return 'info';
+}
 
 function openRecord(row: any) {
   if (row.domain === 'mail') {
@@ -397,6 +497,10 @@ async function syncPublic() {
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 .bg-search { display: flex; gap: 10px; margin-bottom: 12px; }
 .raw-json { background: #0b1024; color: #8fa8ff; font-size: 12px; padding: 12px; border-radius: 8px; overflow: auto; max-height: 70vh; }
+.incursion-meta { display: grid; gap: 10px; padding: 14px; background: #0b1024; border-radius: 8px; }
+.incursion-meta div { display: flex; gap: 12px; font-size: 13px; }
+.incursion-meta span { color: #7d89a8; min-width: 68px; }
+.incursion-meta strong { color: #c6cfe8; font-weight: 500; word-break: break-word; }
 .mail-meta { display: grid; gap: 8px; padding: 12px; background: #0b1024; border-radius: 8px; }
 .mail-meta div { display: flex; gap: 12px; font-size: 13px; }
 .mail-meta span { color: #7d89a8; min-width: 52px; }

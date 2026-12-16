@@ -837,6 +837,39 @@ export class EsiSyncService {
     }
   }
 
+  /**
+   * 扩展记录的幂等键。入侵事件必须按 staging 星系（或星座）识别：
+   * 其 faction_id 恒为 500019，若落入通用兜底链会让所有入侵共用同一键。
+   */
+  private externalIdOf(domain: string, raw: any): string {
+    if (domain === 'incursion') {
+      return String(raw?.staging_solar_system_id ?? raw?.constellation_id ?? raw?.id ?? '');
+    }
+    return String(
+      raw?.mail_id ?? raw?.contract_id ?? raw?.observer_id ?? raw?.event_id ?? raw?.war_id ??
+      raw?.campaign_id ?? raw?.faction_id ?? raw?.facility_id ?? raw?.planet_id ?? raw?.fleet_id ??
+      raw?.incursion_id ?? raw?.type_id ?? raw?.date ?? raw?.time ?? raw?.id ?? '',
+    );
+  }
+
+  /** 清理历史重复：入侵记录曾误用 faction_id 作键，按 staging 星系合并，保留最早一条 */
+  private async dedupeIncursionRecords(): Promise<number> {
+    const rows = await this.records.find({ where: { domain: 'incursion' }, order: { id: 'ASC' } });
+    const byKey = new Map<string, number>();
+    const toRemove: number[] = [];
+    for (const rec of rows) {
+      let raw: any = null;
+      try { raw = typeof rec.raw === 'string' ? JSON.parse(rec.raw) : rec.raw; } catch { raw = null; }
+      const key = this.externalIdOf('incursion', raw) || String(rec.externalId || rec.id);
+      if (byKey.has(key)) toRemove.push(rec.id);
+      else byKey.set(key, rec.id);
+    }
+    for (let i = 0; i < toRemove.length; i += 500) {
+      await this.records.delete(toRemove.slice(i, i + 500));
+    }
+    return toRemove.length;
+  }
+
   /** 通用扩展记录 upsert：按 domain+ownerId+externalId 幂等写入 */
   private async saveEsiRecords(domain: string, ownerType: string, ownerId: number, ownerName: string, rows: any[]): Promise<number> {
     if (!Array.isArray(rows) || !rows.length) return 0;
@@ -849,11 +882,7 @@ export class EsiSyncService {
       const raw = domain === 'war' && (typeof item === 'number' || /^\d+$/.test(String(item)))
         ? { war_id: Number(item) }
         : item;
-      const externalId = String(
-        raw.mail_id ?? raw.contract_id ?? raw.observer_id ?? raw.event_id ?? raw.war_id ??
-        raw.campaign_id ?? raw.faction_id ?? raw.facility_id ?? raw.planet_id ?? raw.fleet_id ??
-        raw.incursion_id ?? raw.type_id ?? raw.date ?? raw.time ?? raw.id ?? '',
-      );
+      const externalId = this.externalIdOf(domain, raw);
       const occurredRaw = raw.timestamp ?? raw.date ?? raw.issued ?? raw.start_date ?? raw.start_time ?? raw.started ?? raw.declared ?? raw.finished ?? raw.expires_date ?? raw.time ?? raw.last_seen ?? null;
       const occurredAt = occurredRaw ? new Date(occurredRaw) : null;
       let title: string | null = null;
@@ -924,11 +953,13 @@ export class EsiSyncService {
         raw = rec.domain === 'war' ? { war_id: Number(raw) } : { id: Number(raw) };
       }
       if (!raw || typeof raw !== 'object') raw = {};
-      const externalId = String(
-        raw.war_id ?? raw.mail_id ?? raw.contract_id ?? raw.observer_id ?? raw.event_id ??
-        raw.campaign_id ?? raw.planet_id ?? raw.staging_solar_system_id ?? raw.constellation_id ??
-        raw.type_id ?? raw.id ?? rec.externalId ?? '',
-      ) || null;
+      const externalId = rec.domain === 'incursion'
+        ? (this.externalIdOf('incursion', raw) || null)
+        : String(
+            raw.war_id ?? raw.mail_id ?? raw.contract_id ?? raw.observer_id ?? raw.event_id ??
+            raw.campaign_id ?? raw.planet_id ?? raw.staging_solar_system_id ?? raw.constellation_id ??
+            raw.type_id ?? raw.id ?? rec.externalId ?? '',
+          ) || null;
       const occurredRaw = raw.timestamp ?? raw.date ?? raw.issued ?? raw.start_date ?? raw.start_time ?? raw.time ?? null;
       const occurredAt = occurredRaw ? new Date(occurredRaw) : null;
       let title: string | null = rec.title;
@@ -1049,6 +1080,13 @@ export class EsiSyncService {
   /** 公开领域同步（战争/主权/FW/入侵/忠诚店等，无需授权） */
   async syncPublicExtras(): Promise<Record<string, number>> {
     const counts: Record<string, number> = {};
+    // 先合并历史遗留的入侵重复行（曾误用 faction_id 作键），再按正确键 upsert
+    try {
+      const removed = await this.dedupeIncursionRecords();
+      if (removed) this.logger.log(`清理入侵重复记录 ${removed} 条`);
+    } catch (e: any) {
+      this.logger.warn(`入侵重复记录清理跳过: ${e?.message}`);
+    }
     const tasks: Array<[string, () => Promise<any>, number]> = [
       ['war', () => this.syncWarsDetailed(), 0],
       ['sovereignty', () => this.esi.getSovereigntyCampaigns(), 0],
