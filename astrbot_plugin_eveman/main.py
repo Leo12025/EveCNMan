@@ -12,34 +12,58 @@ import time
 import uuid
 from typing import Any
 
+import astrbot.api.message_components as Comp
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star
+from astrbot.api.web import error_response, json_response, request
 
 from .api import EvemanAPI, EvemanError
+from .charts import chart_for_report
+from .crypto import decrypt_token, encrypt_token
 from .render import (
     HELP_TEXT,
     as_list,
     clip,
     pick,
     render_assets,
+    render_audit,
+    render_auth_health,
+    render_backups,
     render_character,
     render_claims,
     render_diplomacy,
     render_esi_status,
+    render_fittings,
     render_fleets,
+    render_insight,
     render_killboard,
     render_market,
     render_notifications,
     render_overview,
+    render_search,
     render_skills,
     render_structures,
+    render_tiers,
     render_taxes,
     render_universe,
 )
 from .reports import REPORT_KINDS, REPORT_LABELS, build_report, resolve_org
 from .scheduler import ALL_KINDS, EveScheduler
 from .store import JsonStore
+from .webhook import WebhookServer
+
+PLUGIN_NAME = "astrbot_plugin_eveman"
+WEB_CONFIG_KEYS = (
+    "base_url", "username", "password", "service_token", "timeout",
+    "enable_scheduler", "poll_interval", "daily_report_hour",
+    "weekly_report_weekday", "max_items", "max_chars", "send_charts",
+    "fuel_warning_hours", "market_regions", "admin_senders",
+    "write_groups", "allow_private_write", "write_cooldown",
+    "default_org_id", "enable_llm_tools", "command_prefix",
+    "webhook_enabled", "webhook_host", "webhook_port", "webhook_secret",
+    "daily_report_times", "weekly_report_time",
+)
 
 KIND_LABELS = {
     "structure": "建筑预警",
@@ -51,6 +75,40 @@ KIND_LABELS = {
     "killboard": "击杀更新",
     **REPORT_LABELS,
 }
+
+
+class ConfirmPrompt:
+    """带交互按钮的确认提示；不支持按钮的平台回退为文本令牌。"""
+
+    def __init__(self, text: str, token: str, key: str) -> None:
+        data = {"token": token, "key": key}
+        self.chain = [
+            Comp.Plain(text),
+            Comp.ActionRow(
+                buttons=[
+                    Comp.Button(
+                        id="eveman:confirm",
+                        label="确认",
+                        action=Comp.Button.CallbackAction(data=data),
+                        style=Comp.Button.Style.PRIMARY,
+                    ),
+                    Comp.Button(
+                        id="eveman:cancel",
+                        label="取消",
+                        action=Comp.Button.CallbackAction(data=data),
+                    ),
+                ],
+                action_timeout=180,
+                fallback_text="请发送 /eve 确认 <令牌> 或 /eve 取消",
+            ),
+        ]
+
+
+class ImagePrompt:
+    """需要以图片形式回复的结果。"""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
 
 
 class EveManPlugin(Star):
@@ -67,9 +125,29 @@ class EveManPlugin(Star):
         )
         self.store = JsonStore(getattr(self, "name", None) or "astrbot_plugin_eveman")
         self.scheduler = EveScheduler(self)
+        self.webhook = WebhookServer(self)
         self._user_apis: dict[str, EvemanAPI] = {}
         self._pending: dict[str, dict[str, Any]] = {}
+        self._register_web_api(context)
         self.scheduler.start()
+        self.webhook.start()
+
+    def _register_web_api(self, context: Context) -> None:
+        try:
+            context.register_web_api(
+                f"/{PLUGIN_NAME}/config", self.web_config, ["GET", "POST"], "eveMan 配置"
+            )
+            context.register_web_api(
+                f"/{PLUGIN_NAME}/subscriptions", self.web_subscriptions, ["GET"], "eveMan 订阅"
+            )
+            context.register_web_api(
+                f"/{PLUGIN_NAME}/preview", self.web_preview, ["POST"], "eveMan 报告预览"
+            )
+            context.register_web_api(
+                f"/{PLUGIN_NAME}/audit", self.web_audit, ["GET"], "eveMan 操作审计"
+            )
+        except AttributeError:
+            logger.debug("当前 AstrBot 版本不支持插件 Web API，跳过 WebUI 注册")
 
     def _cfg(self, key: str, default: Any = None) -> Any:
         try:
@@ -80,6 +158,7 @@ class EveManPlugin(Star):
 
     async def terminate(self) -> None:
         await self.scheduler.stop()
+        await self.webhook.stop()
         await self.api.close()
         for api in self._user_apis.values():
             await api.close()
@@ -87,13 +166,64 @@ class EveManPlugin(Star):
     @filter.on_astrbot_loaded()
     async def on_loaded(self) -> None:
         self.scheduler.start()
+        self.webhook.start()
+
+    # ------------------------------------------------------------------ WebUI
+
+    async def web_config(self):
+        if request.method == "POST":
+            payload = await request.json(default={})
+            changed = False
+            for key in WEB_CONFIG_KEYS:
+                if key in payload:
+                    self.config[key] = payload[key]
+                    changed = True
+            if changed:
+                save = getattr(self.config, "save_config", None)
+                if callable(save):
+                    save()
+                await self.api.close()
+                self.api = EvemanAPI(
+                    str(self._cfg("base_url", "http://127.0.0.1:3000")),
+                    str(self._cfg("username", "")),
+                    str(self._cfg("password", "")),
+                    token=str(self._cfg("service_token", "")),
+                    timeout=float(self._cfg("timeout", 15)),
+                )
+            return json_response({"saved": changed})
+        return json_response(
+            {
+                "config": {key: self.config.get(key, "") for key in WEB_CONFIG_KEYS},
+                "kinds": KIND_LABELS,
+            }
+        )
+
+    async def web_subscriptions(self):
+        return json_response(await self.store.get("subscriptions", {}))
+
+    async def web_preview(self):
+        payload = await request.json(default={})
+        kind = str(payload.get("kind") or "kb").lower()
+        if kind not in REPORT_KINDS:
+            return error_response("未知报告类型", status_code=400)
+        text, _ = await build_report(
+            kind,
+            self.api,
+            int(self._cfg("default_org_id", 0) or 0),
+            int(self._cfg("max_items", 8) or 8),
+            fuel_warning_hours=float(self._cfg("fuel_warning_hours", 72) or 72),
+        )
+        return json_response({"text": text or "暂无新内容"})
+
+    async def web_audit(self):
+        return json_response(await self.store.get("write_audit", []))
 
     # ------------------------------------------------------------------ 工具方法
 
-    @staticmethod
-    def _argv(event: AstrMessageEvent) -> list[str]:
+    def _argv(self, event: AstrMessageEvent) -> list[str]:
         text = (event.message_str or "").strip()
-        text = re.sub(r"^[/!！]", "", text).strip()
+        prefixes = str(self._cfg("command_prefix", "/!！") or "/")
+        text = re.sub(rf"^[{re.escape(prefixes)}]", "", text).strip()
         text = re.sub(r"^(eveman|eve)\s*", "", text, flags=re.IGNORECASE).strip()
         return text.split() if text else []
 
@@ -121,7 +251,8 @@ class EveManPlugin(Star):
     async def _api_for(self, event: AstrMessageEvent) -> EvemanAPI:
         bindings = await self.store.get("bindings", {}) or {}
         binding = bindings.get(self._sender(event)) or {}
-        token = binding.get("token") if isinstance(binding, dict) else None
+        raw_token = binding.get("token") if isinstance(binding, dict) else None
+        token = decrypt_token(raw_token) if raw_token else None
         return self._user_api(self._sender(event), token) if token else self.api
 
     async def _can_write(self, event: AstrMessageEvent) -> bool:
@@ -160,7 +291,7 @@ class EveManPlugin(Star):
 
     async def _queue_confirm(
         self, event: AstrMessageEvent, action: str, payload: dict, title: str
-    ) -> str:
+    ) -> Any:
         if not await self._can_write(event):
             raise EvemanError("没有写操作权限：请私聊机器人，或由管理员配置白名单")
         await self._touch_cooldown(event)
@@ -172,10 +303,11 @@ class EveManPlugin(Star):
             "title": title,
             "expire": time.time() + 180,
         }
-        return (
+        text = (
             f"{title}\n确认执行请发送：/eve 确认 {token}\n"
             f"取消请发送：/eve 取消（令牌 3 分钟内有效）"
         )
+        return ConfirmPrompt(text, token, self._session_key(event))
 
     async def _resolve_org(self, value: str, api: EvemanAPI) -> int:
         value = str(value or "").strip()
@@ -438,6 +570,77 @@ class EveManPlugin(Star):
             visitors = await api.get("visitor-alerts", params={"limit": limit})
             return render_notifications(alerts, visitors, limit)
 
+        if kind == "fitting":
+            name = str(params.get("query") or "").strip()
+            if not name:
+                return "用法：/eve 配装 <角色名称|ID> [配装ID]"
+            cid, label = await self._resolve_character(name, api)
+            rows = await api.get("fittings", params={"characterId": cid})
+            detail = None
+            if params.get("fittingId"):
+                detail = await api.get(f"fittings/{params['fittingId']}")
+            return f"配装 - {label}\n" + render_fittings(rows, detail, limit)
+
+        if kind == "dogma":
+            ship_id = params.get("shipTypeId")
+            if not ship_id:
+                return "用法：/eve 模拟 <舰船typeID> <物品ID:数量,...> [技能JSON]"
+            items = []
+            for token in str(params.get("items") or "").split(","):
+                if not token.strip():
+                    continue
+                bits = token.split(":")
+                if bits[0].isdigit():
+                    items.append(
+                        {
+                            "type_id": int(bits[0]),
+                            "quantity": int(bits[1]) if len(bits) > 1 and bits[1].isdigit() else 1,
+                        }
+                    )
+            body: dict[str, Any] = {
+                "shipTypeId": int(ship_id),
+                "items": items,
+                "skills": params.get("skills") or {},
+            }
+            result = await api.post("dogma/calculate", body=body)
+            return "配装模拟\n" + clip(json.dumps(result, ensure_ascii=False, default=str), 700)
+
+        if kind == "insight":
+            allowed = {
+                "member", "finance", "asset", "background", "coalition",
+            }
+            sub = str(params.get("insight") or "member").lower()
+            sub = {
+                "member": "member-profiles",
+                "finance": "finance-audit",
+                "asset": "asset-valuation",
+                "background": "background-check",
+                "coalition": "coalition",
+            }.get(sub, "member-profiles")
+            if sub not in allowed and sub not in ("member-profiles", "finance-audit", "asset-valuation", "background-check", "coalition"):
+                return "未知洞察类型：" + sub
+            oid = await self._resolve_org(params.get("org", ""), api)
+            query = {"orgId": oid} if oid else {}
+            if params.get("query"):
+                query["characterId"] = params["query"]
+            return render_insight(await api.get(f"esi-extra/insights/{sub}", params=query), limit)
+
+        if kind == "search":
+            keyword = str(params.get("query") or "").strip()
+            if not keyword:
+                return "用法：/eve 查 <关键词>"
+            return render_search(await api.get("search/app", params={"q": keyword, "limit": limit}), limit)
+
+        if kind == "tiers":
+            oid = await self._resolve_org(params.get("org", ""), api)
+            tiers = await api.get("members/tiers", params={"orgId": oid})
+            gate = await api.get("recruits/gate", params={"orgId": oid})
+            return render_tiers(tiers, gate, limit)
+
+        if kind in ("health", "audit", "backup"):
+            mapped = "auth" if kind == "health" else kind
+            return await self._query_text("report", {"type": mapped}, api)
+
         if kind == "report":
             rtype = str(params.get("type") or "").lower()
             if rtype not in REPORT_KINDS:
@@ -473,6 +676,14 @@ class EveManPlugin(Star):
             "km": self.cmd_km,
             "燃料报告": self.cmd_fuel_report,
             "受伤报告": self.cmd_damage_report,
+            "配装": self.cmd_fitting,
+            "模拟": self.cmd_dogma,
+            "洞察": self.cmd_insight,
+            "查": self.cmd_search,
+            "分层": self.cmd_tiers,
+            "入团门槛": self.cmd_tiers,
+            "授权健康": self.cmd_health,
+            "图": self.cmd_chart,
             "角色": self.cmd_character,
             "技能": self.cmd_skills,
             "资产": self.cmd_assets,
@@ -528,8 +739,13 @@ class EveManPlugin(Star):
             return
         try:
             result = await handler(event, args)
-            if result:
-                yield event.plain_result(result)
+            if isinstance(result, ConfirmPrompt):
+                yield event.chain_result(result.chain)
+            elif isinstance(result, ImagePrompt):
+                yield event.image_result(result.path)
+            elif isinstance(result, str) and result:
+                for chunk in self._chunks(result):
+                    yield event.plain_result(chunk)
         except EvemanError as exc:
             yield event.plain_result(f"eveMan 错误：{exc}")
         except Exception as exc:
@@ -550,6 +766,10 @@ class EveManPlugin(Star):
             "市场报告": "market", "挂单": "market",
             "舰队日程": "fleet", "舰队报告": "fleet",
             "军税报告": "tax",
+            "授权": "auth", "授权健康": "auth", "token": "auth",
+            "审计": "audit", "写审计": "audit",
+            "备份": "backup", "备份状态": "backup",
+            "情报": "insight", "洞察": "insight",
         }
         requested = [aliases.get(item.lower(), item.lower()) for item in args]
         requested = [item for item in requested if item in REPORT_KINDS]
@@ -580,6 +800,57 @@ class EveManPlugin(Star):
 
     async def cmd_damage_report(self, event: AstrMessageEvent, args: list[str]) -> str:
         return await self.cmd_report(event, ["damage"])
+
+    async def cmd_fitting(self, event: AstrMessageEvent, args: list[str]) -> str:
+        if not args:
+            return "用法：/eve 配装 <角色名称|ID> [配装ID]"
+        return await self._query_text(
+            "fitting",
+            {"query": args[0], "fittingId": args[1] if len(args) > 1 else ""},
+            await self._api_for(event),
+        )
+
+    async def cmd_dogma(self, event: AstrMessageEvent, args: list[str]) -> str:
+        parts = " ".join(args).split("|")
+        if not parts or not parts[0].strip():
+            return "用法：/eve 模拟 <舰船typeID> <物品ID:数量,...> [技能JSON]"
+        params: dict[str, Any] = {
+            "shipTypeId": parts[0].strip(),
+            "items": parts[1].strip() if len(parts) > 1 else "",
+        }
+        if len(parts) > 2:
+            try:
+                params["skills"] = json.loads(parts[2])
+            except ValueError:
+                return "技能 JSON 格式错误"
+        return await self._query_text("dogma", params, await self._api_for(event))
+
+    async def cmd_insight(self, event: AstrMessageEvent, args: list[str]) -> str:
+        if not args:
+            return "用法：/eve 洞察 <member|finance|asset|background|coalition> [角色ID/名称]"
+        return await self._query_text(
+            "insight",
+            {"insight": args[0], "query": " ".join(args[1:])},
+            await self._api_for(event),
+        )
+
+    async def cmd_search(self, event: AstrMessageEvent, args: list[str]) -> str:
+        return await self._query_text("search", {"query": " ".join(args)}, await self._api_for(event))
+
+    async def cmd_tiers(self, event: AstrMessageEvent, args: list[str]) -> str:
+        return await self._query_text("tiers", {"org": args[0] if args else ""}, await self._api_for(event))
+
+    async def cmd_health(self, event: AstrMessageEvent, args: list[str]) -> str:
+        return await self._query_text("health", {}, await self._api_for(event))
+
+    async def cmd_chart(self, event: AstrMessageEvent, args: list[str]) -> Any:
+        kind = (args[0] if args else "kb").lower()
+        if kind not in ("kb", "tax", "fuel"):
+            return "用法：/eve 图 <kb|tax|fuel>"
+        path = await chart_for_report(
+            kind, await self._api_for(event), int(self._cfg("max_items", 8) or 8)
+        )
+        return ImagePrompt(path) if path else "图表生成失败：请确认已安装 Pillow 且有可用数据"
 
     async def cmd_character(self, event: AstrMessageEvent, args: list[str]) -> str:
         return await self._query_text("character", {"query": " ".join(args)}, await self._api_for(event))
@@ -714,7 +985,7 @@ class EveManPlugin(Star):
         def updater(store_data):
             store_data = store_data or {}
             store_data[self._sender(event)] = {
-                "token": token,
+                "token": encrypt_token(token),
                 "username": username,
                 "characterId": char_id,
                 "boundAt": int(time.time()),
@@ -1004,6 +1275,7 @@ class EveManPlugin(Star):
         self._pending.pop(key, None)
         api = await self._api_for(event)
         result = await self._execute(pending["action"], pending["payload"], api)
+        await self._audit(event, pending)
         return f"已执行：{pending['title']}\n{result}"
 
     async def cmd_cancel(self, event: AstrMessageEvent, args: list[str]) -> str:
@@ -1018,6 +1290,33 @@ class EveManPlugin(Star):
 
         await self.store.update("wizards", updater)
         return "已取消待确认操作与向导"
+
+    @filter.button_action("eveman:confirm")
+    async def button_confirm(self, event: AstrMessageEvent):
+        interaction = event.get_button_interaction()
+        data = interaction.data if interaction and interaction.data else {}
+        key, token = str(data.get("key") or ""), str(data.get("token") or "")
+        pending = self._pending.get(key)
+        if not pending or pending.get("token") != token:
+            yield event.plain_result("令牌无效或已过期")
+            return
+        if key != self._session_key(event):
+            yield event.plain_result("该确认不属于当前会话")
+            return
+        self._pending.pop(key, None)
+        api = await self._api_for(event)
+        result = await self._execute(pending["action"], pending["payload"], api)
+        await self._audit(event, pending)
+        yield event.plain_result(f"已执行：{pending['title']}\n{result}")
+
+    @filter.button_action("eveman:cancel")
+    async def button_cancel(self, event: AstrMessageEvent):
+        interaction = event.get_button_interaction()
+        data = interaction.data if interaction and interaction.data else {}
+        key = str(data.get("key") or "")
+        if key == self._session_key(event):
+            self._pending.pop(key, None)
+        yield event.plain_result("已取消")
 
     async def _execute(self, action: str, payload: dict, api: EvemanAPI) -> str:
         org = payload.get("orgId")
@@ -1103,6 +1402,36 @@ class EveManPlugin(Star):
             raise EvemanError(f"未知写操作：{action}")
         return self._fmt_result(result)
 
+    async def _audit(self, event: AstrMessageEvent, pending: dict[str, Any]) -> None:
+        def updater(data):
+            rows = list(data or [])
+            rows.append(
+                {
+                    "time": int(time.time()),
+                    "sender": self._sender(event),
+                    "group": str(event.get_group_id() or ""),
+                    "action": pending.get("action", ""),
+                    "title": pending.get("title", ""),
+                }
+            )
+            return rows[-200:]
+
+        await self.store.update("write_audit", updater)
+
+    def _chunks(self, text: str) -> list[str]:
+        limit = max(200, int(self._cfg("max_chars", 1800) or 1800))
+        if len(text) <= limit:
+            return [text]
+        chunks, current = [], ""
+        for line in text.splitlines(keepends=True):
+            if len(current) + len(line) > limit and current:
+                chunks.append(current.rstrip())
+                current = ""
+            current += line
+        if current:
+            chunks.append(current.rstrip())
+        return chunks
+
     @staticmethod
     def _optional(value: Any) -> str:
         text = str(value or "").strip()
@@ -1121,7 +1450,8 @@ class EveManPlugin(Star):
     @filter.event_message_type(filter.EventMessageType.ALL)
     async def wizard_message(self, event: AstrMessageEvent):
         text = (event.message_str or "").strip()
-        if not text or text.startswith(("/", "!", "！")):
+        prefixes = str(self._cfg("command_prefix", "/!！") or "/")
+        if not text or text[0] in prefixes:
             return
         key = self._session_key(event)
         wizards = await self.store.get("wizards", {}) or {}
@@ -1187,7 +1517,10 @@ class EveManPlugin(Star):
             yield event.plain_result(f"向导失败：{exc}")
             event.stop_event()
             return
-        yield event.plain_result(hint)
+        if isinstance(hint, ConfirmPrompt):
+            yield event.chain_result(hint.chain)
+        else:
+            yield event.plain_result(hint)
         event.stop_event()
 
     async def cmd_wizard(self, event: AstrMessageEvent, args: list[str]) -> str:
@@ -1243,7 +1576,7 @@ class EveManPlugin(Star):
         if not bool(self._cfg("enable_llm_tools", True)):
             yield event.plain_result("eveMan 自然语言工具未启用")
             return
-        yield event.plain_result(await self._query_text("overview", {}, self.api))
+        yield event.plain_result(await self._query_text("overview", {}, await self._api_for(event)))
 
     @filter.llm_tool(name="eveman_skills")
     async def tool_skills(self, event: AstrMessageEvent, character: str) -> Any:
@@ -1256,7 +1589,7 @@ class EveManPlugin(Star):
             yield event.plain_result("eveMan 自然语言工具未启用")
             return
         yield event.plain_result(
-            await self._query_text("skills", {"query": character}, self.api)
+            await self._query_text("skills", {"query": character}, await self._api_for(event))
         )
 
     @filter.llm_tool(name="eveman_assets")
@@ -1270,7 +1603,7 @@ class EveManPlugin(Star):
             yield event.plain_result("eveMan 自然语言工具未启用")
             return
         yield event.plain_result(
-            await self._query_text("assets", {"query": character}, self.api)
+            await self._query_text("assets", {"query": character}, await self._api_for(event))
         )
 
     @filter.llm_tool(name="eveman_killboard")
@@ -1286,7 +1619,7 @@ class EveManPlugin(Star):
             return
         yield event.plain_result(
             await self._query_text(
-                "killboard", {"query": target, "scope": scope}, self.api
+                "killboard", {"query": target, "scope": scope}, await self._api_for(event)
             )
         )
 
@@ -1300,7 +1633,7 @@ class EveManPlugin(Star):
         if not bool(self._cfg("enable_llm_tools", True)):
             yield event.plain_result("eveMan 自然语言工具未启用")
             return
-        yield event.plain_result(await self._query_text("taxes", {"query": month}, self.api))
+        yield event.plain_result(await self._query_text("taxes", {"query": month}, await self._api_for(event)))
 
     @filter.llm_tool(name="eveman_market")
     async def tool_market(self, event: AstrMessageEvent, item: str) -> Any:
@@ -1312,7 +1645,7 @@ class EveManPlugin(Star):
         if not bool(self._cfg("enable_llm_tools", True)):
             yield event.plain_result("eveMan 自然语言工具未启用")
             return
-        yield event.plain_result(await self._query_text("market", {"query": item}, self.api))
+        yield event.plain_result(await self._query_text("market", {"query": item}, await self._api_for(event)))
 
     @filter.llm_tool(name="eveman_alerts")
     async def tool_alerts(self, event: AstrMessageEvent, kind: str = "all") -> Any:
@@ -1324,14 +1657,15 @@ class EveManPlugin(Star):
         if not bool(self._cfg("enable_llm_tools", True)):
             yield event.plain_result("eveMan 自然语言工具未启用")
             return
+        tool_api = await self._api_for(event)
         if kind == "structure":
-            data = await self.api.get("structure-alerts", params={"limit": 10})
+            data = await tool_api.get("structure-alerts", params={"limit": 10})
             text = "建筑预警：\n" + clip(json.dumps(data, ensure_ascii=False, default=str), 600)
         elif kind == "visitor":
-            data = await self.api.get("visitor-alerts", params={"limit": 10})
+            data = await tool_api.get("visitor-alerts", params={"limit": 10})
             text = "访客预警：\n" + clip(json.dumps(data, ensure_ascii=False, default=str), 600)
         else:
-            text = await self._query_text("alerts", {}, self.api)
+            text = await self._query_text("alerts", {}, await self._api_for(event))
         yield event.plain_result(text)
 
     @filter.llm_tool(name="eveman_report")

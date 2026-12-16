@@ -50,10 +50,58 @@
     "description": "每周战报推送星期（0=周一，6=周日）",
     "default": 0
   },
+  "command_prefix": {
+    "type": "string",
+    "description": "自定义指令前缀字符",
+    "default": "/!！",
+    "hint": "按平台习惯调整，例如 # 或 >；只影响本插件的指令解析"
+  },
+  "webhook_enabled": {
+    "type": "bool",
+    "description": "启用 eveMan 事件回调服务",
+    "default": false,
+    "hint": "开启后插件监听本地端口，接收 POST /eveman/event 并广播到订阅会话"
+  },
+  "webhook_host": {
+    "type": "string",
+    "description": "回调监听地址",
+    "default": "127.0.0.1"
+  },
+  "webhook_port": {
+    "type": "int",
+    "description": "回调监听端口",
+    "default": 8787
+  },
+  "webhook_secret": {
+    "type": "string",
+    "description": "回调共享密钥（X-EveMan-Secret）",
+    "default": "",
+    "secret": true
+  },
+  "daily_report_times": {
+    "type": "list",
+    "description": "每日战报推送时刻（北京时间 HH:MM）",
+    "default": ["09:00"]
+  },
+  "weekly_report_time": {
+    "type": "string",
+    "description": "每周战报推送时刻（北京时间 HH:MM）",
+    "default": "09:00"
+  },
+  "max_chars": {
+    "type": "int",
+    "description": "单条消息最大字符数（超长自动分段）",
+    "default": 1800
+  },
   "max_items": {
     "type": "int",
     "description": "单次回复最多展示条目数",
     "default": 8
+  },
+  "send_charts": {
+    "type": "bool",
+    "description": "报告推送时附带图片图表",
+    "default": false
   },
   "fuel_warning_hours": {
     "type": "int",

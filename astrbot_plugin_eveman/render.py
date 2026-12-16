@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 
@@ -548,12 +549,15 @@ HELP_TEXT = """eveMan 军团助手指令（/eve 开头）
   角色 <名称|ID> · 技能 <名称|ID> · 资产 <名称|ID>
   击杀 [角色|军团] <名称|ID> · 税 [YYYY-MM] · 市场 <物品>
   建筑 · 外交 · 星图 <名称> [终点] · 总览 · 状态 · 舰队 · SRP
+  配装 <角色> · 模拟 <舰船ID> <物品:数量> · 洞察 <类型> · 查 <关键词>
+  分层 · 授权健康
 报告：
   报告 <类型...>（可多选）· KB · KM · 燃料报告 · 受伤报告
-  类型：kb km fuel damage wallet industry market fleet tax
+  图 <kb|tax|fuel> 生成 PNG 图表
+  类型：kb km fuel damage wallet industry market fleet tax auth audit backup insight
 推送：
   订阅 [类型...] · 退订 [类型...] · 订阅列表
-  类型：structure visitor daily weekly esi skills killboard kb km fuel damage wallet industry market fleet tax
+  类型：structure visitor daily weekly esi skills killboard kb km fuel damage wallet industry market fleet tax auth audit backup insight
 绑定：
   绑定 <JWT Token|用户名 密码>（仅私聊）· 解绑 · 身份
 写操作（需权限+确认）：
@@ -567,3 +571,188 @@ HELP_TEXT = """eveMan 军团助手指令（/eve 开头）
 通用：
   帮助 · 确认 <令牌> · 取消
 自然语言：当前人格启用后可直接问“帮我看下 A 角色的技能队列”。"""
+
+
+def render_fittings(rows: Any, detail: Any = None, max_items: int = 8) -> str:
+    items = [row for row in as_list(rows) if isinstance(row, dict)]
+    parts = ["角色配装"]
+    if not items:
+        parts.append(" - 暂无配装")
+    for row in items[: max(1, min(max_items, 8))]:
+        parts.append(
+            _row(
+                row,
+                [
+                    ("ID", ("id", "fittingId")),
+                    ("名称", ("name",)),
+                    ("舰船", ("shipTypeName", "shipTypeId")),
+                    ("角色", ("characterName",)),
+                    ("同步", ("syncedAt",)),
+                ],
+            )
+        )
+    if detail:
+        parts.append("详情：" + clip(json.dumps(detail, ensure_ascii=False, default=str), 500))
+    return "\n".join(parts)
+
+
+def render_insight(data: Any, max_items: int = 8) -> str:
+    rows = [row for row in as_list(data) if isinstance(row, dict)]
+    if rows:
+        parts = ["情报洞察"]
+        for row in rows[: max(1, min(max_items, 8))]:
+            parts.append(
+                _row(
+                    row,
+                    [
+                        ("角色", ("characterName", "name")),
+                        ("组织", ("corporationName", "orgName", "allianceName")),
+                        ("数值", ("score", "value", "amount", "sp")),
+                        ("说明", ("reason", "note", "summary")),
+                    ],
+                )
+            )
+        return "\n".join(parts)
+    if isinstance(data, dict) and data:
+        return "情报洞察\n" + clip(json.dumps(data, ensure_ascii=False, default=str), 700)
+    return "情报洞察\n - 暂无数据"
+
+
+def render_search(groups: Any, max_items: int = 8) -> str:
+    if not isinstance(groups, dict) or not groups:
+        return "搜索\n - 暂无结果"
+    parts = ["搜索结果"]
+    for label, rows in groups.items():
+        items = [row for row in as_list(rows) if isinstance(row, dict)]
+        if not items:
+            continue
+        parts.append(f"{label}：")
+        for row in items[: max(1, min(max_items, 5))]:
+            parts.append(
+                _row(
+                    row,
+                    [
+                        ("ID", ("id", "characterId", "orgId", "killmailId")),
+                        ("名称", ("name", "characterName", "typeName", "title")),
+                        ("备注", ("note", "systemName", "detail")),
+                    ],
+                )
+            )
+    return "\n".join(parts)
+
+
+def render_tiers(tiers: Any, gates: Any, max_items: int = 8) -> str:
+    parts = ["成员分层与入团门槛"]
+    tier_rows = [row for row in as_list(tiers) if isinstance(row, dict)]
+    gate_rows = [row for row in as_list(gates) if isinstance(row, dict)]
+    if tier_rows:
+        parts.append("分层：")
+        for row in tier_rows[: max(1, min(max_items, 8))]:
+            parts.append(
+                _row(
+                    row,
+                    [
+                        ("名称", ("name", "tier", "characterName")),
+                        ("技能点", ("sp", "totalSp", "minSp")),
+                        ("人数", ("count", "members")),
+                        ("要求", ("requirement", "note")),
+                    ],
+                )
+            )
+    if gate_rows:
+        parts.append("门槛：")
+        for row in gate_rows[: max(1, min(max_items, 8))]:
+            parts.append(
+                _row(
+                    row,
+                    [
+                        ("组织", ("orgName", "orgId")),
+                        ("最低SP", ("minSp",)),
+                        ("安全", ("minSecurity",)),
+                        ("启用", ("enabled",)),
+                    ],
+                )
+            )
+    if len(parts) == 1:
+        parts.append(" - 暂无数据")
+    return "\n".join(parts)
+
+
+def render_audit(rows: Any, max_items: int = 8) -> str:
+    items = [row for row in as_list(rows) if isinstance(row, dict)]
+    parts = ["ESI 写操作审计"]
+    if not items:
+        parts.append(" - 暂无记录")
+    for row in items[: max(1, min(max_items, 8))]:
+        parts.append(
+            _row(
+                row,
+                [
+                    ("时间", ("createdAt", "time")),
+                    ("角色", ("characterName", "characterId")),
+                    ("动作", ("action", "feature", "operation")),
+                    ("结果", ("status", "success", "result")),
+                    ("详情", ("detail", "message")),
+                ],
+            )
+        )
+    return "\n".join(parts)
+
+
+def render_backups(rows: Any, max_items: int = 8) -> str:
+    items = [row for row in as_list(rows) if isinstance(row, dict)]
+    parts = ["系统备份"]
+    if not items:
+        parts.append(" - 暂无备份")
+    for row in items[: max(1, min(max_items, 8))]:
+        parts.append(
+            _row(
+                row,
+                [
+                    ("名称", ("name", "filename")),
+                    ("时间", ("createdAt", "time")),
+                    ("大小", ("size", "bytes")),
+                ],
+            )
+        )
+    return "\n".join(parts)
+
+
+def render_auth_health(accounts: Any, logs: Any, grants: Any, max_items: int = 8) -> str:
+    acc = [row for row in as_list(accounts) if isinstance(row, dict)]
+    log_rows = [row for row in as_list(logs) if isinstance(row, dict)]
+    grant_rows = [row for row in as_list(grants) if isinstance(row, dict)]
+    expired = [
+        row for row in acc
+        if str(pick(row, "status", "tokenStatus", default="")).lower() in ("expired", "invalid", "revoked")
+        or pick(row, "expired", "isExpired") is True
+    ]
+    parts = [
+        "授权健康",
+        f"绑定角色 {len(acc)} / 异常 {len(expired)} / 军团授权 {len(grant_rows)}",
+    ]
+    for row in expired[: max_items]:
+        parts.append(
+            _row(
+                row,
+                [
+                    ("角色", ("characterName", "characterId")),
+                    ("状态", ("status", "tokenStatus")),
+                    ("过期", ("expiresAt", "tokenExpiresAt")),
+                ],
+            )
+        )
+    if log_rows:
+        parts.append("最近同步：")
+        for row in log_rows[: min(max_items, 3)]:
+            parts.append(
+                _row(
+                    row,
+                    [
+                        ("时间", ("createdAt", "time")),
+                        ("目标", ("target", "characterName", "orgName")),
+                        ("状态", ("status", "result")),
+                    ],
+                )
+            )
+    return "\n".join(parts)

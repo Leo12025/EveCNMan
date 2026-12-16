@@ -10,7 +10,16 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .api import EvemanAPI
-from .render import as_list, clip, money, pick
+from .render import (
+    as_list,
+    clip,
+    money,
+    pick,
+    render_audit,
+    render_auth_health,
+    render_backups,
+    render_insight,
+)
 
 REPORT_LABELS = {
     "kb": "KB 战报",
@@ -22,6 +31,10 @@ REPORT_LABELS = {
     "market": "市场挂单报告",
     "fleet": "舰队日程报告",
     "tax": "军税报告",
+    "auth": "授权健康报告",
+    "audit": "ESI 写审计",
+    "backup": "备份状态报告",
+    "insight": "情报洞察报告",
 }
 REPORT_KINDS = frozenset(REPORT_LABELS)
 REPORT_NEEDS_ORG = frozenset({"wallet", "industry", "market", "fleet", "tax"})
@@ -108,6 +121,10 @@ async def build_report(
         "market": _report_market,
         "fleet": _report_fleet,
         "tax": _report_tax,
+        "auth": _report_auth,
+        "audit": _report_audit,
+        "backup": _report_backup,
+        "insight": _report_insight,
     }.get(kind)
     if handler is None:
         return f"未知报告类型：{kind}", None
@@ -409,3 +426,28 @@ def count_safe(value: Any) -> str:
         return f"{int(float(value)):,}"
     except (TypeError, ValueError):
         return str(value or 0)
+
+
+async def _report_auth(api, org_id, limit, **_) -> tuple[str | None, int | None]:
+    accounts = await api.get("auth/accounts")
+    logs = await api.get("esi/logs")
+    grants = await api.get("access/grants")
+    text = render_auth_health(accounts, logs, grants, max_items=limit)
+    return text, None
+
+
+async def _report_audit(api, org_id, limit, **_) -> tuple[str | None, int | None]:
+    rows = await api.get("esi/write/audits", params={"limit": limit})
+    return render_audit(rows, max_items=limit), None
+
+
+async def _report_backup(api, org_id, limit, **_) -> tuple[str | None, int | None]:
+    rows = await api.get("system/backups")
+    return render_backups(rows, max_items=limit), None
+
+
+async def _report_insight(api, org_id, limit, **_) -> tuple[str | None, int | None]:
+    params = {"orgId": org_id} if org_id else {}
+    data = await api.get("esi-extra/insights/member-profiles", params=params)
+    text = render_insight(data, max_items=limit)
+    return (None, None) if "暂无数据" in text else (text, None)

@@ -19,6 +19,7 @@ DEFAULT_DATA: dict[str, Any] = {
     "wizards": {},
     "confirmations": {},
     "cooldowns": {},
+    "write_audit": [],
 }
 
 

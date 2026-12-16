@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>eveMan 设置</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 24px; color: #e8edf7; background: #151923; }
+      h1, h2 { font-size: 18px; margin: 0 0 12px; }
+      section { margin-bottom: 24px; padding: 16px; border: 1px solid #2b3346; border-radius: 8px; background: #1b2130; }
+      label { display: block; margin: 8px 0 4px; font-size: 13px; color: #aab8d0; }
+      input, select { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #36405a; border-radius: 6px; background: #101521; color: #e8edf7; }
+      button { margin-top: 12px; padding: 8px 16px; border: 0; border-radius: 6px; background: #3b82f6; color: white; cursor: pointer; }
+      pre { white-space: pre-wrap; word-break: break-all; background: #101521; padding: 12px; border-radius: 6px; max-height: 320px; overflow: auto; }
+      .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    </style>
+  </head>
+  <body>
+    <h1>eveMan 军团助手设置</h1>
+    <section>
+      <h2>连接与推送</h2>
+      <div class="row">
+        <div><label>后端地址</label><input data-key="base_url" /></div>
+        <div><label>默认组织 ID</label><input data-key="default_org_id" type="number" /></div>
+        <div><label>推送间隔（秒）</label><input data-key="poll_interval" type="number" /></div>
+        <div><label>每日战报小时</label><input data-key="daily_report_hour" type="number" /></div>
+        <div><label>燃料预警小时</label><input data-key="fuel_warning_hours" type="number" /></div>
+        <div><label>命令前缀</label><input data-key="command_prefix" /></div>
+      </div>
+      <label>报告类型</label>
+      <select id="kind"></select>
+      <button id="preview">预览报告</button>
+      <button id="save">保存配置</button>
+      <pre id="output"></pre>
+    </section>
+    <section>
+      <h2>订阅会话</h2>
+      <button id="refresh">刷新</button>
+      <pre id="subs"></pre>
+    </section>
+    <section>
+      <h2>最近写操作</h2>
+      <pre id="audit"></pre>
+    </section>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from astrbot.api import logger
 from astrbot.api.event import MessageChain
 
+from .charts import chart_for_report
 from .render import as_list, clip, pick, render_killboard, render_overview, render_taxes
 from .reports import (
     REPORT_HAS_CURSOR,
@@ -122,6 +123,15 @@ class EveScheduler:
                 if not text:
                     continue
                 if await self._send(umo, text):
+                    if bool(self._cfg("send_charts", False)) and kind in ("kb", "tax", "fuel"):
+                        try:
+                            path = await chart_for_report(kind, self.plugin.api, limit)
+                            if path:
+                                await self.plugin.context.send_message(
+                                    umo, MessageChain().file_image(path)
+                                )
+                        except Exception as exc:
+                            logger.warning(f"eveMan 图表生成失败：{exc}")
                     state.update(pending)
                     dirty = True
         if dirty:
@@ -221,15 +231,22 @@ class EveScheduler:
             now = datetime.now(CN_TZ)
         except Exception:  # pragma: no cover - 极旧的 tzdata 环境
             now = datetime.now(timezone(timedelta(hours=8)))
+        now_hm = now.strftime("%H:%M")
         if kind == "daily":
-            start_hour = int(self._cfg("daily_report_hour", 9) or 0)
-            if now.hour < start_hour:
+            times = self._cfg("daily_report_times", [])
+            if isinstance(times, str):
+                times = [times]
+            times = [str(item) for item in (times or [])]
+            if not times:
+                times = [f"{int(self._cfg('daily_report_hour', 9) or 0):02d}:00"]
+            if now_hm not in times:
                 return None
-            key = f"{umo}:daily:{now.date().isoformat()}"
+            key = f"{umo}:daily:{now.date().isoformat()}:{now_hm}"
             title = "每日战报"
         else:
             weekday = int(self._cfg("weekly_report_weekday", 0) or 0)
-            if now.weekday() != weekday or now.hour < 9:
+            report_time = str(self._cfg("weekly_report_time", "09:00") or "09:00")
+            if now.weekday() != weekday or now_hm != report_time:
                 return None
             year, week, _ = now.isocalendar()
             key = f"{umo}:weekly:{year}-W{week}"

@@ -1,0 +1,26 @@
+name: eveMan AstrBot plugin
+
+on:
+  push:
+    paths:
+      - 'astrbot_plugin_eveman/**'
+      - '.github/workflows/astrbot-plugin.yml'
+  pull_request:
+    paths:
+      - 'astrbot_plugin_eveman/**'
+      - '.github/workflows/astrbot-plugin.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install test dependencies
+        run: python -m pip install --upgrade pip pytest aiohttp cryptography Pillow tzdata
+      - name: Run unit tests
+        run: python -m pytest astrbot_plugin_eveman/tests -q
+      - name: Static check
+        run: npx --yes pyright --project astrbot_plugin_eveman/pyrightconfig.json

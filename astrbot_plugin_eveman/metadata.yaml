@@ -23,3 +23,7 @@ support_platforms:
   - kook
   - webchat
 astrbot_version: ">=4.9.2,<5"
+views:
+  - name: settings
+    target: plugin_page
+    title: eveMan 设置
