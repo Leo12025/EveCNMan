@@ -2,7 +2,16 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { EsiService } from '../esi/esi.service';
-import { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory } from '../common/entities';
+import { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory, UniverseTypeEffect } from '../common/entities';
+
+/** EVE dogma 槽位 effectId → 前端展示名（顺序即优先级） */
+const SLOT_EFFECTS: Array<{ effectId: number; slot: string }> = [
+  { effectId: 12, slot: '高槽' }, // hiPower
+  { effectId: 13, slot: '中槽' }, // medPower
+  { effectId: 11, slot: '低槽' }, // loPower
+  { effectId: 2663, slot: '改装件' }, // rigSlot
+  { effectId: 3772, slot: '子系统' }, // subSystem
+];
 
 @Injectable()
 export class UniverseService {
@@ -17,6 +26,7 @@ export class UniverseService {
     @InjectRepository(UniverseType) private readonly types: Repository<UniverseType>,
     @InjectRepository(UniverseGroup) private readonly groups: Repository<UniverseGroup>,
     @InjectRepository(UniverseCategory) private readonly categories: Repository<UniverseCategory>,
+    @InjectRepository(UniverseTypeEffect) private readonly typeEffects: Repository<UniverseTypeEffect>,
   ) {}
 
   /** 批量 ID → 名称：优先本地字典，缺失回源 ESI 并落库缓存 */
@@ -357,12 +367,36 @@ export class UniverseService {
     return rows.map((r) => ({ typeId: Number(r.typeId), name: r.name, groupId: r.groupId == null ? null : Number(r.groupId) }));
   }
 
+  /**
+   * 判定装备槽位：优先按 dogma effect（高/中/低/改装/子系统），
+   * 无槽位 effect 的消耗品按 category/group 名称归入弹药/无人机/货舱等。
+   */
+  private async resolveSlot(typeId: number, categoryName: string | null, groupName: string | null): Promise<string> {
+    const effectIds = SLOT_EFFECTS.map((s) => s.effectId);
+    const typeEffects = await this.typeEffects.find({
+      where: { typeId, effectId: In(effectIds) },
+      select: ['effectId'],
+    });
+    const hit = new Set(typeEffects.map((r) => r.effectId));
+    for (const s of SLOT_EFFECTS) if (hit.has(s.effectId)) return s.slot;
+
+    const cat = categoryName || '';
+    const grp = groupName || '';
+    if (cat.includes('弹药') || grp.includes('弹药')) return '弹药';
+    if (cat.includes('无人机') || grp.includes('无人机') || cat.includes('舰载机') || grp.includes('舰载机')) return '无人机';
+    if (cat.includes('商品') || cat.includes('资源') || cat.includes('蓝图') || cat.includes('行星')) return '货舱';
+    return '其他';
+  }
+
   async getType(typeId: number) {
     const t = await this.types.findOne({ where: { typeId } });
     if (!t) return null;
     const group = t.groupId ? await this.groups.findOne({ where: { groupId: t.groupId } }) : null;
     const category = group?.categoryId ? await this.categories.findOne({ where: { categoryId: group.categoryId } }) : null;
-    return { ...t, groupName: group?.name ?? null, categoryId: category?.categoryId ?? null, categoryName: category?.name ?? null };
+    const categoryName = category?.name ?? null;
+    const groupName = group?.name ?? null;
+    const slot = await this.resolveSlot(typeId, categoryName, groupName);
+    return { ...t, groupName, categoryId: category?.categoryId ?? null, categoryName, slot };
   }
 
   listGroups() {

@@ -4,10 +4,10 @@ import { UniverseController } from './universe.controller';
 import { UniverseService } from './universe.service';
 import { MapService } from './map.service';
 import { EsiModule } from '../esi/esi.module';
-import { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory } from '../common/entities';
+import { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory, UniverseTypeEffect } from '../common/entities';
 
 @Module({
-  imports: [EsiModule, TypeOrmModule.forFeature([UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory])],
+  imports: [EsiModule, TypeOrmModule.forFeature([UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory, UniverseTypeEffect])],
   controllers: [UniverseController],
   providers: [UniverseService, MapService],
   exports: [UniverseService, MapService],

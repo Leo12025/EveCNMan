@@ -15,6 +15,7 @@ describe('UniverseService.resolve', () => {
       types as any,
       {} as any,
       {} as any,
+      { find: jest.fn().mockResolvedValue([]) } as any, // typeEffects
     );
 
     const result = await svc.resolve([32205, 910604]);
