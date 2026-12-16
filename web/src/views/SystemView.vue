@@ -68,19 +68,7 @@
     </div>
 
     <el-row :gutter="16" style="margin-top: 16px">
-      <el-col :span="12">
-        <div class="panel">
-          <div class="panel-title">Token 安全加密</div>
-          <div class="sec-item">
-            <div class="sec-desc">
-              ESI OAuth token 以 AES-256-GCM 加密存储。历史明文 token 可执行一次迁移加密（需配置 TOKEN_ENC_KEY / APP_SECRET 后生效）。
-            </div>
-            <el-button type="primary" plain size="small" @click="encryptLegacy">迁移加密历史 Token</el-button>
-            <div v-if="migrateResult" class="sec-result">迁移完成：{{ migrateResult.migrated }} 条</div>
-          </div>
-        </div>
-      </el-col>
-      <el-col :span="12">
+      <el-col :span="24">
         <div class="panel">
           <div class="panel-title">数据库备份</div>
           <div class="sec-item">
@@ -244,7 +232,6 @@ import { fmtDateTime } from '../utils/format';
 const backing = ref(false);
 const backupResult = ref<any>(null);
 const backups = ref<any[]>([]);
-const migrateResult = ref<any>(null);
 const health = ref<any>(null);
 const healthLoading = ref(false);
 const logs = ref<any[]>([]);
@@ -385,16 +372,6 @@ async function restoreBackup(name: string) {
     ElMessage.success(`恢复完成（${(res.size / 1024).toFixed(1)} KB），请立即重启后端服务`);
   } catch (e: any) {
     if (e !== 'cancel' && e !== 'close') ElMessage.error(e?.response?.data?.message || '恢复失败');
-  }
-}
-
-async function encryptLegacy() {
-  try {
-    const r = await systemApi.encryptLegacyTokens();
-    migrateResult.value = r;
-    ElMessage.success(`迁移完成：${r.migrated} 条`);
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || '迁移失败');
   }
 }
 
