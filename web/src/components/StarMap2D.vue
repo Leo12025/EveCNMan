@@ -6,6 +6,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import * as echarts from 'echarts';
 import { MAP_THEME, secColorHex } from '../starmap/theme';
+import { toEchartsGraphData } from '../starmap/graph-data';
 
 const props = defineProps<{
   nodes: any[];
@@ -104,6 +105,8 @@ function forceOption() {
       },
     };
   });
+  // 关键：转成字符串 id，ECharts 才能按节点 id 正确关联星门连线（数字会被当成数组下标）
+  const graph = toEchartsGraphData(nodes, links);
   return {
     backgroundColor: 'transparent',
     tooltip: { trigger: 'item', ...tooltipStyle },
@@ -113,8 +116,8 @@ function forceOption() {
       layout: 'force',
       roam: true,
       scaleLimit: { min: 0.2, max: 8 },
-      data: nodes,
-      links,
+      data: graph.nodes,
+      links: graph.links,
       force: { repulsion: 140, edgeLength: [45, 170], gravity: 0.08, friction: 0.7 },
       emphasis: { focus: 'adjacency', scale: 1.4 },
       edgeLabel: { show: false },
@@ -204,11 +207,11 @@ function render() {
 
 function onClick(p: any) {
   if (p?.dataType === 'edge') {
-    const target = Number(p?.data?.target);
+    const target = Number(p?.data?.targetId ?? p?.data?.target);
     if (Number.isFinite(target) && target > 0) { emit('link-click', target); return; }
   }
   let id: number | null = null;
-  if (p?.dataType === 'node') id = Number(p?.data?.id);
+  if (p?.dataType === 'node') id = Number(p?.data?.nodeId ?? p?.data?.id);
   else if (p?.seriesType === 'scatter' && Array.isArray(p?.value)) id = Number(p.value[2]);
   if (id != null && Number.isFinite(id)) emit('node-click', id);
 }
