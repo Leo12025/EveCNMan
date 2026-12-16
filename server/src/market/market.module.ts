@@ -28,5 +28,6 @@ import { EveAccountToken } from '../common/entities/eve-account-token.entity';
   ],
   controllers: [MarketController],
   providers: [MarketService],
+  exports: [MarketService],
 })
 export class MarketModule {}

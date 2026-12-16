@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository, SelectQueryBuilder } from 'typeorm';
+import { In, IsNull, Not, Repository, SelectQueryBuilder } from 'typeorm';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { AuthService } from '../auth/auth.service';
 import { EsiService } from '../esi/esi.service';
@@ -29,6 +29,8 @@ interface VisibilityScope {
 export class KillmailService {
   private readonly logger = new Logger(KillmailService.name);
   private priceCache: { map: Map<number, number>; at: number } | null = null;
+  /** 定时/快速批量同步防重入（与手动单条同步互不冲突） */
+  private bulkSyncing = false;
 
   constructor(
     @InjectRepository(Killmail) private readonly killmails: Repository<Killmail>,
@@ -144,6 +146,11 @@ export class KillmailService {
     if (!this.isPrivileged(actor) && !this.ownsAccount(account, actor)) {
       throw new ForbiddenException('无权同步该角色的击杀记录');
     }
+    return this.syncCharacterCore(account);
+  }
+
+  /** 角色击杀同步核心（不含用户权限校验，供定时/快速同步复用） */
+  private async syncCharacterCore(account: EveAccount) {
     if (!this.hasScope(account, CHARACTER_KILLMAIL_SCOPE)) {
       throw new BadRequestException('该角色未授权「角色击毁记录」，请重新授权后重试');
     }
@@ -152,7 +159,7 @@ export class KillmailService {
     );
     const pairs = this.toKillmailPairs(list);
     const result = await this.saveKillmails(pairs);
-    return { accountId, characterId: account.characterId, found: pairs.length, ...result };
+    return { accountId: account.id, characterId: account.characterId, found: pairs.length, ...result };
   }
 
   /** 同步军团最近击杀（需角色具备军团击杀授权且属于该军团） */
@@ -160,21 +167,91 @@ export class KillmailService {
     const org = await this.orgs.findOne({ where: { id: orgId } });
     if (!org) throw new NotFoundException('组织不存在');
     if (org.type !== OrgType.CORPORATION) throw new BadRequestException('仅军团支持同步击杀记录');
+    const account = await this.findCorpKillmailAccount(orgId, actor);
+    if (!account) {
+      throw new ForbiddenException('需具备该军团击毁授权的角色才能同步');
+    }
+    return this.syncCorporationCore(orgId, account);
+  }
+
+  /** 选取可拉取军团击杀的角色：管理员取任意合格角色，普通用户限自己名下 */
+  private async findCorpKillmailAccount(orgId: number, actor?: AuthUser): Promise<EveAccount | null> {
     const accounts = await this.accounts.find({
       where: { corporationId: orgId },
       relations: ['user', 'platformUser'],
     });
     const eligible = accounts.filter((a) => a.accessToken && this.hasScope(a, CORPORATION_KILLMAIL_SCOPE));
-    const account = this.isPrivileged(actor)
-      ? eligible[0]
-      : eligible.find((a) => this.ownsAccount(a, actor));
-    if (!account) {
-      throw new ForbiddenException('需具备该军团击毁授权的角色才能同步');
-    }
+    if (!actor) return eligible[0] ?? null;
+    return (this.isPrivileged(actor) ? eligible : eligible.filter((a) => this.ownsAccount(a, actor)))[0] ?? null;
+  }
+
+  /** 军团击杀同步核心（不含用户权限校验，供定时/快速同步复用） */
+  private async syncCorporationCore(orgId: number, account: EveAccount) {
     const list = await this.withToken(account, (t) => this.esi.getCorporationKillmails(orgId, t));
     const pairs = this.toKillmailPairs(list);
     const result = await this.saveKillmails(pairs);
     return { orgId, found: pairs.length, ...result };
+  }
+
+  /**
+   * 定时/快速批量同步：遍历所有具备击杀 scope 的角色与军团。
+   * 单条失败不影响其余目标；已有 killmail 由 saveKillmails 幂等跳过。
+   * 返回各维度计数，便于同步日志与快速同步接口汇总。
+   */
+  async syncAllEligible(): Promise<{
+    characters: number; corporations: number; found: number; saved: number; failed: number; errors: string[];
+  }> {
+    if (this.bulkSyncing) {
+      return { characters: 0, corporations: 0, found: 0, saved: 0, failed: 0, errors: ['批量同步进行中，已跳过本次'] };
+    }
+    this.bulkSyncing = true;
+    const summary = { characters: 0, corporations: 0, found: 0, saved: 0, failed: 0, errors: [] as string[] };
+    try {
+      // 角色击杀：具备个人击杀 scope 且有 token 的角色
+      const charAccounts = await this.accounts.find({
+        where: { accessToken: Not(IsNull()) },
+      });
+      for (const account of charAccounts) {
+        if (!account.accessToken || !this.hasScope(account, CHARACTER_KILLMAIL_SCOPE)) continue;
+        try {
+          const r = await this.syncCharacterCore(account);
+          summary.characters++;
+          summary.found += r.found;
+          summary.saved += r.saved;
+        } catch (e: any) {
+          summary.failed++;
+          const msg = `角色 ${account.characterName || account.characterId} 击杀同步失败：${e?.message || e}`;
+          summary.errors.push(msg);
+          this.logger.warn(msg);
+        }
+      }
+
+      // 军团击杀：仅遍历存在合格授权角色的军团
+      const corpIds = [...new Set(charAccounts
+        .filter((a) => a.corporationId && this.hasScope(a, CORPORATION_KILLMAIL_SCOPE))
+        .map((a) => a.corporationId as number))];
+      const corps = corpIds.length
+        ? await this.orgs.find({ where: { id: In(corpIds), type: OrgType.CORPORATION } })
+        : [];
+      for (const org of corps) {
+        const account = await this.findCorpKillmailAccount(org.id);
+        if (!account) continue;
+        try {
+          const r = await this.syncCorporationCore(org.id, account);
+          summary.corporations++;
+          summary.found += r.found;
+          summary.saved += r.saved;
+        } catch (e: any) {
+          summary.failed++;
+          const msg = `军团 ${org.name || org.id} 击杀同步失败：${e?.message || e}`;
+          summary.errors.push(msg);
+          this.logger.warn(msg);
+        }
+      }
+    } finally {
+      this.bulkSyncing = false;
+    }
+    return summary;
   }
 
   private toKillmailPairs(list: any[]): { killmailId: number; hash: string }[] {

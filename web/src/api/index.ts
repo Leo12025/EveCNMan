@@ -259,6 +259,12 @@ export const systemApi = {
   encryptLegacyTokens: () => client.post('/system/encrypt-legacy-tokens'),
 };
 
+// 一键快速同步可能拉取星图/物品字典等大量公开数据，放宽超时到 10 分钟
+export const syncApi = {
+  quick: (parts?: string[]) => client.post('/sync/quick', parts?.length ? { parts } : {}, { timeout: 600000 }),
+  status: () => client.get('/sync/status'),
+};
+
 export const taxApi = {
   list: (params: any = {}) => client.get('/taxes', { params }),
   monthlySummary: (params: any = {}) => client.get('/taxes/monthly-summary', { params }),

@@ -36,6 +36,7 @@ import { CorpAccessModule } from './access/corp-access.module';
 import { SearchModule } from './search/search.module';
 import { DogmaModule } from './dogma/dogma.module';
 import { FittingsModule } from './fittings/fittings.module';
+import { DataSyncModule } from './data-sync/data-sync.module';
 import entities from './common/entities';
 
 @Module({
@@ -99,6 +100,7 @@ import entities from './common/entities';
     SearchModule,
     DogmaModule,
     FittingsModule,
+    DataSyncModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

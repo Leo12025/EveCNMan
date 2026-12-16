@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -6,6 +6,7 @@ import { gzipSync, gunzipSync } from 'zlib';
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'fs/promises';
 import { basename, dirname, join, resolve } from 'path';
 import { EveAccount } from '../common/entities/eve-account.entity';
+import { SyncStatusService } from '../common/sync-status.service';
 
 const BACKUP_NAME_RE = /^eveman-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.db\.gz$/;
 const MAX_COMPRESSED_BYTES = 512 * 1024 * 1024;
@@ -18,6 +19,7 @@ export class SystemService implements OnModuleInit, OnModuleDestroy {
   constructor(
     @InjectRepository(EveAccount) private readonly accounts: Repository<EveAccount>,
     private readonly config: ConfigService,
+    @Optional() private readonly statusStore?: SyncStatusService,
   ) {}
 
   /** 模块启动后开启每日自动备份（可经 BACKUP_ENABLED 关闭，默认开启） */
@@ -54,19 +56,26 @@ export class SystemService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** 数据备份：将数据库文件 gzip 复制到 backup 目录 */
-  async backup() {
+  async backup(source: 'manual' | 'schedule' = 'manual') {
     const dir = this.backupDir();
     await mkdir(dir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const name = `eveman-${stamp}.db.gz`;
     const packed = gzipSync(await readFile(this.dbPath()));
     await writeFile(join(dir, name), packed);
+    this.statusStore?.record('backup', {
+      durationMs: 0,
+      status: 'success',
+      source,
+      scale: { sizeKB: Math.round(packed.length / 1024) },
+      scaleText: `文件 ${name} / ${(packed.length / 1024).toFixed(1)} KB`,
+    });
     return { ok: true, file: name, size: packed.length };
   }
 
   /** 定时自动备份：保留最近 retain 份，超出自动清理 */
   async backupWithRetention(retain = 14) {
-    const created = await this.backup();
+    const created = await this.backup('schedule');
     const dir = this.backupDir();
     let files: string[] = [];
     try {

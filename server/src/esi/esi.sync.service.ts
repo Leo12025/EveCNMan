@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Not, Repository } from 'typeorm';
 import { EveAccount } from '../common/entities/eve-account.entity';
 import { Organization, OrgType } from '../common/entities/organization.entity';
 import { Membership } from '../common/entities/membership.entity';
@@ -113,6 +113,8 @@ function cleanCorpUrl(raw?: string | null): string | null {
 @Injectable()
 export class EsiSyncService {
   private readonly logger = new Logger(EsiSyncService.name);
+  /** 全量绑定实体同步防重入（定时任务与快速同步共用） */
+  private allBoundSyncing = false;
   private priceCache: Map<number, number> | null = null;
   private priceCacheAt = 0;
   /** 公开档案辅助缓存（种族/血统名称），懒加载一次 */
@@ -2197,6 +2199,58 @@ export class EsiSyncService {
       deletedLogs: delLogs.affected ?? 0,
       related,
     };
+  }
+
+  /**
+   * 同步全部已绑定角色 + 已管理军团/联盟（定时任务与「快速同步」共用）。
+   * 纯演示环境（无真实 SSO 账号）跳过，避免对不存在的实体反复请求真实 ESI。
+   */
+  async syncAllBound(): Promise<{
+    characters: number; organizations: number; alliances: number; failed: number; skipped: boolean;
+  }> {
+    const result = { characters: 0, organizations: 0, alliances: 0, failed: 0, skipped: false };
+    if (this.allBoundSyncing) return { ...result, skipped: true };
+    const realCount = await this.accounts
+      .createQueryBuilder('a')
+      .where("a.refreshToken IS NOT NULL AND a.refreshToken != ''")
+      .getCount();
+    if (realCount === 0) return { ...result, skipped: true };
+    this.allBoundSyncing = true;
+    try {
+      const accounts = await this.accounts.find({ where: { accessToken: Not(IsNull()) } });
+      for (const a of accounts) {
+        try {
+          const r = await this.syncCharacter(a.id);
+          if (r.ok) result.characters++; else result.failed++;
+        } catch (e: any) {
+          result.failed++;
+          this.logger.warn(`同步角色失败 ${a.characterName}: ${e?.message || e}`);
+        }
+      }
+      const corps = await this.orgs.find({ where: { type: OrgType.CORPORATION, isManaged: true } });
+      for (const c of corps) {
+        try {
+          const r = await this.syncOrg(c.id);
+          if (r.ok) result.organizations++; else result.failed++;
+        } catch (e: any) {
+          result.failed++;
+          this.logger.warn(`同步军团失败 ${c.name}: ${e?.message || e}`);
+        }
+      }
+      const alliances = await this.orgs.find({ where: { type: OrgType.ALLIANCE, isManaged: true } });
+      for (const al of alliances) {
+        try {
+          const r = await this.syncAlliance(al.id);
+          if (r.ok) result.alliances++; else result.failed++;
+        } catch (e: any) {
+          result.failed++;
+          this.logger.warn(`同步联盟失败 ${al.name}: ${e?.message || e}`);
+        }
+      }
+    } finally {
+      this.allBoundSyncing = false;
+    }
+    return result;
   }
 
   /** 最近同步日志 */

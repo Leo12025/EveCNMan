@@ -1,6 +1,73 @@
 <template>
   <div>
-    <el-row :gutter="16">
+    <div class="panel">
+      <div class="panel-title">数据同步中心</div>
+      <div class="sec-item">
+        <div class="sec-desc">
+          系统字典（星图 / 物品 / 市场价）每周自动同步，KB 击杀每小时自动同步，角色/组织每小时自动同步。
+          下方按需选择维度立即触发一次同步；已同步的数据会增量跳过。
+        </div>
+        <el-checkbox-group v-model="syncParts" style="margin: 6px 0">
+          <el-checkbox value="system">系统字典</el-checkbox>
+          <el-checkbox value="killmails">KB 击杀</el-checkbox>
+          <el-checkbox value="players">角色 / 组织</el-checkbox>
+          <el-checkbox value="public">公开情报</el-checkbox>
+        </el-checkbox-group>
+        <div>
+          <el-button type="primary" size="small" :loading="syncRunning" @click="doQuickSync">
+            {{ syncParts.length ? '同步所选' : '一键全部同步' }}
+          </el-button>
+          <el-button size="small" @click="loadSyncStatus">刷新状态</el-button>
+        </div>
+        <div v-if="syncSummary" class="sec-result">{{ syncSummary }}</div>
+      </div>
+
+      <div class="sec-item" style="margin-top: 14px">
+        <div class="panel-title" style="padding: 0; margin-bottom: 8px">同步时间与规模</div>
+        <el-table :data="syncStatus?.tasks || []" size="small" class="dark-table" style="width: 100%" v-loading="syncStatusLoading">
+          <el-table-column label="同步任务" min-width="200">
+            <template #default="{ row }">
+              <div>{{ row.label }}</div>
+              <div class="muted">{{ row.category === 'maintenance' ? '维护任务' : '数据同步' }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="调度频率" min-width="140">
+            <template #default="{ row }">
+              <div>{{ row.cronText }}</div>
+              <div class="muted">{{ row.cron }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="最后同步时间" width="160">
+            <template #default="{ row }">{{ row.lastRun ? fmtDateTime(row.lastRun.at) : '—' }}</template>
+          </el-table-column>
+          <el-table-column label="最后同步规模" min-width="220">
+            <template #default="{ row }">
+              <span v-if="row.lastRun">{{ row.lastRun.scaleText || '—' }}</span>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="耗时" width="90" align="center">
+            <template #default="{ row }">{{ row.lastRun ? `${(row.lastRun.durationMs / 1000).toFixed(1)}s` : '—' }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="80" align="center">
+            <template #default="{ row }">
+              <el-tag v-if="row.lastRun" :type="statusTag(row.lastRun.status)" size="small" effect="plain" :title="row.lastRun.message">
+                {{ statusLabel(row.lastRun.status) }}
+              </el-tag>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="来源" width="80" align="center">
+            <template #default="{ row }">{{ row.lastRun ? sourceLabel(row.lastRun.source) : '—' }}</template>
+          </el-table-column>
+        </el-table>
+        <div class="hint" style="margin-top: 6px">
+          运行记录保存在内存中，重启后清空；完整历史可在下方「同步日志」查看。鼠标悬停状态标签可查看错误摘要。
+        </div>
+      </div>
+    </div>
+
+    <el-row :gutter="16" style="margin-top: 16px">
       <el-col :span="12">
         <div class="panel">
           <div class="panel-title">Token 安全加密</div>
@@ -171,7 +238,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { systemApi, esiApi, esiWriteApi } from '../api';
+import { systemApi, esiApi, esiWriteApi, syncApi } from '../api';
 import { fmtDateTime } from '../utils/format';
 
 const backing = ref(false);
@@ -187,6 +254,21 @@ const clearing = ref(false);
 const writeFeatures = ref<any[]>([]);
 const writeAudits = ref<any[]>([]);
 const featureLoading = ref(false);
+const syncParts = ref<string[]>([]);
+const syncRunning = ref(false);
+const syncSummary = ref('');
+const syncStatus = ref<any>(null);
+const syncStatusLoading = ref(false);
+
+function statusTag(status: string) {
+  return status === 'success' ? 'success' : status === 'partial' ? 'warning' : 'danger';
+}
+function statusLabel(status: string) {
+  return status === 'success' ? '成功' : status === 'partial' ? '部分' : '失败';
+}
+function sourceLabel(source: string) {
+  return source === 'schedule' ? '定时' : source === 'quick' ? '快速' : '手动';
+}
 
 onMounted(async () => {
   const [bk, lg] = await Promise.all([systemApi.backups(), esiApi.logs()]);
@@ -195,7 +277,40 @@ onMounted(async () => {
   demoSeeded.value = lg.some((l: any) => l.source === 'corporation');
   loadHealth();
   loadWriteData();
+  loadSyncStatus();
 });
+
+async function loadSyncStatus() {
+  syncStatusLoading.value = true;
+  try {
+    syncStatus.value = await syncApi.status();
+  } catch {
+    syncStatus.value = null;
+  } finally {
+    syncStatusLoading.value = false;
+  }
+}
+
+async function doQuickSync() {
+  syncRunning.value = true;
+  syncSummary.value = '';
+  try {
+    const res: any = await syncApi.quick(syncParts.value.length ? syncParts.value : undefined);
+    if (res.running) {
+      ElMessage.warning('已有同步任务在进行中，请稍后重试');
+      return;
+    }
+    ElMessage.success('快速同步已执行，详情见下方同步状态与日志');
+    await Promise.all([loadSyncStatus(), esiApi.logs().then((l: any) => (logs.value = l))]);
+    const done = (syncStatus.value?.tasks || []).filter((t: any) => res.parts.includes(t.key) && t.lastRun?.source === 'quick');
+    const lines = done.map((t: any) => `${t.label}：${t.lastRun.scaleText || statusLabel(t.lastRun.status)}`);
+    syncSummary.value = `${res.ok ? '同步完成' : '部分维度失败'}（${((res.durationMs || 0) / 1000).toFixed(1)}s）—— ${lines.join('；')}`;
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || '快速同步失败');
+  } finally {
+    syncRunning.value = false;
+  }
+}
 
 async function loadWriteData() {
   featureLoading.value = true;
@@ -361,6 +476,7 @@ async function clearDemo() {
 .sec-result {
   font-size: 12px;
   color: #67c23a;
+  margin-top: 8px;
 }
 .hint {
   font-size: 12px;
