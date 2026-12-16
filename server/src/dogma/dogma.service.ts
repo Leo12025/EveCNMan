@@ -77,6 +77,9 @@ export class DogmaService {
             modifiedAttributeId: Number(m.modified_attribute_id),
             modifyingAttributeId: m.modifying_attribute_id != null ? Number(m.modifying_attribute_id) : null,
             operator: Number(m.operator ?? 0),
+            // 国服 ESI 通常不返回这两个字段；有则保存，无则留空由名称匹配兜底
+            skillTypeId: m.skill_type_id != null ? Number(m.skill_type_id) : null,
+            groupId: m.group_id != null ? Number(m.group_id) : null,
           });
         });
       } catch { /* 跳过无效定义 */ }
@@ -162,7 +165,9 @@ export class DogmaService {
    * 完整 dogma 计算：舰船基础属性 + 装备 effect modifier 叠加。
    * 支持 operator：0=preAssign 1=add 2=subtract 3=multiply 4=divide
    *                5=prePercent 6=postPercent 7=preMult 8=postMult 9=preDiv 10=postDiv
-   * 技能等级通过 skillLevels 参与 LocationRequiredSkillModifier 的缩放；同类 mods 应用堆叠惩罚。
+   * 支持 ship/location/target、charID 技能链、itemID 自身属性链，以及按技能/分组过滤的
+   * LocationRequiredSkillModifier / LocationGroupModifier；structureID/otherID 仅在目标属性已存在时生效。
+   * 同类 mods 应用堆叠惩罚。
    */
   async calculate(shipTypeId: number, items: FittingItemInput[], skillLevels: Record<number, number> = {}) {
     const typeIds = [...new Set([shipTypeId, ...items.map((i) => Number(i.typeId))])];
@@ -193,61 +198,73 @@ export class DogmaService {
       typeEffectsByType.get(e.typeId)!.push(e);
     }
 
-    // 结果属性：以舰船属性为基底
-    const result = new Map<number, number>(attrsByType.get(shipTypeId) || new Map());
-    const defaultSkill = 5;
-    const valueOf = (typeId: number, attrId: number | null): number => {
-      if (attrId == null) return 0;
-      // LocationRequiredSkillModifier：modifying_attribute 通常是技能 ID，用技能等级
-      if (defMap.get(attrId)?.name?.includes('skill') || skillLevels[attrId] != null) {
-        return skillLevels[attrId] ?? defaultSkill;
+    // 装备的 requiredSkill1/2/3 指向技能 typeId；用于按 effect 名称匹配技能类加成
+    const requiredSkillAttrs = [182, 184, 186];
+    const skillTypeIds = new Set<number>();
+    for (const attrs of attrsByType.values()) {
+      for (const attrId of requiredSkillAttrs) {
+        const id = Number(attrs.get(attrId) || 0);
+        if (id > 0) skillTypeIds.add(id);
       }
-      return attrsByType.get(typeId)?.get(attrId) ?? 0;
+    }
+    const [typeRows, groupRows] = await Promise.all([
+      this.types.find({
+        where: { typeId: In([...new Set([...typeIds, ...skillTypeIds])]) },
+        select: ['typeId', 'name', 'groupId'],
+      }),
+      this.groups.find({ select: ['groupId', 'name'] }),
+    ]);
+    const typeMap = new Map(typeRows.map((t) => [t.typeId, t]));
+    const groupMap = new Map(groupRows.map((g) => [g.groupId, g.name]));
+
+    type Ctx = {
+      typeId: number; qty: number; attrs: Map<number, number>;
+      groupId: number | null; name: string; requiredSkillIds: number[];
+    };
+    const makeCtx = (typeId: number, qty: number): Ctx => {
+      const attrs = new Map(attrsByType.get(typeId) || []);
+      const type = typeMap.get(typeId);
+      return {
+        typeId, qty, attrs,
+        groupId: type?.groupId ?? null,
+        name: type?.name || '',
+        requiredSkillIds: requiredSkillAttrs
+          .map((id) => Number(attrs.get(id) || 0))
+          .filter((id) => id > 0),
+      };
+    };
+    const shipCtx = makeCtx(shipTypeId, 1);
+    const itemCtxs = items
+      .map((i) => makeCtx(Number(i.typeId), Math.max(1, Number(i.quantity) || 1)))
+      .filter((c) => c.typeId && c.typeId !== shipTypeId);
+
+    const normalize = (name?: string | null) => String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const clampSkill = (level: number) => Math.max(0, Math.min(5, Number(level) || 0));
+    const valueOf = (ctx: Ctx, attrId: number | null): number => {
+      if (attrId == null) return 0;
+      const id = Number(attrId);
+      // 调用方若显式给出技能等级，则该 ID 视为技能；否则取来源对象属性值
+      if (skillLevels[id] != null) return clampSkill(skillLevels[id]);
+      return ctx.attrs.get(id) ?? 0;
+    };
+    const skillLevelFor = (mod: any, ctx: Ctx): number => {
+      for (const id of [mod.skillTypeId, ...ctx.requiredSkillIds]) {
+        if (id != null && skillLevels[id] != null) return clampSkill(skillLevels[id]);
+      }
+      const anyGiven = Object.values(skillLevels).find((v) => typeof v === 'number');
+      return anyGiven != null ? clampSkill(anyGiven) : 5;
     };
 
-    // 收集每个目标属性的修正项，按 operator 分组
+    // 结果属性：以舰船属性为基底
+    const result = new Map<number, number>(attrsByType.get(shipTypeId) || new Map());
     type Mod = { value: number; op: number; func: string };
     const modsByAttr = new Map<number, Mod[]>();
     const pushMod = (attrId: number, m: Mod) => {
       if (!modsByAttr.has(attrId)) modsByAttr.set(attrId, []);
       modsByAttr.get(attrId)!.push(m);
     };
-
-    for (const item of items) {
-      const tid = Number(item.typeId);
-      if (!tid || tid === shipTypeId) continue;
-      const qty = Math.max(1, Number(item.quantity) || 1);
-      // 装备自身属性上的被动 effect：直接把 modifying 属性加到目标
-      const itemEffects = typeEffectsByType.get(tid) || [];
-      for (const te of itemEffects) {
-        const emods = modsByEffect.get(te.effectId) || [];
-        for (const m of emods) {
-          // 仅应用 ship/location 域，跳过 target/module 域的复杂交互（简化但覆盖主流配装）
-          if (!['shipID', 'locationID', 'targetID'].includes(m.domain)) continue;
-          const srcValue = valueOf(tid, m.modifyingAttributeId);
-          if (srcValue === 0) continue;
-          for (let n = 0; n < qty; n++) {
-            pushMod(m.modifiedAttributeId, { value: srcValue, op: m.operator, func: m.func });
-          }
-        }
-      }
-      // 装备资源占用（国服 ESI：cpu=50 / power=30）按数量直接累加到舰船负载。
-      // 这是 EVE fitting 的标准算法；effect modifier 处理的是比例/加成类修正，二者互补。
-      const itemAttrs = attrsByType.get(tid);
-      if (itemAttrs) {
-        const cpu = itemAttrs.get(50) || 0;
-        const power = itemAttrs.get(30) || 0;
-        if (cpu || power) {
-          pushMod(50, { value: cpu * qty, op: 1, func: 'FittingResource' });
-          pushMod(30, { value: power * qty, op: 1, func: 'FittingResource' });
-        }
-      }
-    }
-
-    // 应用修正：每类属性按 operator 顺序聚合，含堆叠惩罚
-    for (const [attrId, modList] of modsByAttr) {
-      const base = result.get(attrId) ?? 0;
-      // 堆叠惩罚：同类 postPercent 按 0.5^((i-1)/2) 递减
+    // 按 operator 聚合，含 post/pre percent 堆叠惩罚；同时供 itemID 属性链复用
+    const applyMods = (base: number, modList: Mod[]): number => {
       let add = 0, preMul = 1, postMul = 1, prePercent = 1, postPercent = 1, assign = base;
       const percentIdx: Record<string, number> = {};
       for (const m of modList) {
@@ -259,14 +276,12 @@ export class DogmaService {
           case 4: preMul /= (m.value || 1); break;
           case 5: {
             const k = (percentIdx.pre = (percentIdx.pre || 0) + 1);
-            const penalty = k <= 1 ? 1 : Math.pow(0.5, (k - 1) / 2);
-            prePercent *= 1 + (m.value / 100) * penalty;
+            prePercent *= 1 + (m.value / 100) * (k <= 1 ? 1 : Math.pow(0.5, (k - 1) / 2));
             break;
           }
           case 6: {
             const k = (percentIdx.post = (percentIdx.post || 0) + 1);
-            const penalty = k <= 1 ? 1 : Math.pow(0.5, (k - 1) / 2);
-            postPercent *= 1 + (m.value / 100) * penalty;
+            postPercent *= 1 + (m.value / 100) * (k <= 1 ? 1 : Math.pow(0.5, (k - 1) / 2));
             break;
           }
           case 7: preMul *= m.value; break;
@@ -275,7 +290,95 @@ export class DogmaService {
           case 10: postMul /= (m.value || 1); break;
         }
       }
-      result.set(attrId, ((assign * preMul + add) * prePercent) * postPercent * postMul);
+      return ((assign * preMul + add) * prePercent) * postPercent * postMul;
+    };
+
+    // 1) itemID 域：先修正装备自身属性，后续 effect 再读取修正后的值（技能/改装件链）
+    for (const ctx of itemCtxs) {
+      const local = new Map<number, Mod[]>();
+      for (const te of typeEffectsByType.get(ctx.typeId) || []) {
+        for (const m of modsByEffect.get(te.effectId) || []) {
+          if (m.domain !== 'itemID') continue;
+          const v = valueOf(ctx, m.modifyingAttributeId);
+          if (!v) continue;
+          const list = local.get(m.modifiedAttributeId) || [];
+          list.push({ value: v, op: m.operator, func: m.func });
+          local.set(m.modifiedAttributeId, list);
+        }
+      }
+      for (const [attrId, list] of local) {
+        ctx.attrs.set(attrId, applyMods(ctx.attrs.get(attrId) ?? 0, list));
+      }
+    }
+
+    const matchesGroup = (ctx: Ctx, mod: any, effect: any): boolean => {
+      if (mod.groupId != null) return ctx.groupId === mod.groupId;
+      const groupName = ctx.groupId != null ? groupMap.get(ctx.groupId) : null;
+      const groupNorm = normalize(groupName);
+      return !!groupNorm && normalize(effect?.name).includes(groupNorm);
+    };
+    const matchesSkill = (ctx: Ctx, mod: any, effect: any): boolean => {
+      if (mod.skillTypeId != null) return ctx.requiredSkillIds.includes(Number(mod.skillTypeId));
+      const effectNorm = normalize(effect?.name);
+      return ctx.requiredSkillIds.some((id) => {
+        const nameNorm = normalize(typeMap.get(id)?.name);
+        return !!nameNorm && effectNorm.includes(nameNorm);
+      });
+    };
+    const domainAllowed = (mod: any): boolean => {
+      switch (mod.domain) {
+        case 'shipID':
+        case 'locationID':
+        case 'targetID':
+          return true;
+        case 'charID':
+          // 大量 charID 修饰属于制造/声望等非配装逻辑，只放行技能加成链
+          return mod.func === 'OwnerRequiredSkillModifier' || mod.func === 'LocationRequiredSkillModifier';
+        case 'structureID':
+        case 'otherID':
+          // 仅当目标属性确实是当前舰船属性时才生效，避免引入无关域的噪声
+          return result.has(mod.modifiedAttributeId);
+        default:
+          return false;
+      }
+    };
+
+    // 2) 舰船与装备的 effect。舰船 effect 同样参与：船体/ subsystems 的技能加成都挂在这里
+    for (const src of [shipCtx, ...itemCtxs]) {
+      for (const te of typeEffectsByType.get(src.typeId) || []) {
+        const effect = effectMap.get(te.effectId);
+        for (const m of modsByEffect.get(te.effectId) || []) {
+          if (m.domain === 'itemID' || !domainAllowed(m) || m.modifyingAttributeId == null) continue;
+          let value = valueOf(src, m.modifyingAttributeId);
+          if (m.func === 'OwnerRequiredSkillModifier') value *= skillLevelFor(m, src);
+          if (!value || Number.isNaN(value)) continue;
+          const targets = m.func === 'LocationGroupModifier'
+            ? itemCtxs.filter((c) => matchesGroup(c, m, effect))
+            : m.func === 'LocationRequiredSkillModifier'
+              ? itemCtxs.filter((c) => matchesSkill(c, m, effect))
+              : [src];
+          for (const target of targets) {
+            const times = target === shipCtx ? 1 : Math.max(1, target.qty);
+            for (let n = 0; n < times; n++) {
+              pushMod(m.modifiedAttributeId, { value, op: m.operator, func: m.func });
+            }
+          }
+        }
+      }
+    }
+
+    // 装备 CPU / 能量栅格占用（国服 ESI：cpu=50 / power=30）
+    for (const ctx of itemCtxs) {
+      const base = attrsByType.get(ctx.typeId);
+      if (!base) continue;
+      const cpu = base.get(50) || 0;
+      const power = base.get(30) || 0;
+      if (cpu) pushMod(50, { value: cpu * ctx.qty, op: 1, func: 'FittingResource' });
+      if (power) pushMod(30, { value: power * ctx.qty, op: 1, func: 'FittingResource' });
+    }
+
+    for (const [attrId, modList] of modsByAttr) {
+      result.set(attrId, applyMods(result.get(attrId) ?? 0, modList));
     }
 
     // 关键属性汇总

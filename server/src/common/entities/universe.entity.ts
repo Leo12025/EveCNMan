@@ -233,6 +233,14 @@ export class UniverseEffectModifier {
 
   @Column({ type: 'integer' })
   operator: number;
+
+  /** SDE 中的 skillTypeID；国服 ESI 常省略，保留字段供精确匹配 */
+  @Column({ type: 'integer', nullable: true })
+  skillTypeId: number | null;
+
+  /** SDE 中的 groupID；国服 ESI 常省略，保留字段供精确分组过滤 */
+  @Column({ type: 'integer', nullable: true })
+  groupId: number | null;
 }
 
 /** 某 type 关联的默认/可用 effect */
