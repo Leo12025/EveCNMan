@@ -1345,63 +1345,81 @@ export class EsiSyncService {
   }
 
   /**
-   * 同步前一次性校验军团代理 token：过期先刷新一次，再用真正会用的授权接口探测。
-   * 国服成员接口对失效 token 仍可能返回数据，钱包接口能暴露 SSO 失效；
-   * 一次探测失败就回退公开同步，避免每个授权域各自重试同一失效 token。
+   * 同步前一次性校验军团代理 token：成员接口用于拿真实成员数，钱包接口只作为其他军团域的权限探测。
+   * 钱包/建筑等域 403 时只跳过对应数据，不再逐域重试，也不再用公开成员的 0 覆盖真实成员数。
    */
   private async prepareDirectorToken(
     org: Organization,
     director: EveAccount,
     scopes: string[],
-  ): Promise<{ memberIds: number[] | null; wallets: any[] | null }> {
+  ): Promise<{ memberIds: number[] | null; wallets: any[] | null; unavailableMessage: string | null }> {
+    let unavailableMessage: string | null = null;
     const expiresAt = director.tokenExpiresAt ? new Date(director.tokenExpiresAt).getTime() : 0;
     if (!expiresAt || expiresAt - Date.now() < 60_000) {
       if (!director.refreshToken) {
-        throw new Error(`${director.characterName} 的 SSO 授权已过期，请重新完成授权`);
-      }
-      try {
-        const pair = await this.esi.refreshAccessToken(director.refreshToken);
-        director.accessToken = pair.accessToken;
-        director.tokenExpiresAt = new Date(Date.now() + pair.expiresIn * 1000);
-        if (pair.refreshToken) director.refreshToken = pair.refreshToken;
-        if (pair.scopes) {
-          director.scopes = pair.scopes;
-          const refreshed = pair.scopes.split(/\s+/).filter(Boolean);
-          scopes.splice(0, scopes.length, ...refreshed);
+        unavailableMessage = `${director.characterName} 的 SSO 授权已过期，请重新完成授权`;
+      } else {
+        try {
+          const pair = await this.esi.refreshAccessToken(director.refreshToken);
+          director.accessToken = pair.accessToken;
+          director.tokenExpiresAt = new Date(Date.now() + pair.expiresIn * 1000);
+          if (pair.refreshToken) director.refreshToken = pair.refreshToken;
+          if (pair.scopes) {
+            director.scopes = pair.scopes;
+            const refreshed = pair.scopes.split(/\s+/).filter(Boolean);
+            scopes.splice(0, scopes.length, ...refreshed);
+          }
+          await this.accounts.save(director);
+        } catch (e: any) {
+          unavailableMessage = `${director.characterName} 的 SSO 授权已失效，请重新完成授权：${e?.message || e}`;
         }
-        await this.accounts.save(director);
+      }
+    }
+
+    let memberIds: number[] | null = null;
+    if (scopes.includes(ESI_SCOPES.CORP_MEMBERS)) {
+      try {
+        memberIds = await this.withToken(director, (t) => this.esi.getCorporationMembers(org.id, t));
       } catch (e: any) {
-        throw new Error(`${director.characterName} 的 SSO 授权已失效，请重新完成授权：${e?.message || e}`);
+        const detail = String(e?.message || e).replace(/^SSO 授权已失效，请重新完成授权：/, '');
+        if (e?.response?.status === 403 || detail.includes('403')) {
+          throw new Error(`${director.characterName} 没有军团成员 SSO 权限或游戏内角色`);
+        }
+        throw new Error(`${director.characterName} 的 SSO 授权已失效，请重新完成授权：${detail}`);
       }
     }
-    try {
-      const wallets = scopes.includes(ESI_SCOPES.CORP_WALLETS)
-        ? await this.withToken(director, (t) => this.esi.getCorporationWallets(org.id, t))
-        : null;
-      const memberIds = scopes.includes(ESI_SCOPES.CORP_MEMBERS)
-        ? await this.withToken(director, (t) => this.esi.getCorporationMembers(org.id, t))
-        : null;
-      return { memberIds, wallets };
-    } catch (e: any) {
-      if (e?.response?.status === 403) {
-        throw new Error(`${director.characterName} 没有军团数据 SSO 权限或游戏内管理角色`);
+
+    let wallets: any[] | null = null;
+    if (scopes.includes(ESI_SCOPES.CORP_WALLETS) && !unavailableMessage) {
+      try {
+        wallets = await this.withToken(director, (t) => this.esi.getCorporationWallets(org.id, t));
+      } catch (e: any) {
+        const detail = String(e?.message || e).replace(/^SSO 授权已失效，请重新完成授权：/, '');
+        unavailableMessage = e?.response?.status === 403 || detail.includes('403')
+          ? `${director.characterName} 没有军团数据 SSO 权限或游戏内管理角色，已跳过钱包/建筑等授权数据`
+          : `${director.characterName} 的军团授权不可用，已跳过钱包/建筑等授权数据：${detail}`;
       }
-      const detail = String(e?.message || e).replace(/^SSO 授权已失效，请重新完成授权：/, '');
-      throw new Error(`${director.characterName} 的 SSO 授权已失效，请重新完成授权：${detail}`);
     }
+    return { memberIds, wallets, unavailableMessage };
   }
 
   private async syncOrgFromEsi(org: Organization, director: EveAccount, counts: Record<string, number>, warnings: string[]): Promise<boolean> {
     const scopes = (director.scopes || '').split(/\s+/).filter(Boolean);
     const id = org.id;
 
-    // 授权预检失败时立即回退公开同步，不再逐域重试同一个失效 token
+    // 成员接口失败才回退公开同步；其他军团域失败只跳过，不覆盖已拿到的成员数
     let memberIds: number[] | null = null;
     let wallets: any[] | null = null;
+    let unavailableMessage: string | null = null;
     try {
       const probed = await this.prepareDirectorToken(org, director, scopes);
       memberIds = probed.memberIds;
       wallets = probed.wallets;
+      unavailableMessage = probed.unavailableMessage;
+      if (unavailableMessage) {
+        this.logger.warn(`军团 ${id} 授权域不可用: ${unavailableMessage}`);
+        warnings.push(unavailableMessage);
+      }
     } catch (e: any) {
       const message = e?.message || '军团授权不可用';
       this.logger.warn(`军团 ${id} 授权预检失败: ${message}`);
@@ -1424,7 +1442,7 @@ export class EsiSyncService {
     }
 
     // 成员追踪（最近登录 / 所在星系 / 舰船）
-    if (scopes.includes(ESI_SCOPES.CORP_TRACKING)) {
+    if (!unavailableMessage && scopes.includes(ESI_SCOPES.CORP_TRACKING)) {
       try {
         const tracking = await this.withToken(director, (t) => this.esi.getCorporationMemberTracking(id, t));
         const systemIds = (tracking || []).map((t: any) => t.location_id).filter(Boolean);
@@ -1444,7 +1462,7 @@ export class EsiSyncService {
     }
 
     // 钱包 + 钱包日志（军税来源）
-    if (scopes.includes(ESI_SCOPES.CORP_WALLETS)) {
+    if (!unavailableMessage && scopes.includes(ESI_SCOPES.CORP_WALLETS)) {
       try {
         const rows = wallets ?? await this.withToken(director, (t) => this.esi.getCorporationWallets(id, t));
         for (const w of rows || []) {
@@ -1472,7 +1490,7 @@ export class EsiSyncService {
     }
 
     // 资产
-    if (scopes.includes(ESI_SCOPES.CORP_ASSETS)) {
+    if (!unavailableMessage && scopes.includes(ESI_SCOPES.CORP_ASSETS)) {
       try {
         const list = await this.withToken(director, (t) => this.esi.getCorporationAssets(id, t));
         counts.assets = await this.saveAssets('corporation', id, list, director.accessToken);
@@ -1483,7 +1501,7 @@ export class EsiSyncService {
     }
 
     // 蓝图
-    if (scopes.includes(ESI_SCOPES.CORP_BLUEPRINTS)) {
+    if (!unavailableMessage && scopes.includes(ESI_SCOPES.CORP_BLUEPRINTS)) {
       try {
         const bps = await this.withToken(director, (t) => this.esi.getCorporationBlueprints(id, t));
         counts.blueprints = await this.saveAssets('corporation', id, (bps || []).map((b: any) => ({ item_id: b.item_id, type_id: b.type_id, quantity: b.quantity, location_id: b.location_id, is_blueprint_copy: b.is_blueprint_copy })), director.accessToken);
@@ -1494,7 +1512,7 @@ export class EsiSyncService {
 
     // 建筑（独立落库，便于列表/筛选），其余 corpExtra 存快照
     const corpExtra: Record<string, any> = {};
-    if (scopes.includes(ESI_SCOPES.CORP_STRUCTURES)) {
+    if (!unavailableMessage && scopes.includes(ESI_SCOPES.CORP_STRUCTURES)) {
       try {
         const raw = await this.withToken(director, (t) => this.esi.getCorporationStructures(id, t), { refreshOnNotFound: true });
         counts.structures = await this.structures.saveStructures(id, raw || []);
@@ -1508,35 +1526,37 @@ export class EsiSyncService {
         this.logger.warn(`军团 ${id} ${message}`);
         warnings.push(message);
       }
-    } else {
+    } else if (!unavailableMessage) {
       const message = `建筑未同步：角色缺少 ${ESI_SCOPES.CORP_STRUCTURES} 授权（游戏内建筑管理权不等于 SSO scope）`;
       this.logger.warn(`军团 ${id} ${message}`);
       warnings.push(message);
     }
-    if (scopes.includes(ESI_SCOPES.CORP_DIVISIONS)) {
+    if (!unavailableMessage && scopes.includes(ESI_SCOPES.CORP_DIVISIONS)) {
       try {
         corpExtra.divisions = await this.withToken(director, (t) => this.esi.getCorporationDivisions(id, t));
       } catch (e) {
         this.logger.warn(`军团 ${id} 分部失败: ${e.message}`);
       }
     }
-    if (scopes.includes(ESI_SCOPES.CORP_INDUSTRY)) {
+    if (!unavailableMessage && scopes.includes(ESI_SCOPES.CORP_INDUSTRY)) {
       try {
         corpExtra.industryJobs = await this.withToken(director, (t) => this.esi.getCorporationIndustryJobs(id, t));
       } catch (e) {
         this.logger.warn(`军团 ${id} 工业失败: ${e.message}`);
       }
     }
-    if (Object.keys(corpExtra).length) {
+    if (!unavailableMessage && Object.keys(corpExtra).length) {
       await this.snapshot('corporation', id, corpExtra);
     }
 
     // 扩展领域：军团合同/订单/月球开采/采矿观察/钱包交易明细
-    try {
-      const extra = await this.syncOrgExtras(id, String(org.type), director.accessToken, scopes);
-      Object.assign(counts, extra);
-    } catch (e: any) {
-      this.logger.warn(`军团 ${id} 扩展领域同步失败: ${e?.message}`);
+    if (!unavailableMessage) {
+      try {
+        const extra = await this.syncOrgExtras(id, String(org.type), director.accessToken, scopes);
+        Object.assign(counts, extra);
+      } catch (e: any) {
+        this.logger.warn(`军团 ${id} 扩展领域同步失败: ${e?.message}`);
+      }
     }
     return true;
   }

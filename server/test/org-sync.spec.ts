@@ -31,6 +31,7 @@ function createService() {
     getCorporationWallets: jest.fn(),
     getCorporationWalletJournal: jest.fn().mockResolvedValue([]),
     getCorporationMembers: jest.fn(),
+    getCorporationMemberTracking: jest.fn().mockResolvedValue([]),
     getCorporationStructures: jest.fn(),
     resolveNames: jest.fn().mockResolvedValue({}),
     getCorporation: jest.fn(),
@@ -58,14 +59,14 @@ function createService() {
   return { service, esi, accounts, orgs, memberships, logs };
 }
 
-describe('组织架构同步：token 预检与公开同步回退', () => {
+describe('组织架构同步：token 预检、成员数与公开同步回退', () => {
   const scopes = [
     ESI_SCOPES.CORP_MEMBERS,
     ESI_SCOPES.CORP_WALLETS,
     ESI_SCOPES.CORP_STRUCTURES,
   ].join(' ');
 
-  it('军团 token 即将过期时只刷新一次，并用新 token 探测钱包与成员接口', async () => {
+  it('军团 token 即将过期时只刷新一次，并用新 token 探测成员和钱包接口', async () => {
     const { service, esi, accounts } = createService();
     const director: any = {
       characterId: 93510906,
@@ -83,8 +84,8 @@ describe('组织架构同步：token 预检与公开同步回退', () => {
       expiresIn: 3600,
       scopes,
     });
-    esi.getCorporationWallets.mockResolvedValue(wallets);
     esi.getCorporationMembers.mockResolvedValue([111, 222]);
+    esi.getCorporationWallets.mockResolvedValue(wallets);
 
     const probed = await (service as any).prepareDirectorToken(
       { id: 98106504 },
@@ -92,11 +93,11 @@ describe('组织架构同步：token 预检与公开同步回退', () => {
       scopes.split(/\s+/),
     );
 
-    expect(probed).toEqual({ memberIds: [111, 222], wallets });
+    expect(probed).toEqual({ memberIds: [111, 222], wallets, unavailableMessage: null });
     expect(esi.refreshAccessToken).toHaveBeenCalledTimes(1);
     expect(esi.refreshAccessToken).toHaveBeenCalledWith('refresh-old');
-    expect(esi.getCorporationWallets).toHaveBeenCalledWith(98106504, 'fresh-token');
     expect(esi.getCorporationMembers).toHaveBeenCalledWith(98106504, 'fresh-token');
+    expect(esi.getCorporationWallets).toHaveBeenCalledWith(98106504, 'fresh-token');
     expect(accounts.save).toHaveBeenCalledTimes(1);
     expect(director.accessToken).toBe('fresh-token');
     expect(director.refreshToken).toBe('refresh-new');
@@ -119,20 +120,20 @@ describe('组织架构同步：token 预检与公开同步回退', () => {
       [ESI_SCOPES.CORP_STRUCTURES],
     );
 
-    expect(probed).toEqual({ memberIds: null, wallets: null });
+    expect(probed).toEqual({ memberIds: null, wallets: null, unavailableMessage: null });
     expect(esi.refreshAccessToken).not.toHaveBeenCalled();
-    expect(esi.getCorporationWallets).not.toHaveBeenCalled();
     expect(esi.getCorporationMembers).not.toHaveBeenCalled();
+    expect(esi.getCorporationWallets).not.toHaveBeenCalled();
     expect(accounts.save).not.toHaveBeenCalled();
   });
 
-  it('l微风吹过l 的授权失效时立即回退公开同步，不逐域重试失效 token', async () => {
+  it('钱包权限失败但成员接口可用时保留真实成员数，不再逐域重试', async () => {
     const { service, esi, accounts, orgs, memberships, logs } = createService();
     const org: any = {
       id: 98106504,
       name: '第三位面',
       type: 'corporation',
-      esiMemberCount: 321,
+      esiMemberCount: 0,
     };
     orgs.findOne.mockResolvedValue(org);
     memberships.find.mockResolvedValue([
@@ -142,13 +143,51 @@ describe('组织架构同步：token 预检与公开同步回退', () => {
       characterId: 93510906,
       characterName: 'l微风吹过l',
       corporationId: 98106504,
-      accessToken: 'unusable-token',
-      refreshToken: 'bad-refresh',
+      accessToken: 'usable-token',
+      refreshToken: 'refresh-old',
       tokenExpiresAt: new Date(Date.now() + 600_000),
       scopes,
     };
     accounts.findOne.mockResolvedValue(director);
+    esi.getCorporationMembers.mockResolvedValue([111, 222, 333]);
     esi.getCorporationWallets.mockRejectedValue({ response: { status: 403 } });
+    esi.refreshAccessToken.mockResolvedValue({ accessToken: 'fresh-token', expiresIn: 3600 });
+    jest.spyOn(service as any, 'upsertMembership').mockResolvedValue(undefined);
+
+    const result = await service.syncOrg(98106504);
+
+    expect(result.ok).toBe(true);
+    expect(result.counts.members).toBe(3);
+    expect(result.warnings?.[0]).toContain('没有军团数据 SSO 权限');
+    expect(esi.getCorporationMembers).toHaveBeenCalledWith(98106504, 'usable-token');
+    expect(esi.getCorporationWallets).toHaveBeenCalledTimes(2);
+    expect(esi.getCorporationWalletJournal).not.toHaveBeenCalled();
+    expect(esi.getCorporationStructures).not.toHaveBeenCalled();
+    expect(esi.getCorporation).not.toHaveBeenCalled();
+    expect(logs.save).toHaveBeenCalledWith(expect.objectContaining({ status: 'partial' }));
+  });
+
+  it('成员接口也失败时才回退公开同步成员数', async () => {
+    const { service, esi, accounts, orgs, memberships, logs } = createService();
+    orgs.findOne.mockResolvedValue({
+      id: 98106504,
+      name: '第三位面',
+      type: 'corporation',
+      esiMemberCount: 0,
+    });
+    memberships.find.mockResolvedValue([
+      { characterId: 93510906, orgId: 98106504, isActive: true },
+    ]);
+    accounts.findOne.mockResolvedValue({
+      characterId: 93510906,
+      characterName: 'l微风吹过l',
+      corporationId: 98106504,
+      accessToken: 'unusable-token',
+      refreshToken: 'bad-refresh',
+      tokenExpiresAt: new Date(Date.now() + 600_000),
+      scopes,
+    });
+    esi.getCorporationMembers.mockRejectedValue({ response: { status: 403 } });
     esi.refreshAccessToken.mockRejectedValue(new Error('Invalid refresh token. Unable to migrate grant.'));
     esi.getCorporation.mockResolvedValue({ member_count: 321 });
 
@@ -158,11 +197,7 @@ describe('组织架构同步：token 预检与公开同步回退', () => {
     expect(result.counts.members).toBe(321);
     expect(result.warnings?.[0]).toContain('l微风吹过l');
     expect(result.warnings?.[0]).toContain('SSO 授权已失效');
-    expect(accounts.findOne).toHaveBeenCalledWith({ where: { characterId: 93510906 } });
-    expect(esi.getCorporationWallets).toHaveBeenCalledTimes(1);
-    expect(esi.refreshAccessToken).toHaveBeenCalledWith('bad-refresh');
-    expect(esi.getCorporationMembers).not.toHaveBeenCalled();
-    expect(esi.getCorporationWalletJournal).not.toHaveBeenCalled();
+    expect(esi.getCorporationWallets).not.toHaveBeenCalled();
     expect(esi.getCorporationStructures).not.toHaveBeenCalled();
     expect(esi.getCorporation).toHaveBeenCalledWith(98106504);
     expect(logs.save).toHaveBeenCalledWith(expect.objectContaining({ status: 'partial' }));
