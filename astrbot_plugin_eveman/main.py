@@ -37,6 +37,7 @@ from .render import (
     render_taxes,
     render_universe,
 )
+from .reports import REPORT_KINDS, REPORT_LABELS, build_report, resolve_org
 from .scheduler import ALL_KINDS, EveScheduler
 from .store import JsonStore
 
@@ -48,6 +49,7 @@ KIND_LABELS = {
     "esi": "ESI 状态",
     "skills": "技能队列",
     "killboard": "击杀更新",
+    **REPORT_LABELS,
 }
 
 
@@ -436,6 +438,20 @@ class EveManPlugin(Star):
             visitors = await api.get("visitor-alerts", params={"limit": limit})
             return render_notifications(alerts, visitors, limit)
 
+        if kind == "report":
+            rtype = str(params.get("type") or "").lower()
+            if rtype not in REPORT_KINDS:
+                return "未知报告类型，可选：" + "、".join(sorted(REPORT_KINDS))
+            org = await resolve_org(api, int(self._cfg("default_org_id", 0) or 0))
+            text, _ = await build_report(
+                rtype,
+                api,
+                org,
+                limit,
+                fuel_warning_hours=float(self._cfg("fuel_warning_hours", 72) or 72),
+            )
+            return text or f"{REPORT_LABELS[rtype]}：暂无新内容"
+
         return f"未知查询类型：{kind}"
 
     # ------------------------------------------------------------------ 指令入口
@@ -452,6 +468,11 @@ class EveManPlugin(Star):
         handlers: dict[str, Any] = {
             "help": self.cmd_help,
             "帮助": self.cmd_help,
+            "报告": self.cmd_report,
+            "kb": self.cmd_kb,
+            "km": self.cmd_km,
+            "燃料报告": self.cmd_fuel_report,
+            "受伤报告": self.cmd_damage_report,
             "角色": self.cmd_character,
             "技能": self.cmd_skills,
             "资产": self.cmd_assets,
@@ -517,6 +538,48 @@ class EveManPlugin(Star):
 
     async def cmd_help(self, event: AstrMessageEvent, args: list[str]) -> str:
         return HELP_TEXT
+
+    async def cmd_report(self, event: AstrMessageEvent, args: list[str]) -> str:
+        aliases = {
+            "kb": "kb", "击杀战报": "kb",
+            "km": "km", "击杀播报": "km",
+            "燃料": "fuel", "燃料报告": "fuel",
+            "受伤": "damage", "受伤报告": "damage", "损伤": "damage",
+            "钱包": "wallet", "钱包报告": "wallet",
+            "工业": "industry", "采矿": "industry", "工业报告": "industry",
+            "市场报告": "market", "挂单": "market",
+            "舰队日程": "fleet", "舰队报告": "fleet",
+            "军税报告": "tax",
+        }
+        requested = [aliases.get(item.lower(), item.lower()) for item in args]
+        requested = [item for item in requested if item in REPORT_KINDS]
+        if not requested:
+            return "用法：/eve 报告 <类型...>\n类型：" + "、".join(sorted(REPORT_KINDS))
+        api = await self._api_for(event)
+        org = await resolve_org(api, int(self._cfg("default_org_id", 0) or 0))
+        blocks = []
+        for rtype in requested:
+            text, _ = await build_report(
+                rtype,
+                api,
+                org,
+                int(self._cfg("max_items", 8) or 8),
+                fuel_warning_hours=float(self._cfg("fuel_warning_hours", 72) or 72),
+            )
+            blocks.append(text or f"{REPORT_LABELS[rtype]}：暂无新内容")
+        return "\n\n".join(blocks)
+
+    async def cmd_kb(self, event: AstrMessageEvent, args: list[str]) -> str:
+        return await self.cmd_report(event, ["kb"])
+
+    async def cmd_km(self, event: AstrMessageEvent, args: list[str]) -> str:
+        return await self.cmd_report(event, ["km"])
+
+    async def cmd_fuel_report(self, event: AstrMessageEvent, args: list[str]) -> str:
+        return await self.cmd_report(event, ["fuel"])
+
+    async def cmd_damage_report(self, event: AstrMessageEvent, args: list[str]) -> str:
+        return await self.cmd_report(event, ["damage"])
 
     async def cmd_character(self, event: AstrMessageEvent, args: list[str]) -> str:
         return await self._query_text("character", {"query": " ".join(args)}, await self._api_for(event))
@@ -1270,3 +1333,15 @@ class EveManPlugin(Star):
         else:
             text = await self._query_text("alerts", {}, self.api)
         yield event.plain_result(text)
+
+    @filter.llm_tool(name="eveman_report")
+    async def tool_report(self, event: AstrMessageEvent, kind: str) -> Any:
+        """生成 EVE 常见报告，包括 KB 战报、KM 播报、建筑燃料、建筑受伤、钱包、工业采矿、市场、舰队日程和军税报告。
+
+        Args:
+            kind(string): 报告类型：kb/km/fuel/damage/wallet/industry/market/fleet/tax。
+        """
+        if not bool(self._cfg("enable_llm_tools", True)):
+            yield event.plain_result("eveMan 自然语言工具未启用")
+            return
+        yield event.plain_result(await self.cmd_report(event, [kind]))

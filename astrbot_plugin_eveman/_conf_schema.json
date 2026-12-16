@@ -55,6 +55,12 @@
     "description": "单次回复最多展示条目数",
     "default": 8
   },
+  "fuel_warning_hours": {
+    "type": "int",
+    "description": "建筑燃料预警阈值（小时）",
+    "default": 72,
+    "hint": "燃料报告与日报只列出剩余时间不超过该值的建筑"
+  },
   "market_regions": {
     "type": "string",
     "description": "市场比价默认星域 ID（逗号分隔）",

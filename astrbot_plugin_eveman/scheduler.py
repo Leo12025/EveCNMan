@@ -13,10 +13,16 @@ from astrbot.api import logger
 from astrbot.api.event import MessageChain
 
 from .render import as_list, clip, pick, render_killboard, render_overview, render_taxes
+from .reports import (
+    REPORT_HAS_CURSOR,
+    REPORT_KINDS,
+    build_report,
+    resolve_org,
+)
 
 ALERT_KINDS = {"structure", "visitor", "esi", "skills", "killboard"}
 PERIODIC_KINDS = {"daily", "weekly"}
-ALL_KINDS = ALERT_KINDS | PERIODIC_KINDS
+ALL_KINDS = ALERT_KINDS | PERIODIC_KINDS | REPORT_KINDS
 try:
     CN_TZ = ZoneInfo("Asia/Shanghai")
 except Exception:  # Windows 缺少 tzdata 时退化为固定 UTC+8
@@ -73,6 +79,8 @@ class EveScheduler:
             return
         state = await self.plugin.store.get("sched_state", {}) or {}
         dirty = False
+        org_id = int(self._cfg("default_org_id", 0) or 0)
+        limit = int(self._cfg("max_items", 8) or 8)
         for umo, cfg in list(subs.items()):
             kinds = set((cfg or {}).get("kinds") or []) if isinstance(cfg, dict) else set()
             for kind in sorted(kinds & ALL_KINDS):
@@ -80,6 +88,32 @@ class EveScheduler:
                 try:
                     if kind in PERIODIC_KINDS:
                         text = await self._periodic(kind, pending, umo)
+                    elif kind in REPORT_KINDS:
+                        if not org_id:
+                            org_id = await resolve_org(self.plugin.api)
+                        since = (
+                            state.get(f"{umo}:{kind}.last_id")
+                            if kind in REPORT_HAS_CURSOR
+                            else None
+                        )
+                        text, cursor = await build_report(
+                            kind,
+                            self.plugin.api,
+                            org_id,
+                            limit,
+                            since=since,
+                            fuel_warning_hours=float(
+                                self._cfg("fuel_warning_hours", 72) or 72
+                            ),
+                        )
+                        if text and cursor is not None:
+                            pending[f"{umo}:{kind}.last_id"] = cursor
+                        elif text:
+                            signature = self._signature([text])
+                            if state.get(f"{umo}:{kind}.sig") == signature:
+                                text = None
+                            else:
+                                pending[f"{umo}:{kind}.sig"] = signature
                     else:
                         text = await self._incremental(kind, pending, umo)
                 except Exception as exc:
@@ -207,11 +241,31 @@ class EveScheduler:
         kills = await api.get("killmails/stats")
         ranking = await api.get("taxes/ranking", params={"limit": 5})
         state[key] = True
-        return "\n\n".join(
-            [
-                title,
-                render_overview(overview),
-                render_killboard(kills, [], max_items=1),
-                render_taxes({}, ranking, [], max_items=5),
-            ]
-        )
+        sections = [
+            title,
+            render_overview(overview),
+            render_killboard(kills, [], max_items=1),
+            render_taxes({}, ranking, [], max_items=5),
+        ]
+        limit = int(self._cfg("max_items", 8) or 8)
+        org_id = int(self._cfg("default_org_id", 0) or 0)
+        if not org_id:
+            try:
+                org_id = await resolve_org(api)
+            except Exception:
+                org_id = 0
+        for report_kind in ("kb", "fuel", "damage"):
+            try:
+                text, _ = await build_report(
+                    report_kind,
+                    api,
+                    org_id,
+                    limit,
+                    fuel_warning_hours=float(self._cfg("fuel_warning_hours", 72) or 72),
+                )
+            except Exception as exc:
+                logger.warning(f"eveMan 日报附加 {report_kind} 失败：{exc}")
+                continue
+            if text:
+                sections.append(text)
+        return "\n\n".join(sections)

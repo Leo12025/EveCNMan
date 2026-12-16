@@ -548,9 +548,12 @@ HELP_TEXT = """eveMan 军团助手指令（/eve 开头）
   角色 <名称|ID> · 技能 <名称|ID> · 资产 <名称|ID>
   击杀 [角色|军团] <名称|ID> · 税 [YYYY-MM] · 市场 <物品>
   建筑 · 外交 · 星图 <名称> [终点] · 总览 · 状态 · 舰队 · SRP
+报告：
+  报告 <类型...>（可多选）· KB · KM · 燃料报告 · 受伤报告
+  类型：kb km fuel damage wallet industry market fleet tax
 推送：
   订阅 [类型...] · 退订 [类型...] · 订阅列表
-  类型：structure visitor daily weekly esi skills killboard
+  类型：structure visitor daily weekly esi skills killboard kb km fuel damage wallet industry market fleet tax
 绑定：
   绑定 <JWT Token|用户名 密码>（仅私聊）· 解绑 · 身份
 写操作（需权限+确认）：

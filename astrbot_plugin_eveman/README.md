@@ -30,12 +30,17 @@
 | `/eve 星图 <名称> [-> 终点]` | 宇宙检索与航线 |
 | `/eve 总览` / `/eve 状态` / `/eve 舰队` / `/eve SRP` / `/eve 预警` | 仪表盘、ESI 健康、舰队、SRP、预警 |
 
+### 报告（手动触发）
+`/eve 报告 <类型...>` 可一次生成多份报告；快捷指令：`/eve KB`、`/eve KM`、`/eve 燃料报告`、`/eve 受伤报告`。类型与推送订阅一致，见下表。
+
 ### 推送
 `/eve 订阅 [类型...]`、`/eve 退订 [类型...]`、`/eve 订阅列表`。
 
-类型：`structure`（建筑预警）、`visitor`（访客预警）、`daily`（每日战报）、`weekly`（每周战报）、`esi`（ESI 状态变化）、`skills`（技能队列变化）、`killboard`（新击杀）。
+类型：`structure`（建筑预警）、`visitor`（访客预警）、`daily`（每日战报）、`weekly`（每周战报）、`esi`（ESI 状态变化）、`skills`（技能队列变化）、`killboard`（新击杀摘要）。
 
-推送周期由 `poll_interval` 控制（默认 5 分钟），日报/周报按 `daily_report_hour`、`weekly_report_weekday` 在北京时间触发。订阅按会话保存，预警按 ID 去重。
+EVE 常见报告订阅：`kb`（KB 战报：击杀/损失统计与 TOP）、`km`（KM 播报：新击杀明细 + zKillboard 链接）、`fuel`（建筑燃料报告）、`damage`（建筑受伤/加固状态报告）、`wallet`（军团钱包报告）、`industry`（工业采矿报告）、`market`（市场挂单/价格监控报告）、`fleet`（舰队日程报告）、`tax`（军税报告）。
+
+推送周期由 `poll_interval` 控制（默认 5 分钟），日报/周报按 `daily_report_hour`、`weekly_report_weekday` 在北京时间触发，并附带 KB、燃料和受伤摘要。订阅按会话保存；KM/KB 按 killmail ID 增量，其他报告按文本签名去重，内容未变化时不会刷屏。燃料阈值由 `fuel_warning_hours` 控制（默认 72 小时）。
 
 ### 绑定
 - `/eve 绑定 <JWT Token>`：仅私聊，推荐方式（避免密码出现在聊天记录）。
@@ -59,7 +64,7 @@
 **权限规则**：`admin_senders` 中的发送者始终允许；配置了 `write_groups` 时只允许这些群；否则默认允许私聊（`allow_private_write`）和 AstrBot 管理员。写操作还有 `write_cooldown` 秒冷却。
 
 ### 自然语言
-在 AstrBot 当前人格中启用函数工具后，可直接提问，例如“帮我看下 A 角色的技能队列”“今天 ESI 状态怎么样”。工具包括 `eveman_overview`、`eveman_skills`、`eveman_assets`、`eveman_killboard`、`eveman_taxes`、`eveman_market`、`eveman_alerts`，均为只读。
+在 AstrBot 当前人格中启用函数工具后，可直接提问，例如“帮我看下 A 角色的技能队列”“今天 ESI 状态怎么样”。工具包括 `eveman_overview`、`eveman_skills`、`eveman_assets`、`eveman_killboard`、`eveman_taxes`、`eveman_market`、`eveman_alerts`、`eveman_report`，均为只读。
 
 ## 安全说明
 
@@ -76,6 +81,7 @@ astrbot_plugin_eveman/
 ├── api.py               # HTTP/JWT 客户端
 ├── store.py             # JSON 持久化
 ├── scheduler.py         # 定时推送
+├── reports.py           # KB/KM/燃料/受伤/钱包/工业/市场/舰队/军税报告
 ├── render.py            # 消息格式化
 ├── metadata.yaml
 ├── _conf_schema.json    # WebUI 配置表单
