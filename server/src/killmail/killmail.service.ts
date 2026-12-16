@@ -13,6 +13,7 @@ import {
   UniverseSystem,
 } from '../common/entities';
 import { CorpAccessService } from '../access/corp-access.service';
+import { MarketPrice } from '../market/market-price.entity';
 
 const CHARACTER_KILLMAIL_SCOPE = 'esi-killmails.read_killmails.v1';
 const CORPORATION_KILLMAIL_SCOPE = 'esi-killmails.read_corporation_killmails.v1';
@@ -36,6 +37,7 @@ export class KillmailService {
     @InjectRepository(Organization) private readonly orgs: Repository<Organization>,
     @InjectRepository(UniverseType) private readonly types: Repository<UniverseType>,
     @InjectRepository(UniverseSystem) private readonly systems: Repository<UniverseSystem>,
+    @InjectRepository(MarketPrice) private readonly marketPrices: Repository<MarketPrice>,
     private readonly esi: EsiService,
     private readonly auth: AuthService,
     private readonly access: CorpAccessService,
@@ -493,10 +495,28 @@ export class KillmailService {
       );
       if (!visible) throw new ForbiddenException('无权查看该击杀记录');
     }
+    const items: any[] = km.itemsJson ? JSON.parse(km.itemsJson) : [];
+    const typeIds = [...new Set(items.map((i) => Number(i.itemTypeId)).filter((id) => id > 0))];
+    const priceRows = typeIds.length
+      ? await this.marketPrices.find({
+          where: { typeId: In(typeIds) },
+          select: ['typeId', 'averagePrice', 'adjustedPrice'],
+        })
+      : [];
+    // 当前市场参考价优先用均价，均价为 0 时回退到调整价；与落库时的损失估值并列展示
+    const priceMap = new Map(priceRows.map((p) => [Number(p.typeId), Number(p.averagePrice) || Number(p.adjustedPrice) || 0]));
+    const pricedItems = items.map((item) => {
+      const qty = Number(item.quantityDestroyed || 0) + Number(item.quantityDropped || 0);
+      const currentPrice = priceMap.get(Number(item.itemTypeId)) ?? 0;
+      return { ...item, currentPrice, currentValue: currentPrice * qty };
+    });
+
     return {
       ...km,
       participants,
-      items: km.itemsJson ? JSON.parse(km.itemsJson) : [],
+      items: pricedItems,
+      itemCurrentValue: pricedItems.reduce((sum: number, i: any) => sum + Number(i.currentValue || 0), 0),
+      itemHistoricalValue: pricedItems.reduce((sum: number, i: any) => sum + Number(i.value || 0), 0),
       rawAttackers: km.participantsJson ? JSON.parse(km.participantsJson) : [],
     };
   }

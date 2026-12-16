@@ -226,7 +226,7 @@ async function loadPrices() {
   try {
     const res: any = await marketApi.prices();
     const list = Array.isArray(res) ? res : (res.items || []);
-    prices.value = list.reduce((m: any, p: any) => { m[p.typeId] = p.avgPrice || p.adjustedPrice || 0; return m; }, {});
+    prices.value = list.reduce((m: any, p: any) => { m[p.typeId] = p.averagePrice || p.adjustedPrice || 0; return m; }, {});
   } catch { /* 价格未同步时忽略 */ }
 }
 

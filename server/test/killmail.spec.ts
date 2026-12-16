@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { DataSource } from 'typeorm';
 import { Killmail, KillmailParticipant } from '../src/common/entities/killmail.entity';
 import { KillmailService } from '../src/killmail/killmail.service';
+import { MarketPrice } from '../src/market/market-price.entity';
 import { AuthUser } from '../src/common/decorators/current-user.decorator';
 
 const admin: AuthUser = { sub: 1, username: 'admin', role: 'admin' };
@@ -59,7 +60,7 @@ describe('KillmailService', () => {
     ds = new DataSource({
       type: 'better-sqlite3',
       database: ':memory:',
-      entities: [Killmail, KillmailParticipant],
+      entities: [Killmail, KillmailParticipant, MarketPrice],
       synchronize: true,
       dropSchema: true,
     });
@@ -77,6 +78,10 @@ describe('KillmailService', () => {
         finalAttackerCharacterId: 20,
         finalAttackerCorporationId: 200,
         victimValue: 1_000_000,
+        itemsJson: JSON.stringify([
+          { itemTypeId: 1, name: 'Rifter', quantityDestroyed: 1, quantityDropped: 0, value: 1_000_000 },
+          { itemTypeId: 2, name: 'Incursus', quantityDestroyed: 0, quantityDropped: 2, value: 400_000 },
+        ]),
       }, 10, 100, 20, 200),
       seedKillmail(1002, {
         victimCharacterId: 20,
@@ -104,6 +109,12 @@ describe('KillmailService', () => {
       await participants.save(participants.create(s.participants));
     }
 
+    const marketPrices = ds.getRepository(MarketPrice);
+    await marketPrices.save([
+      marketPrices.create({ typeId: 1, averagePrice: 1_500_000, adjustedPrice: 1_400_000 }),
+      marketPrices.create({ typeId: 2, averagePrice: 0, adjustedPrice: 900_000 }),
+    ]);
+
     service = new KillmailService(
       killmails,
       participants,
@@ -111,6 +122,7 @@ describe('KillmailService', () => {
       { find: jest.fn().mockResolvedValue([]), findOne: jest.fn() } as any,
       { find: jest.fn().mockResolvedValue([]) } as any,
       { findOne: jest.fn().mockResolvedValue({ name: 'Jita' }) } as any,
+      marketPrices,
       {
         resolveNames: jest.fn().mockResolvedValue({}),
         getMarketPrices: jest.fn().mockResolvedValue([]),
@@ -157,5 +169,14 @@ describe('KillmailService', () => {
   it('详情拒绝查看不可见击杀', async () => {
     await expect(service.detail(1001, member)).resolves.toMatchObject({ killmailId: 1001 });
     await expect(service.detail(1003, member)).rejects.toThrow('无权查看该击杀记录');
+  });
+
+  it('详情返回当前市场价并与损失时估值对比', async () => {
+    const detail = await service.detail(1001, admin);
+    expect(detail.items[0]).toMatchObject({ currentPrice: 1_500_000, currentValue: 1_500_000 });
+    // 均价为 0 时回退到调整价
+    expect(detail.items[1]).toMatchObject({ currentPrice: 900_000, currentValue: 1_800_000 });
+    expect(detail.itemCurrentValue).toBe(3_300_000);
+    expect(detail.itemHistoricalValue).toBe(1_400_000);
   });
 });

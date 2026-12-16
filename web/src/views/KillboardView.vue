@@ -75,7 +75,7 @@
         <el-table-column prop="attackerCount" label="参与人数" width="90" align="center" />
         <el-table-column label="操作" width="80" align="center" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" type="primary" link @click="openDetail(row.killmailId)">详情</el-button>
+            <el-button size="small" type="primary" link @click="openDetail(row)">详情</el-button>
           </template>
         </el-table-column>
         <template #empty><div class="empty">暂无 Killmail 记录</div></template>
@@ -93,7 +93,7 @@
       </div>
     </div>
 
-    <el-drawer v-model="detailVisible" title="Killmail 详情" size="660px" destroy-on-close>
+    <el-drawer v-model="detailVisible" title="Killmail 详情" size="760px" destroy-on-close>
       <div v-if="detailLoading" class="drawer-loading">加载中…</div>
       <template v-else-if="detail">
         <el-descriptions :column="2" border size="small" class="detail-desc">
@@ -132,18 +132,29 @@
         </el-table>
 
         <div class="detail-section-title">损失物品</div>
+        <div v-if="detail.items?.length" class="value-summary">
+          当前估值合计：<strong>{{ fmtIsk(detail.itemCurrentValue) }}</strong>
+          <span class="divider">｜</span>
+          损失时估值合计：{{ fmtIsk(detail.itemHistoricalValue) }}
+        </div>
         <el-table :data="detail.items || []" size="small" class="dark-table" style="width: 100%">
-          <el-table-column label="物品" min-width="180">
+          <el-table-column label="物品" min-width="150">
             <template #default="{ row }">{{ row.name || `#${row.itemTypeId}` }}</template>
           </el-table-column>
-          <el-table-column label="摧毁" width="100" align="right">
+          <el-table-column label="摧毁" width="75" align="right">
             <template #default="{ row }">{{ fmtNumber(row.quantityDestroyed) }}</template>
           </el-table-column>
-          <el-table-column label="掉落" width="100" align="right">
+          <el-table-column label="掉落" width="75" align="right">
             <template #default="{ row }">{{ fmtNumber(row.quantityDropped) }}</template>
           </el-table-column>
-          <el-table-column label="估值" width="130" align="right">
+          <el-table-column label="损失时估值" width="115" align="right">
             <template #default="{ row }">{{ fmtIsk(row.value) }}</template>
+          </el-table-column>
+          <el-table-column label="当前均价" width="115" align="right">
+            <template #default="{ row }">{{ fmtIsk(row.currentPrice) }}</template>
+          </el-table-column>
+          <el-table-column label="当前估值" width="115" align="right">
+            <template #default="{ row }">{{ fmtIsk(row.currentValue) }}</template>
           </el-table-column>
           <template #empty><div class="empty">无物品明细</div></template>
         </el-table>
@@ -396,6 +407,14 @@ function sideTagType(side: string) {
   justify-content: flex-end;
   margin-top: 12px;
 }
+
+.value-summary {
+  margin-bottom: 8px;
+  color: #9fb0d9;
+  font-size: 12px;
+}
+.value-summary strong { color: #67c23a; }
+.value-summary .divider { margin: 0 8px; color: #4c5878; }
 
 .detail-section-title {
   margin: 20px 0 8px;
