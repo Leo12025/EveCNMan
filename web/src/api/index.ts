@@ -327,9 +327,12 @@ export const searchApi = {
   app: (q: string, limit = 5) => client.get('/search/app', { params: { q, limit } }),
 };
 
+// 组织同步会串行拉取军团成员/钱包/建筑等数据，可能超过默认 30s 请求超时
+const SYNC_TIMEOUT = 180_000;
+
 export const esiApi = {
-  syncOrg: (id: number) => client.post(`/esi/orgs/${id}/sync`),
-  syncAlliance: (id: number) => client.post(`/esi/orgs/${id}/sync-alliance`),
+  syncOrg: (id: number) => client.post(`/esi/orgs/${id}/sync`, undefined, { timeout: SYNC_TIMEOUT }),
+  syncAlliance: (id: number) => client.post(`/esi/orgs/${id}/sync-alliance`, undefined, { timeout: SYNC_TIMEOUT }),
   syncCharacter: (id: number) => client.post(`/esi/characters/${id}/sync`),
   characterData: (id: number) => client.get(`/esi/characters/${id}/data`),
   characterProfile: (id: number) => client.get(`/esi/characters/${id}/profile`),

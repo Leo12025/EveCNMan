@@ -235,7 +235,12 @@ async function loadOrgs() {
 }
 
 async function syncOrg(row: any) {
-  const res = await esiApi.syncOrg(row.id);
+  const res: any = await esiApi.syncOrg(row.id);
+  if (!res?.ok) {
+    ElMessage.error(res?.message || '同步失败');
+    await loadAll();
+    return;
+  }
   const c = res.counts ?? {};
   const parts: string[] = [];
   if (row.type === 'alliance') {
@@ -248,17 +253,32 @@ async function syncOrg(row: any) {
     if (c.structures != null) parts.push(`建筑 ${c.structures}`);
     if (c.wallets != null) parts.push(`钱包 ${c.wallets} 部`);
   }
-  ElMessage.success(`同步完成：${parts.length ? parts.join('，') : '已是最新'}`);
-  loadAll();
+  const detail = parts.length ? parts.join('，') : '已是最新';
+  if (res.warnings?.length) {
+    ElMessage.warning(`${detail}；${res.message || res.warnings.join('；')}`);
+  } else {
+    ElMessage.success(`同步完成：${detail}`);
+  }
+  await loadAll();
 }
 
 async function syncAll() {
   ElMessage.info('开始同步全部军团...');
+  let failed = 0;
+  let partial = 0;
   for (const c of orgs.value.filter((o) => o.type === 'corporation')) {
-    await esiApi.syncOrg(c.id);
+    try {
+      const res: any = await esiApi.syncOrg(c.id);
+      if (!res?.ok) failed++;
+      else if (res.warnings?.length) partial++;
+    } catch {
+      failed++;
+    }
   }
-  ElMessage.success('全部同步完成');
-  loadAll();
+  if (failed) ElMessage.error(`全部同步结束：${failed} 个失败${partial ? `，${partial} 个部分成功` : ''}`);
+  else if (partial) ElMessage.warning(`全部同步结束：${partial} 个部分数据未同步`);
+  else ElMessage.success('全部同步完成');
+  await loadAll();
 }
 
 async function removeOrg(row: any) {
