@@ -39,6 +39,7 @@ function createService() {
   const service = new EsiSyncService(
     esi as any,
     accounts as any,
+    {} as any, // tokens
     orgs as any,
     memberships as any,
     {} as any,

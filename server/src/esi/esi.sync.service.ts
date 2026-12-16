@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable, Logger, Optional } from '@nestjs/common
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, IsNull, Not, Repository } from 'typeorm';
 import { EveAccount } from '../common/entities/eve-account.entity';
+import { EveAccountToken } from '../common/entities/eve-account-token.entity';
 import { Organization, OrgType } from '../common/entities/organization.entity';
 import { Membership } from '../common/entities/membership.entity';
 import { Asset } from '../common/entities/asset.entity';
@@ -360,6 +361,7 @@ export class EsiSyncService {
   constructor(
     private readonly esi: EsiService,
     @InjectRepository(EveAccount) private readonly accounts: Repository<EveAccount>,
+    @InjectRepository(EveAccountToken) private readonly tokens: Repository<EveAccountToken>,
     @InjectRepository(Organization) private readonly orgs: Repository<Organization>,
     @InjectRepository(Membership) private readonly memberships: Repository<Membership>,
     @InjectRepository(Asset) private readonly assets: Repository<Asset>,
@@ -680,14 +682,50 @@ export class EsiSyncService {
     }
   }
 
-  /** 刷新账号 token（供定时任务/手动刷新使用） */
+  /**
+   * 刷新账号 token（定时任务使用）。
+   * 国服 personal/corp 共用同一枚 refresh token，只需刷新一次，
+   * 然后同步到每条独立 token 行，最后回写 EveAccount 兼容镜像，
+   * 使设置页读取的独立 token 状态与镜像一致。
+   */
   async refreshAccountToken(account: EveAccount): Promise<EveAccount> {
-    const pair = await this.esi.refreshAccessToken(account.refreshToken);
-    account.accessToken = pair.accessToken;
-    if (pair.refreshToken) account.refreshToken = pair.refreshToken;
-    account.tokenExpiresAt = new Date(Date.now() + pair.expiresIn * 1000);
-    if (pair.scopes) account.scopes = pair.scopes;
-    return this.accounts.save(account);
+    const rows = await this.tokens.find({ where: { accountId: account.id, status: 'active' } });
+    if (!rows.length) {
+      // 旧数据兼容：尚无独立 token 行时沿用镜像字段刷新
+      const pair = await this.esi.refreshAccessToken(account.refreshToken);
+      account.accessToken = pair.accessToken;
+      if (pair.refreshToken) account.refreshToken = pair.refreshToken;
+      account.tokenExpiresAt = new Date(Date.now() + pair.expiresIn * 1000);
+      if (pair.scopes) account.scopes = pair.scopes;
+      return this.accounts.save(account);
+    }
+
+    const source = rows.find((r) => r.refreshToken) ?? rows[0];
+    const pair = await this.esi.refreshAccessToken(source.refreshToken);
+    const expiresAt = new Date(Date.now() + pair.expiresIn * 1000);
+    const scopes = new Set<string>();
+    for (const row of rows) {
+      row.accessToken = pair.accessToken;
+      if (pair.refreshToken) row.refreshToken = pair.refreshToken;
+      row.tokenExpiresAt = expiresAt;
+      for (const s of (row.scopes || '').split(/\s+/).filter(Boolean)) scopes.add(s);
+      await this.tokens.save(row);
+    }
+
+    // 镜像：scope 取并集，access token 优先 corp（与 AuthService.mirrorTokens 同策略）
+    const preferred = rows.find((r) => r.kind === 'corp' && r.accessToken) ?? rows.find((r) => r.accessToken);
+    return this.accounts.save(
+      this.accounts.merge(account, {
+        scopes: scopes.size ? [...scopes].join(' ') : account.scopes,
+        ...(preferred
+          ? {
+              accessToken: preferred.accessToken,
+              refreshToken: preferred.refreshToken,
+              tokenExpiresAt: preferred.tokenExpiresAt,
+            }
+          : {}),
+      }),
+    );
   }
 
   /** 角色完整数据视图（前端设置页展示） */

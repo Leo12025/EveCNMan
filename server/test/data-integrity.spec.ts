@@ -99,6 +99,7 @@ describe('数据完整性与分页', () => {
     const service = new EsiSyncService(
       {} as any,
       {} as any,
+      {} as any, // tokens
       orgs as any,
       memberships as any,
       {} as any,

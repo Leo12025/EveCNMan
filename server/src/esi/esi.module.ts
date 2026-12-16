@@ -4,6 +4,7 @@ import { EsiService } from './esi.service';
 import { EsiSyncService } from './esi.sync.service';
 import { EsiSchedulerService } from './esi.scheduler';
 import { EsiController } from './esi.controller';
+import { EveAccountToken } from '../common/entities/eve-account-token.entity';
 import { EveAccount } from '../common/entities/eve-account.entity';
 import { Organization } from '../common/entities/organization.entity';
 import { Membership } from '../common/entities/membership.entity';
@@ -25,6 +26,7 @@ import { NotifyModule } from '../notify/notify.module';
     NotifyModule,
     TypeOrmModule.forFeature([
       EveAccount,
+      EveAccountToken,
       Organization,
       Membership,
       Asset,
