@@ -143,11 +143,13 @@ export class NotifyService {
   }
 
   upsertConfig(body: any) {
-    if (body?.url !== undefined && !isSafeWebhookUrl(body.url)) {
+    // bot 类型不入队走 HTTP 直连，URL 仅作备注（可留空），无需公网校验
+    if (body?.type !== 'bot' && body?.url !== undefined && !isSafeWebhookUrl(body.url)) {
       throw new BadRequestException('Webhook URL 必须是公网 http/https 地址，且不能指向内网');
     }
-    if (body.id) return this.configs.save({ ...body });
-    return this.configs.save(this.configs.create(body));
+    const payload = { ...body, url: body?.type === 'bot' ? (body.url || '') : body.url };
+    if (body.id) return this.configs.save(payload);
+    return this.configs.save(this.configs.create(payload));
   }
 
   removeConfig(id: number) {

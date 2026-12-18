@@ -1,9 +1,14 @@
 import { NotifyService } from '../src/notify/notify.service';
+import { BadRequestException } from '@nestjs/common';
 
 describe('NotifyService 机器人推送队列', () => {
   function makeCtx() {
     const notes = { save: jest.fn(async (n: any) => n), create: jest.fn((o: any) => o) };
-    const configs = { find: jest.fn().mockResolvedValue([]) };
+    const configs = {
+      find: jest.fn().mockResolvedValue([]),
+      save: jest.fn(async (o: any) => o),
+      create: jest.fn((o: any) => o),
+    };
     const items: any[] = [];
     const updateQb = {
       update: jest.fn().mockReturnThis(),
@@ -25,6 +30,24 @@ describe('NotifyService 机器人推送队列', () => {
     const service = new NotifyService(notes as any, configs as any, queue as any);
     return { service, notes, configs, queue, items, updateQb };
   }
+
+  it('bot 类型允许留空/备注 URL，其他类型仍拒绝内网地址', async () => {
+    const c = makeCtx();
+
+    await c.service.upsertConfig({ name: 'bot', type: 'bot', url: 'aaa', events: '*', enabled: true });
+    expect(c.configs.save).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'bot', url: 'aaa' }),
+    );
+
+    await c.service.upsertConfig({ name: 'bot2', type: 'bot', url: '', events: '*', enabled: true });
+    expect(c.configs.save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'bot', url: '' }),
+    );
+
+    expect(() =>
+      c.service.upsertConfig({ name: 'discord', type: 'discord', url: 'http://127.0.0.1:8787', events: '*', enabled: true }),
+    ).toThrow(BadRequestException);
+  });
 
   it('bot 类型配置入队，不发起 HTTP 请求', async () => {
     const c = makeCtx();
