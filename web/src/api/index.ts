@@ -250,6 +250,11 @@ export const notifyApi = {
   removeConfig: (id: number) => client.delete(`/notify/configs/${id}`),
 };
 
+export const newsApi = {
+  list: (page = 1, pageSize = 20) => client.get('/news', { params: { page, pageSize } }),
+  sync: () => client.post('/news/sync'),
+};
+
 export const systemApi = {
   backup: () => client.post('/system/backup'),
   backups: () => client.get('/system/backups'),

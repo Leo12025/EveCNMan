@@ -127,7 +127,7 @@ describe('同步状态查询（调度时间 + 最后规模）', () => {
     const snapshot = service.status().tasks;
     expect(snapshot).toHaveLength(SYNC_SCHEDULES.length);
     expect(snapshot.map((t: any) => t.key)).toEqual([
-      'system', 'killmails', 'players', 'public', 'tokens', 'backup', 'cleanup',
+      'system', 'killmails', 'players', 'public', 'tokens', 'backup', 'cleanup', 'news',
     ]);
 
     const system = snapshot.find((t: any) => t.key === 'system')!;

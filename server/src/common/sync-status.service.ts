@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
-export type SyncTaskKey = 'system' | 'killmails' | 'players' | 'public' | 'tokens' | 'backup' | 'cleanup';
+export type SyncTaskKey = 'system' | 'killmails' | 'players' | 'public' | 'tokens' | 'backup' | 'cleanup' | 'news';
 export type SyncSource = 'schedule' | 'quick' | 'manual';
 export type SyncRunStatus = 'success' | 'partial' | 'failed';
 
@@ -21,6 +21,7 @@ export const SYNC_SCHEDULES: SyncSchedule[] = [
   { key: 'tokens', label: 'Token 刷新', cron: '0 */10 * * * *', cronText: '每 10 分钟', category: 'maintenance' },
   { key: 'backup', label: '数据库备份', cron: '24h interval', cronText: '每 24 小时', category: 'maintenance' },
   { key: 'cleanup', label: '过期数据清理', cron: '30 4 * * *', cronText: '每天 04:30', category: 'maintenance' },
+  { key: 'news', label: '国服官网公告', cron: '10 4 * * *', cronText: '每天 04:10', category: 'data' },
 ];
 
 export interface SyncRunRecord {

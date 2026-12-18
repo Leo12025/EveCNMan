@@ -37,6 +37,7 @@ import { SearchModule } from './search/search.module';
 import { DogmaModule } from './dogma/dogma.module';
 import { FittingsModule } from './fittings/fittings.module';
 import { DataSyncModule } from './data-sync/data-sync.module';
+import { NewsModule } from './news/news.module';
 import entities from './common/entities';
 
 @Module({
@@ -101,6 +102,7 @@ import entities from './common/entities';
     DogmaModule,
     FittingsModule,
     DataSyncModule,
+    NewsModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

@@ -60,6 +60,7 @@ export const allGroups: MenuGroup[] = [
     items: [
       { path: 'dashboard', name: 'dashboard', title: '总览', icon: Odometer, roles: ALL, component: () => import('../views/DashboardView.vue') },
       { path: 'notify', name: 'notify', title: '通知中心', icon: Bell, roles: ALL, component: () => import('../views/NotifyView.vue') },
+      { path: 'news', name: 'news', title: '官网公告', icon: Document, roles: ALL, component: () => import('../views/NewsView.vue') },
     ],
   },
   {
