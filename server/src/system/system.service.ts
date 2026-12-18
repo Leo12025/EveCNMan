@@ -11,6 +11,7 @@ import { SyncLog } from '../common/entities/sync-log.entity';
 import { EsiWriteAudit } from '../common/entities/esi-write-audit.entity';
 import { CorpGrantAudit } from '../common/entities/corp-grant-audit.entity';
 import { Notification } from '../notify/notification.entity';
+import { PushQueueItem } from '../notify/push-queue.entity';
 import { AssetLog } from '../assets/asset-log.entity';
 import { StructureAlert } from '../structures/structure-alert.entity';
 import { VisitorAlert } from '../visitor-alerts/visitor-alert.entity';
@@ -26,6 +27,7 @@ const DEFAULT_RETENTION = {
   esiWriteAudits: 90,
   corpGrantAudits: 180,
   notifications: 30,
+  pushQueue: 7,
   assetLogs: 180,
   structureAlerts: 90,
   visitorAlerts: 30,
@@ -41,6 +43,7 @@ export class SystemService implements OnModuleInit, OnModuleDestroy {
     @InjectRepository(EsiWriteAudit) private readonly esiWriteAudits: Repository<EsiWriteAudit>,
     @InjectRepository(CorpGrantAudit) private readonly corpGrantAudits: Repository<CorpGrantAudit>,
     @InjectRepository(Notification) private readonly notifications: Repository<Notification>,
+    @InjectRepository(PushQueueItem) private readonly pushQueue: Repository<PushQueueItem>,
     @InjectRepository(AssetLog) private readonly assetLogs: Repository<AssetLog>,
     @InjectRepository(StructureAlert) private readonly structureAlerts: Repository<StructureAlert>,
     @InjectRepository(VisitorAlert) private readonly visitorAlerts: Repository<VisitorAlert>,
@@ -121,6 +124,15 @@ export class SystemService implements OnModuleInit, OnModuleDestroy {
     ).affected ?? 0;
 
     scale.visitorAlerts = await del(this.visitorAlerts, this.readDays('visitorAlerts'));
+    // 推送队列：仅清理已确认/失败的历史记录，pending 保留
+    const queueCutoff = cutoff(this.readDays('pushQueue'));
+    scale.pushQueue = (
+      await this.pushQueue.createQueryBuilder()
+        .delete()
+        .where('createdAt < :cutoff', { cutoff: queueCutoff })
+        .andWhere('status != :status', { status: 'pending' })
+        .execute()
+    ).affected ?? 0;
 
     const total = Object.values(scale).reduce((a, b) => a + b, 0);
     const scaleText = Object.entries(scale)

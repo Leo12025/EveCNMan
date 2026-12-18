@@ -7,6 +7,7 @@ import { SyncLog } from '../common/entities/sync-log.entity';
 import { EsiWriteAudit } from '../common/entities/esi-write-audit.entity';
 import { CorpGrantAudit } from '../common/entities/corp-grant-audit.entity';
 import { Notification } from '../notify/notification.entity';
+import { PushQueueItem } from '../notify/push-queue.entity';
 import { AssetLog } from '../assets/asset-log.entity';
 import { StructureAlert } from '../structures/structure-alert.entity';
 import { VisitorAlert } from '../visitor-alerts/visitor-alert.entity';
@@ -19,6 +20,7 @@ import { VisitorAlert } from '../visitor-alerts/visitor-alert.entity';
       EsiWriteAudit,
       CorpGrantAudit,
       Notification,
+      PushQueueItem,
       AssetLog,
       StructureAlert,
       VisitorAlert,

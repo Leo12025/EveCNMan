@@ -31,6 +31,7 @@ import { Diplomacy } from '../../diplomacy/diplomacy.entity';
 import { Transfer } from '../../diplomacy/transfer.entity';
 import { Notification } from '../../notify/notification.entity';
 import { NotifyConfig } from '../../notify/notify-config.entity';
+import { PushQueueItem } from '../../notify/push-queue.entity';
 import { Structure } from './structure.entity';
 import { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory, UniverseDogmaAttribute, UniverseTypeAttribute, UniverseDogmaEffect, UniverseEffectModifier, UniverseTypeEffect } from './universe.entity';
 import { CharacterSkill, CharacterSkillQueue } from './skill.entity';
@@ -78,6 +79,7 @@ export { Diplomacy } from '../../diplomacy/diplomacy.entity';
 export { Transfer } from '../../diplomacy/transfer.entity';
 export { Notification } from '../../notify/notification.entity';
 export { NotifyConfig } from '../../notify/notify-config.entity';
+export { PushQueueItem } from '../../notify/push-queue.entity';
 export { Structure } from './structure.entity';
 export { StructureAlert } from '../../structures/structure-alert.entity';
 export { EsiRecord } from './esi-record.entity';
@@ -126,6 +128,7 @@ export default [
   Transfer,
   Notification,
   NotifyConfig,
+  PushQueueItem,
   Structure,
   StructureAlert,
   EsiRecord,

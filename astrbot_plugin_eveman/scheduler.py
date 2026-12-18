@@ -75,6 +75,8 @@ class EveScheduler:
             await asyncio.sleep(interval)
 
     async def tick(self) -> None:
+        # 先处理服务端待推送队列：拉取 → 广播 → 确认，避免事件积压
+        await self._push_queue()
         subs = await self.plugin.store.get("subscriptions", {}) or {}
         if not subs:
             return
@@ -136,6 +138,49 @@ class EveScheduler:
                     dirty = True
         if dirty:
             await self.plugin.store.set("sched_state", state)
+
+    async def _push_queue(self) -> None:
+        """轮询 eveMan 服务端待推送队列，逐步广播到订阅会话并确认（无需服务端直连）。"""
+        if not bool(self._cfg("push_queue_enabled", True)):
+            return
+        api = getattr(self.plugin, "api", None)
+        if api is None:
+            return
+        try:
+            limit = max(1, min(100, int(self._cfg("push_queue_limit", 20) or 20)))
+            items = as_list(await api.get("notify/queue/pending", params={"limit": limit}))
+        except Exception as exc:
+            logger.debug(f"eveMan 推送队列拉取跳过：{exc}")
+            return
+        if not items:
+            return
+        subs = await self.plugin.store.get("subscriptions", {}) or {}
+        if not subs:
+            return
+        acked: list[int] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            event = str(item.get("event") or "event")
+            title = str(item.get("title") or event)
+            body = item.get("message") or item.get("body") or ""
+            text = f"eveMan 事件：{clip(title, 60)}\n{clip(str(body), 500)}"
+            sent_any = False
+            for umo in list(subs):
+                if await self._send(umo, text):
+                    sent_any = True
+            if sent_any:
+                try:
+                    ident = int(item.get("id") or 0)
+                except (TypeError, ValueError):
+                    ident = 0
+                if ident:
+                    acked.append(ident)
+        if acked:
+            try:
+                await api.post("notify/queue/ack", body={"ids": acked})
+            except Exception as exc:
+                logger.warning(f"eveMan 推送队列确认失败：{exc}")
 
     async def _send(self, umo: str, text: str) -> bool:
         try:

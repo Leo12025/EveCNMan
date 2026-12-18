@@ -1,8 +1,9 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { Notification, NotifyChannel } from './notification.entity';
 import { NotifyConfig } from './notify-config.entity';
+import { PushQueueItem } from './push-queue.entity';
 import { isSafeWebhookUrl } from './webhook-url.util';
 
 @Injectable()
@@ -12,6 +13,7 @@ export class NotifyService {
   constructor(
     @InjectRepository(Notification) private readonly notes: Repository<Notification>,
     @InjectRepository(NotifyConfig) private readonly configs: Repository<NotifyConfig>,
+    @InjectRepository(PushQueueItem) private readonly queue: Repository<PushQueueItem>,
   ) {}
 
   /** 推送：写入站内信 + 异步投递外部 webhook */
@@ -49,6 +51,19 @@ export class NotifyService {
     let sent = false;
     for (const cfg of matched) {
       try {
+        // bot 渠道：入队供插件轮询拉取，服务端无需直连客户端（规避 localhost/内网 URL 限制）
+        if (cfg.type === 'bot') {
+          await this.queue.save(
+            this.queue.create({
+              event: event || 'event',
+              title: note.title,
+              body: note.body,
+              meta: meta ? JSON.stringify(meta) : null,
+            }),
+          );
+          sent = true;
+          continue;
+        }
         if (!isSafeWebhookUrl(cfg.url)) {
           this.logger.warn(`webhook ${cfg.name} URL 不安全，已跳过`);
           continue;
@@ -69,6 +84,33 @@ export class NotifyService {
     note.error = sent ? null : 'no channel delivered';
     await this.notes.save(note);
     return sent;
+  }
+
+  /** 机器人插件轮询待推送内容（按 id 升序，逐步推送） */
+  async pendingPush(limit = 20) {
+    const take = Math.max(1, Math.min(100, Number(limit) || 20));
+    const items = await this.queue.find({ where: { status: 'pending' }, order: { id: 'ASC' }, take });
+    return items.map((i) => ({
+      id: i.id,
+      event: i.event,
+      title: i.title,
+      message: i.body,
+      meta: i.meta ? JSON.parse(i.meta) : null,
+      createdAt: i.createdAt,
+    }));
+  }
+
+  /** 机器人插件确认已推送：只把仍为 pending 的记录标记为 sent */
+  async ackPush(ids: number[]) {
+    const valid = (ids || []).filter((id) => Number.isInteger(id) && id > 0);
+    if (!valid.length) return { ok: true, acked: 0 };
+    const r = await this.queue.createQueryBuilder()
+      .update(PushQueueItem)
+      .set({ status: 'sent', sentAt: new Date() })
+      .where('id IN (:...ids)', { ids: valid })
+      .andWhere('status = :status', { status: 'pending' })
+      .execute();
+    return { ok: true, acked: r.affected ?? 0 };
   }
 
   private buildPayload(type: string, note: Notification, meta?: Record<string, any>) {

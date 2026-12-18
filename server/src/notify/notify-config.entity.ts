@@ -7,7 +7,8 @@ export class NotifyConfig {
   id: number;
 
   @Column({ type: 'varchar' })
-  type: 'discord' | 'qq' | 'wechat' | 'slack';
+  /** bot=入队供 AstrBot 等插件轮询拉取（无需服务端直连客户端） */
+  type: 'discord' | 'qq' | 'wechat' | 'slack' | 'bot';
 
   @Column()
   name: string;

@@ -77,9 +77,12 @@
             <el-option label="QQ 机器人" value="qq" />
             <el-option label="企业微信" value="wechat" />
             <el-option label="Slack" value="slack" />
+            <el-option label="机器人队列（插件轮询）" value="bot" />
           </el-select>
         </el-form-item>
-        <el-form-item label="Webhook 地址" required><el-input v-model="configForm.url" /></el-form-item>
+        <el-form-item :label="configForm.type === 'bot' ? '标识（可留空）' : 'Webhook 地址'" :required="configForm.type !== 'bot'">
+          <el-input v-model="configForm.url" :placeholder="configForm.type === 'bot' ? '仅用于备注，无需填写地址' : ''" />
+        </el-form-item>
         <el-form-item label="触发事件">
           <el-input v-model="configForm.events" placeholder="tax,srp,ping,structure,new-item 或 *" />
         </el-form-item>

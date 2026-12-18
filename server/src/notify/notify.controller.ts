@@ -43,4 +43,17 @@ export class NotifyController {
   remove(@Param('id') id: string) {
     return this.svc.removeConfig(Number(id));
   }
+
+  // ---- 机器人插件：待推送队列（插件用服务账号 JWT 轮询） ----
+  @Get('queue/pending')
+  @UseGuards(JwtAuthGuard)
+  pendingPush(@Query('limit') limit?: string) {
+    return this.svc.pendingPush(limit ? Number(limit) : 20);
+  }
+
+  @Post('queue/ack')
+  @UseGuards(JwtAuthGuard)
+  ackPush(@Body() body: { ids?: number[] }) {
+    return this.svc.ackPush(body?.ids || []);
+  }
 }

@@ -78,6 +78,17 @@
     "default": "",
     "secret": true
   },
+  "push_queue_enabled": {
+    "type": "bool",
+    "description": "轮询 eveMan 待推送队列（推荐，无需服务端直连机器人）",
+    "default": true,
+    "hint": "服务端 notify 配置类型选 bot 后，事件会入队；插件按 poll_interval 拉取并逐步推送"
+  },
+  "push_queue_limit": {
+    "type": "int",
+    "description": "每次拉取的待推送条数上限",
+    "default": 20
+  },
   "daily_report_times": {
     "type": "list",
     "description": "每日战报推送时刻（北京时间 HH:MM）",
