@@ -81,7 +81,7 @@
         </el-form-item>
         <el-form-item label="Webhook 地址" required><el-input v-model="configForm.url" /></el-form-item>
         <el-form-item label="触发事件">
-          <el-input v-model="configForm.events" placeholder="tax,srp,ping,structure 或 *" />
+          <el-input v-model="configForm.events" placeholder="tax,srp,ping,structure,new-item 或 *" />
         </el-form-item>
         <el-form-item label="启用"><el-switch v-model="configForm.enabled" /></el-form-item>
       </el-form>

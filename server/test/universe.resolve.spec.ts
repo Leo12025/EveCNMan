@@ -25,3 +25,74 @@ describe('UniverseService.resolve', () => {
     expect(esi.resolveNames.mock.calls[0][0]).toEqual([910604]);
   });
 });
+
+describe('UniverseService 新物品发现推送', () => {
+  function makeSvc(knownTypeIds: number[], push: jest.Mock) {
+    const esi = {
+      resolveNames: jest.fn().mockResolvedValue({}),
+      getAll: jest.fn((url: string) => {
+        if (url.includes('categories')) return Promise.resolve([]);
+        if (url.includes('groups')) return Promise.resolve([]);
+        return Promise.resolve([1, 2, 3]);
+      }),
+      getUniverseTypeDirect: jest.fn((id: number) => Promise.resolve({ type_id: id, name: `物品${id}`, published: true })),
+    };
+    const qb = {
+      insert: jest.fn().mockReturnThis(), into: jest.fn().mockReturnThis(),
+      values: jest.fn().mockReturnThis(), orIgnore: jest.fn().mockReturnThis(), execute: jest.fn().mockResolvedValue({}),
+    };
+    const types = {
+      find: jest.fn().mockResolvedValue(knownTypeIds.map((id) => ({ typeId: id }))),
+      createQueryBuilder: jest.fn().mockReturnValue(qb),
+    };
+    const svc = new UniverseService(
+      esi as any,
+      { find: jest.fn().mockResolvedValue([]) } as any,
+      {} as any,
+      {} as any,
+      types as any,
+      { find: jest.fn().mockResolvedValue([]), createQueryBuilder: jest.fn().mockReturnValue(qb) } as any,
+      { find: jest.fn().mockResolvedValue([]), createQueryBuilder: jest.fn().mockReturnValue(qb) } as any,
+      { find: jest.fn().mockResolvedValue([]) } as any,
+      { push } as any,
+    );
+    return { svc, esi };
+  }
+
+  it('每 5 个一组推送，超过则分组', async () => {
+    const push = jest.fn().mockResolvedValue(undefined);
+    const { svc } = makeSvc([1], push);
+    const details = Array.from({ length: 12 }, (_, i) => ({ type_id: i + 10, name: `物品${i + 10}`, published: true }));
+
+    await (svc as any).pushNewTypes(details);
+
+    expect(push).toHaveBeenCalledTimes(3);
+    expect(push.mock.calls[0][0].meta.typeIds).toEqual([10, 11, 12, 13, 14]);
+    expect(push.mock.calls[1][0].meta.typeIds).toEqual([15, 16, 17, 18, 19]);
+    expect(push.mock.calls[2][0].meta.typeIds).toEqual([20, 21]);
+    // 走 new-item 事件，webhook 可订阅
+    expect(push.mock.calls[0][0].event).toBe('new-item');
+  });
+
+  it('首轮全量同步（字典为空）不推送新增', async () => {
+    const push = jest.fn().mockResolvedValue(undefined);
+    const { svc } = makeSvc([], push);
+    const spy = jest.spyOn(svc as any, 'pushNewTypes');
+
+    await svc.syncItemTypes();
+
+    expect(spy).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('增量同步发现新物品时触发推送', async () => {
+    const push = jest.fn().mockResolvedValue(undefined);
+    const { svc } = makeSvc([1], push);
+
+    await svc.syncItemTypes();
+
+    // 已有 1 条 → 非首轮；ESI 返回 [1,2,3] → 新增 2、3 两个，推送 1 组
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(push.mock.calls[0][0].meta.typeIds).toEqual([2, 3]);
+  });
+});

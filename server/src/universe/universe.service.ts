@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { EsiService } from '../esi/esi.service';
+import { NotifyService } from '../notify/notify.service';
 import { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory, UniverseTypeEffect } from '../common/entities';
 
 /** EVE dogma 槽位 effectId → 前端展示名（顺序即优先级） */
@@ -27,6 +28,7 @@ export class UniverseService {
     @InjectRepository(UniverseGroup) private readonly groups: Repository<UniverseGroup>,
     @InjectRepository(UniverseCategory) private readonly categories: Repository<UniverseCategory>,
     @InjectRepository(UniverseTypeEffect) private readonly typeEffects: Repository<UniverseTypeEffect>,
+    @Optional() private readonly notify?: NotifyService,
   ) {}
 
   /** 批量 ID → 名称：优先本地字典，缺失回源 ESI 并落库缓存 */
@@ -283,10 +285,13 @@ export class UniverseService {
       const categorySet = new Set(knownCategories.map((r) => r.categoryId));
       const groupSet = new Set(knownGroups.map((r) => r.groupId));
       const typeSet = new Set(knownTypes.map((r) => r.typeId));
+      // 首次全量同步（或 force 清空重建）不推送新增，避免刷屏；后续增量才推送发现的新物品
+      const isFirstFullSync = typeSet.size === 0;
+      const newTypeIds = typeIds.filter((id) => !typeSet.has(id));
       const syncedAt = new Date();
       const categoryDetails = await this.fetchAll((id) => this.esi.getUniverseCategory(id), categoryIds.filter((id) => !categorySet.has(id)));
       const groupDetails = await this.fetchAll((id) => this.esi.getUniverseGroup(id), groupIds.filter((id) => !groupSet.has(id)));
-      const typeDetails = await this.fetchTypeDetails(typeIds.filter((id) => !typeSet.has(id)));
+      const typeDetails = await this.fetchTypeDetails(newTypeIds);
 
       const categoryRows = categoryDetails.map((c: any) => ({
         categoryId: c.category_id, name: c.name || `#${c.category_id}`, published: c.published !== false, syncedAt,
@@ -304,6 +309,9 @@ export class UniverseService {
       await this.saveBatch(this.groups, UniverseGroup, groupRows);
       await this.saveBatch(this.types, UniverseType, typeRows);
       this.logger.log(`物品字典同步完成：types=${typeRows.length} groups=${groupRows.length} categories=${categoryRows.length}`);
+      if (!isFirstFullSync && typeDetails.length) {
+        await this.pushNewTypes(typeDetails);
+      }
       return { types: typeRows.length, groups: groupRows.length, categories: categoryRows.length };
     } catch (e) {
       this.logger.error(`同步物品字典失败: ${(e as Error).message}`);
@@ -316,6 +324,32 @@ export class UniverseService {
   private async saveBatch<T>(repo: Repository<T>, entity: new () => T, rows: any[]): Promise<void> {
     for (let i = 0; i < rows.length; i += 500) {
       await repo.createQueryBuilder().insert().into(entity).values(rows.slice(i, i + 500)).orIgnore().execute();
+    }
+  }
+
+  /**
+   * 新物品发现推送：每 5 个一组，超过则分组。
+   * 走 NotifyService 的 new-item 事件，webhook 配置订阅该事件即可收到。
+   * 推送失败不影响字典同步主线。
+   */
+  private async pushNewTypes(details: any[]): Promise<void> {
+    if (!this.notify) return;
+    const visible = details.filter((t) => t?.type_id && t.published !== false);
+    const total = Math.ceil(visible.length / 5);
+    for (let i = 0; i < visible.length; i += 5) {
+      const group = visible.slice(i, i + 5);
+      const body = group.map((t) => `· ${t.name || `#${t.type_id}`}（ID ${t.type_id}）`).join('\n');
+      try {
+        await this.notify.push({
+          title: `新物品发现 ${i / 5 + 1}/${total}`,
+          body,
+          channel: 'webhook',
+          event: 'new-item',
+          meta: { typeIds: group.map((t) => t.type_id), count: group.length },
+        });
+      } catch (e) {
+        this.logger.warn(`新物品推送失败: ${(e as Error).message}`);
+      }
     }
   }
 

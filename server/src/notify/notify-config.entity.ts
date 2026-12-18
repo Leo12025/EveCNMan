@@ -18,7 +18,7 @@ export class NotifyConfig {
   @Column({ default: true })
   enabled: boolean;
 
-  /** 触发的事件（逗号分隔）：tax,srp,ping,structure,recruit */
+  /** 触发的事件（逗号分隔）：tax,srp,ping,structure,recruit,new-item */
   @Column({ type: 'varchar', default: '*' })
   events: string;
 }
