@@ -154,7 +154,7 @@ class TestReports(unittest.IsolatedAsyncioTestCase):
                 "id": "1",
                 "name": "Keepstar",
                 "systemName": "Jita",
-                "fuelExpiresHours": 24,
+                "fuelHoursLeft": 24,
                 "state": "shield_vulnerable",
             }
         ]
@@ -163,6 +163,7 @@ class TestReports(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("建筑燃料报告", text)
         self.assertIn("Keepstar", text)
+        self.assertIn("护盾易损", text)
 
     async def test_resolve_org(self) -> None:
         api = FakeAPI({"orgs": [{"id": 7, "name": "Test"}]})
