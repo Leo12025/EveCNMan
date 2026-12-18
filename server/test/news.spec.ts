@@ -26,6 +26,7 @@ describe('NewsService 国服官网公告', () => {
     const items: any[] = [];
     const records = {
       find: jest.fn().mockImplementation(async () => items.map((i) => ({ externalId: i.externalId }))),
+      count: jest.fn().mockImplementation(async () => items.length),
       findAndCount: jest.fn().mockResolvedValue([[], 0]),
       create: jest.fn((o: any) => ({ ...o })),
       save: jest.fn(async (o: any) => { items.push(o); return o; }),
@@ -49,6 +50,23 @@ describe('NewsService 国服官网公告', () => {
     });
     expect(parsed[0].occurredAt).toBeInstanceOf(Date);
     expect(parsed[0].url).toBe('https://evepc.163.com/news/20261217/38679_1323160.html');
+  });
+
+  it('启动时公告库为空则立即补同步，已有数据则跳过', async () => {
+    const c = makeCtx();
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true, status: 200, text: async () => HTML,
+    } as any);
+
+    await c.service.onModuleInit();
+    expect(c.records.count).toHaveBeenCalledWith({ where: { domain: 'netease-news' } });
+    expect(c.items).toHaveLength(2);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    fetchSpy.mockClear();
+    await c.service.onModuleInit();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
   });
 
   it('首次同步全部入库但不推送', async () => {

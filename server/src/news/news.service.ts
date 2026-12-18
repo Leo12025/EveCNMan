@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Cron } from '@nestjs/schedule';
 import { Repository } from 'typeorm';
@@ -25,7 +25,7 @@ export interface NewsEntry {
  * 因此只抓第一页最新公告，按 URL 中的文章 ID 做增量识别。
  */
 @Injectable()
-export class NewsService {
+export class NewsService implements OnModuleInit {
   private readonly logger = new Logger(NewsService.name);
   private syncing = false;
 
@@ -34,6 +34,20 @@ export class NewsService {
     private readonly notify: NotifyService,
     private readonly statusStore: SyncStatusService,
   ) {}
+
+  /**
+   * 启动时若公告库为空立即补一次同步。
+   * 否则新部署/清空数据后要等到每天 04:10 的定时任务才有内容，页面会一直显示为空。
+   */
+  async onModuleInit() {
+    try {
+      if (await this.records.count({ where: { domain: NEWS_DOMAIN } })) return;
+      this.logger.log('公告库为空，启动时执行一次官网公告同步');
+      await this.sync();
+    } catch (e: any) {
+      this.logger.warn(`启动时公告同步失败（将在定时任务重试）: ${e?.message || e}`);
+    }
+  }
 
   @Cron('10 4 * * *', { name: 'news-daily' })
   async scheduledSync() {

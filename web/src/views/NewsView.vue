@@ -4,14 +4,14 @@
       <div class="toolbar">
         <div>
           <div class="title">国服官网公告</div>
-          <div class="hint">每天 04:10 自动同步官网最新公告；也可手动触发。点击标题跳转官网原文。</div>
+          <div class="hint">服务启动或公告库为空时自动同步一次，之后每天 04:10 更新；也可手动触发。点击标题跳转官网原文。</div>
         </div>
         <div class="toolbar-right">
           <el-button v-if="store.isAdmin" size="small" type="primary" plain :loading="syncing" @click="doSync">立即同步</el-button>
         </div>
       </div>
 
-      <el-table :data="items" size="small" style="width: 100%" v-loading="loading">
+      <el-table v-if="items.length || loading" :data="items" size="small" style="width: 100%" v-loading="loading">
         <el-table-column label="标题" min-width="260">
           <template #default="{ row }">
             <a v-if="row.url" :href="row.url" target="_blank" rel="noopener noreferrer" class="news-link">{{ row.title }}</a>
@@ -29,6 +29,10 @@
           <template #default="{ row }">{{ formatDate(row.occurredAt) }}</template>
         </el-table-column>
       </el-table>
+
+      <el-empty v-if="!items.length && !loading" description="暂无公告，同步后将自动显示">
+        <el-button v-if="store.isAdmin" size="small" type="primary" plain :loading="syncing" @click="doSync">立即同步</el-button>
+      </el-empty>
 
       <el-pagination
         v-if="total > pageSize"
