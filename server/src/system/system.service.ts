@@ -1,16 +1,35 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { LessThan, Repository } from 'typeorm';
+import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { gzipSync, gunzipSync } from 'zlib';
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'fs/promises';
 import { basename, dirname, join, resolve } from 'path';
 import { EveAccount } from '../common/entities/eve-account.entity';
+import { SyncLog } from '../common/entities/sync-log.entity';
+import { EsiWriteAudit } from '../common/entities/esi-write-audit.entity';
+import { CorpGrantAudit } from '../common/entities/corp-grant-audit.entity';
+import { Notification } from '../notify/notification.entity';
+import { AssetLog } from '../assets/asset-log.entity';
+import { StructureAlert } from '../structures/structure-alert.entity';
+import { VisitorAlert } from '../visitor-alerts/visitor-alert.entity';
 import { SyncStatusService } from '../common/sync-status.service';
 
 const BACKUP_NAME_RE = /^eveman-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.db\.gz$/;
 const MAX_COMPRESSED_BYTES = 512 * 1024 * 1024;
 const SQLITE_HEADER = 'SQLite format 3\0';
+
+/** 数据库定期清理的默认保留天数（可通过 DB_CLEANUP_*_DAYS 覆盖） */
+const DEFAULT_RETENTION = {
+  syncLogs: 30,
+  esiWriteAudits: 90,
+  corpGrantAudits: 180,
+  notifications: 30,
+  assetLogs: 180,
+  structureAlerts: 90,
+  visitorAlerts: 30,
+};
 
 @Injectable()
 export class SystemService implements OnModuleInit, OnModuleDestroy {
@@ -18,9 +37,21 @@ export class SystemService implements OnModuleInit, OnModuleDestroy {
   private backupTimer: NodeJS.Timeout | null = null;
   constructor(
     @InjectRepository(EveAccount) private readonly accounts: Repository<EveAccount>,
+    @InjectRepository(SyncLog) private readonly syncLogs: Repository<SyncLog>,
+    @InjectRepository(EsiWriteAudit) private readonly esiWriteAudits: Repository<EsiWriteAudit>,
+    @InjectRepository(CorpGrantAudit) private readonly corpGrantAudits: Repository<CorpGrantAudit>,
+    @InjectRepository(Notification) private readonly notifications: Repository<Notification>,
+    @InjectRepository(AssetLog) private readonly assetLogs: Repository<AssetLog>,
+    @InjectRepository(StructureAlert) private readonly structureAlerts: Repository<StructureAlert>,
+    @InjectRepository(VisitorAlert) private readonly visitorAlerts: Repository<VisitorAlert>,
     private readonly config: ConfigService,
     @Optional() private readonly statusStore?: SyncStatusService,
   ) {}
+
+  private readDays(key: keyof typeof DEFAULT_RETENTION): number {
+    const raw = Number(this.config.get<string>(`DB_CLEANUP_${key.toUpperCase()}_DAYS`, String(DEFAULT_RETENTION[key])));
+    return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : DEFAULT_RETENTION[key];
+  }
 
   /** 模块启动后开启每日自动备份（可经 BACKUP_ENABLED 关闭，默认开启） */
   onModuleInit() {
@@ -34,6 +65,76 @@ export class SystemService implements OnModuleInit, OnModuleDestroy {
 
   onModuleDestroy() {
     if (this.backupTimer) clearInterval(this.backupTimer);
+  }
+
+  /**
+   * 每天 04:30 清理过期日志/告警（与公开情报 04:00、备份错开）。
+   * 仅删除纯流水/审计/告警数据；财务统计与全量重算依赖的表一律不按时间删除。
+   */
+  @Cron('30 4 * * *', { name: 'db-cleanup' })
+  async scheduledCleanup() {
+    const enabled = this.config.get<string>('DB_CLEANUP_ENABLED', 'true') !== 'false';
+    if (!enabled) return;
+    try {
+      const result = await this.cleanup('schedule');
+      this.logger.log(`定时清理完成：${result.scaleText}`);
+    } catch (e: any) {
+      this.logger.warn(`定时清理失败: ${e?.message || e}`);
+    }
+  }
+
+  /** 手动/定时执行过期数据清理，返回各表删除行数 */
+  async cleanup(source: 'manual' | 'schedule' = 'manual') {
+    const t0 = Date.now();
+    const dayMs = 24 * 3600 * 1000;
+    const cutoff = (days: number) => new Date(Date.now() - days * dayMs);
+    const del = async (repo: Repository<any>, days: number) => {
+      const r = await repo.delete({ createdAt: LessThan(cutoff(days)) } as any);
+      return r.affected ?? 0;
+    };
+
+    const scale: Record<string, number> = {
+      syncLogs: await del(this.syncLogs, this.readDays('syncLogs')),
+      esiWriteAudits: await del(this.esiWriteAudits, this.readDays('esiWriteAudits')),
+      corpGrantAudits: await del(this.corpGrantAudits, this.readDays('corpGrantAudits')),
+      assetLogs: await del(this.assetLogs, this.readDays('assetLogs')),
+    };
+
+    // 站内信：已读且过期的才删，未读消息保留，避免用户遗漏
+    const notifyCutoff = cutoff(this.readDays('notifications'));
+    scale.notifications = (
+      await this.notifications.createQueryBuilder()
+        .delete()
+        .where('createdAt < :cutoff', { cutoff: notifyCutoff })
+        .andWhere('read = :read', { read: true })
+        .execute()
+    ).affected ?? 0;
+
+    // 告警：已处理且过期的才删，未处理告警保留供人工跟进
+    const alertCutoff = cutoff(this.readDays('structureAlerts'));
+    scale.structureAlerts = (
+      await this.structureAlerts.createQueryBuilder()
+        .delete()
+        .where('createdAt < :cutoff', { cutoff: alertCutoff })
+        .andWhere('resolved = :resolved', { resolved: true })
+        .execute()
+    ).affected ?? 0;
+
+    scale.visitorAlerts = await del(this.visitorAlerts, this.readDays('visitorAlerts'));
+
+    const total = Object.values(scale).reduce((a, b) => a + b, 0);
+    const scaleText = Object.entries(scale)
+      .filter(([, n]) => n > 0)
+      .map(([k, n]) => `${k} ${n}`)
+      .join(' / ') || '无需清理';
+    this.statusStore?.record('cleanup', {
+      durationMs: Date.now() - t0,
+      status: 'success',
+      source,
+      scale,
+      scaleText: `共清理 ${total} 行${scaleText === '无需清理' ? '' : `（${scaleText}）`}`,
+    });
+    return { ok: true, deleted: scale, total, scaleText };
   }
 
   private backupDir(): string {

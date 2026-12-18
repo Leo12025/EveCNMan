@@ -53,4 +53,12 @@ export class SystemController {
   encryptLegacy() {
     return this.system.encryptLegacyTokens();
   }
+
+  /** 超级管理员：手动清理过期日志/告警（定时任务每天 04:30 自动执行） */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
+  @Post('cleanup')
+  cleanup() {
+    return this.system.cleanup();
+  }
 }
