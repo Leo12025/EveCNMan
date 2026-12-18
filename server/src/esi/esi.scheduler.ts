@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { Repository } from 'typeorm';
 import { EveAccount } from '../common/entities/eve-account.entity';
-import { EsiSyncService } from './esi.sync.service';
+import { EsiTokenService } from './esi-token.service';
 import { SyncStatusService } from '../common/sync-status.service';
 
 /**
@@ -17,7 +17,7 @@ export class EsiSchedulerService {
 
   constructor(
     @InjectRepository(EveAccount) private readonly accounts: Repository<EveAccount>,
-    private readonly sync: EsiSyncService,
+    private readonly tokens: EsiTokenService,
     private readonly statusStore: SyncStatusService,
   ) {}
 
@@ -35,9 +35,8 @@ export class EsiSchedulerService {
     let failed = 0;
     for (const a of accounts) {
       try {
-        await this.sync.refreshAccountToken(a);
+        await this.tokens.refresh(a, { force: true });
         refreshed++;
-        this.logger.log(`刷新 token 成功: ${a.characterName}`);
       } catch (e: any) {
         failed++;
         this.logger.warn(`刷新 token 失败 ${a.characterName}: ${e.message}`);

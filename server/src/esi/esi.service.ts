@@ -95,6 +95,16 @@ export class EsiService {
   private cooldownUntil = 0;
   private lastRequestAt = 0;
 
+  /**
+   * refresh_token 轮换追踪（国服每次刷新都会轮换，旧值立即失效）。
+   * 多个同步任务并发刷新同一账号时，后到者可能仍持有已被轮换的旧 token；
+   * 这里把「旧→新」串成链，让后到者自动换到当前有效值，避免 invalid_grant「假失效」。
+   * 仅进程内有效：重启后各业务从 DB 重读最新 token，链条自然失效。
+   */
+  private readonly rtRotation = new Map<string, string>();
+  /** 按 refresh_token 串行的刷新链：同一枚 token 不会被并发 exchange */
+  private readonly rtChains = new Map<string, Promise<unknown>>();
+
   constructor() {
     // 官方无申请渠道：默认复用官方 ESI 网页自带 client_id（第三方工具/KB网均用此 ID）
     const DEFAULT_CLIENT_ID = 'bc90aa496a404724a93f41b4f4e97761';
@@ -264,14 +274,58 @@ export class EsiService {
     return this.tokenRequest(body);
   }
 
-  /** refresh_token 刷新 access token */
+  /**
+   * refresh_token 刷新 access token。
+   * 国服 refresh_token 每次刷新后轮换，旧值立即失效；多个并发同步任务可能持有同一账号的旧 token。
+   * 这里做两件事保证「短 token 过期能衔接上」：
+   * 1. 跟随轮换链把入参换成当前有效 token；
+   * 2. 按当前 token 串行 exchange，避免同一枚 token 被并发使用。
+   */
   async refreshAccessToken(refreshToken: string): Promise<TokenPair> {
+    const key = this.followRotation(refreshToken);
+    const prev = this.rtChains.get(key) ?? Promise.resolve();
+    const task = prev.catch(() => undefined).then(() => {
+      // 排队期间前序项可能刚完成轮换，再跟随一次
+      return this.doRefreshToken(this.followRotation(key));
+    });
+    const tail = task.catch(() => undefined);
+    this.rtChains.set(key, tail);
+    tail.then(() => {
+      if (this.rtChains.get(key) === tail) this.rtChains.delete(key);
+    });
+    return task;
+  }
+
+  /** 沿轮换链走到仍未被替换的最新 refresh_token */
+  private followRotation(token: string): string {
+    let current = token;
+    const seen = new Set<string>();
+    while (this.rtRotation.has(current) && !seen.has(current)) {
+      seen.add(current);
+      current = this.rtRotation.get(current)!;
+    }
+    return current;
+  }
+
+  /** 真正执行一次 token exchange，并记录轮换映射 */
+  private async doRefreshToken(refreshToken: string): Promise<TokenPair> {
     const body = new URLSearchParams({
       grant_type: 'refresh_token',
       client_id: this.clientId,
       refresh_token: refreshToken,
     });
-    return this.tokenRequest(body);
+    const pair = await this.tokenRequest(body);
+    if (pair.refreshToken && pair.refreshToken !== refreshToken) {
+      this.rtRotation.set(refreshToken, pair.refreshToken);
+      // 控制内存占用：超过上限时丢掉最早的轮换记录
+      if (this.rtRotation.size > 1000) {
+        for (const old of this.rtRotation.keys()) {
+          if (this.rtRotation.size <= 500) break;
+          this.rtRotation.delete(old);
+        }
+      }
+    }
+    return pair;
   }
 
   private async tokenRequest(body: URLSearchParams): Promise<TokenPair> {

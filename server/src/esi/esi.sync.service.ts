@@ -33,6 +33,7 @@ import { Recruit } from '../members/recruit.entity';
 import { RecruitGate } from '../members/recruit-gate.entity';
 import { MembersService } from '../members/members.service';
 import { EsiService } from './esi.service';
+import { EsiTokenService } from './esi-token.service';
 import { StructuresService } from '../structures/structures.service';
 import { NotifyService } from '../notify/notify.service';
 import { ContractsService } from '../contracts/contracts.service';
@@ -379,6 +380,7 @@ export class EsiSyncService {
     private readonly notify: NotifyService,
     private readonly dataSource: DataSource,
     @Optional() private readonly contracts?: ContractsService,
+    @Optional() private readonly tokenService?: EsiTokenService,
   ) {}
 
   /** 从物品字典批量解析技能 type_id -> {name, groupId, categoryId}，字典缺失时回退空名称 */
@@ -493,19 +495,28 @@ export class EsiSyncService {
       return await fn(account.accessToken);
     } catch (e: any) {
       if (!account.refreshToken || !needRefresh(e)) throw e;
-      let pair;
+      let token: string;
       try {
-        pair = await this.esi.refreshAccessToken(account.refreshToken);
+        // 统一入口：串行刷新 + 双表回写，避免与其他同步任务竞争同一枚 refresh_token
+        token = this.tokenService
+          ? await this.tokenService.refresh(account)
+          : await this.refreshAccountTokenLegacy(account);
       } catch (refreshError: any) {
         throw new Error(`SSO 授权已失效，请重新完成授权：${refreshError?.message || refreshError}`);
       }
-      account.accessToken = pair.accessToken;
-      account.tokenExpiresAt = new Date(Date.now() + pair.expiresIn * 1000);
-      if (pair.refreshToken) account.refreshToken = pair.refreshToken;
-      await this.accounts.save(account);
       // 刷新成功后的重试仍 403 属于权限不足，交给调用方按业务域提示，不再冒充刷新失败
-      return await fn(account.accessToken);
+      return await fn(token);
     }
+  }
+
+  /** 无 tokenService 时的旧刷新逻辑（仅测试/兼容场景），只回写镜像 */
+  private async refreshAccountTokenLegacy(account: EveAccount): Promise<string> {
+    const pair = await this.esi.refreshAccessToken(account.refreshToken);
+    account.accessToken = pair.accessToken;
+    account.tokenExpiresAt = new Date(Date.now() + pair.expiresIn * 1000);
+    if (pair.refreshToken) account.refreshToken = pair.refreshToken;
+    await this.accounts.save(account);
+    return pair.accessToken;
   }
 
   private async snapshot(ownerType: 'character' | 'corporation', ownerId: number, partial: Record<string, any>) {
@@ -1450,16 +1461,28 @@ export class EsiSyncService {
         unavailableMessage = `${director.characterName} 的 SSO 授权已过期，请重新完成授权`;
       } else {
         try {
-          const pair = await this.esi.refreshAccessToken(director.refreshToken);
-          director.accessToken = pair.accessToken;
-          director.tokenExpiresAt = new Date(Date.now() + pair.expiresIn * 1000);
-          if (pair.refreshToken) director.refreshToken = pair.refreshToken;
-          if (pair.scopes) {
-            director.scopes = pair.scopes;
-            const refreshed = pair.scopes.split(/\s+/).filter(Boolean);
-            scopes.splice(0, scopes.length, ...refreshed);
+          if (this.tokenService) {
+            const token = await this.tokenService.refresh(director);
+            director.accessToken = token;
+            // 统一服务已从 DB 重读并双表回写；同步 scopes 供本次同步使用
+            const latest = await this.accounts.findOne({ where: { id: director.id } });
+            if (latest?.scopes) {
+              director.scopes = latest.scopes;
+              const refreshed = latest.scopes.split(/\s+/).filter(Boolean);
+              scopes.splice(0, scopes.length, ...refreshed);
+            }
+          } else {
+            const pair = await this.esi.refreshAccessToken(director.refreshToken);
+            director.accessToken = pair.accessToken;
+            director.tokenExpiresAt = new Date(Date.now() + pair.expiresIn * 1000);
+            if (pair.refreshToken) director.refreshToken = pair.refreshToken;
+            if (pair.scopes) {
+              director.scopes = pair.scopes;
+              const refreshed = pair.scopes.split(/\s+/).filter(Boolean);
+              scopes.splice(0, scopes.length, ...refreshed);
+            }
+            await this.accounts.save(director);
           }
-          await this.accounts.save(director);
         } catch (e: any) {
           unavailableMessage = `${director.characterName} 的 SSO 授权已失效，请重新完成授权：${e?.message || e}`;
         }

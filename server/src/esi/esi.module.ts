@@ -1,6 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { EsiService } from './esi.service';
+import { EsiTokenService } from './esi-token.service';
 import { EsiSyncService } from './esi.sync.service';
 import { EsiSchedulerService } from './esi.scheduler';
 import { EsiController } from './esi.controller';
@@ -43,7 +44,7 @@ import { NotifyModule } from '../notify/notify.module';
     ]),
   ],
   controllers: [EsiController],
-  providers: [EsiService, EsiSyncService, EsiSchedulerService],
-  exports: [EsiService, EsiSyncService],
+  providers: [EsiService, EsiTokenService, EsiSyncService, EsiSchedulerService],
+  exports: [EsiService, EsiTokenService, EsiSyncService],
 })
 export class EsiModule {}
