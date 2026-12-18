@@ -25,6 +25,47 @@ def pick(obj: Any, *keys: str, default: Any = "") -> Any:
     return default
 
 
+# 建筑状态中文映射（与 eveMan 前端 StructuresView.vue 保持一致）
+STRUCTURE_STATE_LABELS = {
+    "online": "在线",
+    "online_deprecated": "在线（旧版）",
+    "fitting_invulnerable": "装配保护",
+    "shield_vulnerable": "护盾易损",
+    "armor_vulnerable": "装甲易损",
+    "hull_vulnerable": "结构易损",
+    "armor_reinforce": "装甲加固",
+    "hull_reinforce": "结构加固",
+    "anchoring": "锚定中",
+    "unanchoring": "解锚中",
+    "anchor_vulnerable": "锚定易损",
+    "deploy_vulnerable": "部署易损",
+    "onlining_vulnerable": "上线易损",
+    "unanchored": "已解锚",
+    "unknown": "未知",
+}
+
+
+def structure_state_text(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    return STRUCTURE_STATE_LABELS.get(raw, raw)
+
+
+def fuel_hours_text(value: Any) -> str:
+    """剩余燃料小时 → 可读文本；兼容后端 fuelHoursLeft / fuelExpiresHours。"""
+    if value in (None, ""):
+        return ""
+    try:
+        hours = float(value)
+    except (TypeError, ValueError):
+        return ""
+    if hours <= 0:
+        return "已耗尽"
+    days = hours / 24
+    return f"{days:.1f} 天" if days >= 1 else f"{int(hours)} 小时"
+
+
 def clip(value: Any, length: int = 60) -> str:
     text = str(value if value is not None else "")
     text = " ".join(text.split())
@@ -337,17 +378,23 @@ def render_structures(stats: Any, items: Any, alerts: Any, max_items: int = 8) -
         parts.append("列表：")
         for item in rows[: max(1, min(max_items, 6))]:
             if isinstance(item, dict):
-                parts.append(
-                    _row(
-                        item,
-                        [
-                            ("名称", ("name", "structureName")),
-                            ("星系", ("systemName",)),
-                            ("状态", ("state", "status")),
-                            ("燃料", ("fuel", "fuelLevel")),
-                        ],
-                    )
+                chunks = []
+                name = pick(item, "name", "structureName")
+                if name not in (None, ""):
+                    chunks.append(f"名称 {clip(name)}")
+                system = pick(item, "systemName")
+                if system not in (None, ""):
+                    chunks.append(f"星系 {clip(system)}")
+                # 状态与剩余燃料是建筑最重要的两个参数，始终展示（即使名称/星系缺失）
+                state = structure_state_text(pick(item, "state", "status"))
+                if state:
+                    chunks.append(f"状态 {clip(state)}")
+                fuel = fuel_hours_text(
+                    pick(item, "fuelHoursLeft", "fuelExpiresHours", "fuel", "fuelLevel")
                 )
+                if fuel:
+                    chunks.append(f"剩余燃料 {fuel}")
+                parts.append(" - " + " | ".join(chunks) if chunks else " - " + clip(item, 80))
     alert_rows = as_list(alerts)
     if alert_rows:
         parts.append("预警：")

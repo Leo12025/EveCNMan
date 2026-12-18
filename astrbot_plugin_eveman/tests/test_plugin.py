@@ -45,6 +45,7 @@ from astrbot_plugin_eveman.crypto import decrypt_token, encrypt_token  # noqa: E
 from astrbot_plugin_eveman.render import (  # noqa: E402
     render_market,
     render_overview,
+    render_structures,
     render_taxes,
 )
 from astrbot_plugin_eveman.reports import build_report, resolve_org  # noqa: E402
@@ -85,6 +86,29 @@ class TestRender(unittest.TestCase):
         )
         self.assertIn("区域比价", text)
         self.assertIn("10000002", text)
+
+    def test_structures_show_state_and_fuel(self) -> None:
+        text = render_structures(
+            {},
+            [{
+                "name": "Keepstar",
+                "systemName": "Jita",
+                "state": "shield_vulnerable",
+                "fuelHoursLeft": 60,
+            }],
+            [],
+        )
+        self.assertIn("状态 护盾易损", text)
+        self.assertIn("剩余燃料 2.5 天", text)
+
+    def test_structures_fuel_exhausted(self) -> None:
+        text = render_structures(
+            {},
+            [{"name": "Astrahus", "state": "online", "fuelHoursLeft": 0}],
+            [],
+        )
+        self.assertIn("状态 在线", text)
+        self.assertIn("剩余燃料 已耗尽", text)
 
 
 class TestReports(unittest.IsolatedAsyncioTestCase):

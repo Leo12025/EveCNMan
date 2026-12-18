@@ -19,6 +19,7 @@ from .render import (
     render_auth_health,
     render_backups,
     render_insight,
+    structure_state_text,
 )
 
 REPORT_LABELS = {
@@ -72,7 +73,7 @@ def _parse_hours(value: Any) -> float | None:
 
 
 def _fuel_days(structure: dict) -> int | None:
-    hours = pick(structure, "fuelExpiresHours")
+    hours = pick(structure, "fuelHoursLeft", "fuelExpiresHours")
     if hours in (None, ""):
         hours = _parse_hours(pick(structure, "fuelExpiresAt"))
     else:
@@ -218,7 +219,7 @@ async def _report_fuel(api, org_id, limit, *, fuel_warning_hours=72, **_) -> tup
     rows = [row for row in as_list(await api.get("structures", params=params)) if isinstance(row, dict)]
     warning = []
     for row in rows:
-        hours = pick(row, "fuelExpiresHours")
+        hours = pick(row, "fuelHoursLeft", "fuelExpiresHours")
         hours_value = _parse_hours(pick(row, "fuelExpiresAt")) if hours in (None, "") else _parse_hours(hours)
         if hours_value is not None and hours_value <= float(fuel_warning_hours):
             warning.append((_fuel_days(row), row))
@@ -227,10 +228,11 @@ async def _report_fuel(api, org_id, limit, *, fuel_warning_hours=72, **_) -> tup
     warning.sort(key=lambda item: item[0] if item[0] is not None else 999)
     lines = [f"建筑燃料报告（阈值 {int(float(fuel_warning_hours))} 小时）"]
     for days, row in warning[:limit]:
+        state = structure_state_text(pick(row, "state", "status"))
         lines.append(
             f"- {clip(pick(row, 'name', default=pick(row, 'typeName', default='未知建筑')), 30)} "
             f"{clip(pick(row, 'systemName', default=''), 16)} "
-            f"剩余约 {days} 天 | {clip(pick(row, 'state', default=''), 20)}"
+            f"剩余约 {days} 天 | {clip(state, 20)}"
         )
     return "\n".join(lines), None
 
