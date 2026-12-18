@@ -63,9 +63,9 @@ const syncing = ref(false);
 async function load() {
   loading.value = true;
   try {
-    const { data } = await newsApi.list(page.value, pageSize);
-    items.value = data.items || [];
-    total.value = data.total || 0;
+    const res = await newsApi.list(page.value, pageSize);
+    items.value = res.items || [];
+    total.value = res.total || 0;
   } finally {
     loading.value = false;
   }
@@ -79,8 +79,8 @@ function onPage(p: number) {
 async function doSync() {
   syncing.value = true;
   try {
-    const { data } = await newsApi.sync();
-    ElMessage.success(`同步完成：列表 ${data.listed} 条，新增 ${data.added} 条`);
+    const res = await newsApi.sync();
+    ElMessage.success(`同步完成：列表 ${res.listed} 条，新增 ${res.added} 条`);
     page.value = 1;
     await load();
   } finally {
