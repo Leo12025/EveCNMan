@@ -10,6 +10,8 @@ import { EsiService } from '../esi/esi.service';
 import { AccessActor, CorpAccessService } from '../access/corp-access.service';
 import { EveAccount } from '../common/entities/eve-account.entity';
 import { EveAccountToken } from '../common/entities/eve-account-token.entity';
+import { Diplomacy } from '../common/entities';
+import { CharacterSkill } from '../common/entities/skill.entity';
 import { CreateOrderDto, CreateWatchDto, ImportOrdersDto, ListOrdersDto } from './dto/market.dto';
 import { UniverseService } from '../universe/universe.service';
 
@@ -29,6 +31,31 @@ function fmtIsk(v: number): string {
   return Number(v || 0).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 }
 
+/** 按剩余挂单量加权的最优 5% 订单均价；空单簿返回 0 */
+function weightedTop(orders: any[], ratio: number, descending: boolean): number {
+  const sorted = [...orders].sort((a, b) =>
+    descending ? Number(b.price) - Number(a.price) : Number(a.price) - Number(b.price));
+  const picked = sorted.slice(0, Math.max(1, Math.ceil(sorted.length * ratio)));
+  if (!picked.length) return 0;
+  const volume = picked.reduce((n, o) => n + (Number(o.volume_remain) || 0), 0);
+  if (volume <= 0) return Number(picked[0].price) || 0;
+  return picked.reduce((n, o) => n + (Number(o.price) || 0) * (Number(o.volume_remain) || 0), 0) / volume;
+}
+
+function median(values: number[]): number {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function volatilityRating(pct: number): string {
+  if (pct < 10) return '稳定';
+  if (pct < 30) return '小幅波动';
+  if (pct < 60) return '波动大';
+  return '剧烈波动';
+}
+
 @Injectable()
 export class MarketService {
   private readonly logger = new Logger(MarketService.name);
@@ -36,6 +63,9 @@ export class MarketService {
   private priceSyncRunning = false;
   private watchRefreshRunning = false;
   private importRunning = false;
+  /** 市场详情快照缓存：订单变化快，60 秒即过期；相同 key 的请求共用一次拉取 */
+  private readonly detailCache = new Map<string, { at: number; value: any }>();
+  private readonly detailInflight = new Map<string, Promise<any>>();
 
   constructor(
     @InjectRepository(MarketOrder) private readonly orders: Repository<MarketOrder>,
@@ -47,6 +77,8 @@ export class MarketService {
     private readonly esi: EsiService,
     private readonly access?: CorpAccessService,
     @Optional() private readonly universe?: UniverseService,
+    @Optional() @InjectRepository(CharacterSkill) private readonly skills?: Repository<CharacterSkill>,
+    @Optional() @InjectRepository(Diplomacy) private readonly diplomacy?: Repository<Diplomacy>,
   ) {}
 
   // ------------------------------------------------------------ 挂单台账 ----
@@ -277,6 +309,161 @@ export class MarketService {
       lowest: r.lowest,
       volume: r.volume,
     }));
+  }
+
+  // ------------------------------------------------------------ 市场详情 ----
+
+  /** 市场详情聚合：订单簿 + 30 天历史 + 全服参考价 + 个性化税率 */
+  async detail(typeId: number, regionId: number, days = 30, actor?: AccessActor) {
+    if (!Number.isFinite(typeId) || typeId <= 0 || !Number.isFinite(regionId) || regionId <= 0) {
+      throw new BadRequestException('typeId 与 regionId 必须为正整数');
+    }
+    if (!(await this.hasVisibility(actor))) {
+      return { typeId, regionId, visible: false, rating: '无权查看', tradeDays: `0/${days}` };
+    }
+    const safeDays = Math.min(365, Math.max(1, Math.floor(Number(days) || 30)));
+    const [snapshot, tax, names] = await Promise.all([
+      this.marketSnapshot(regionId, typeId, safeDays),
+      this.estimateTax(actor),
+      this.resolveMarketNames(typeId, regionId),
+    ]);
+
+    const valid = (o: any) => Number(o?.price) > 0 && Number(o?.volume_remain) > 0;
+    const buys = snapshot.orders.filter((o: any) => o?.is_buy_order && valid(o));
+    const sells = snapshot.orders.filter((o: any) => !o?.is_buy_order && valid(o));
+    const bestBuy = Math.max(0, ...buys.map((o: any) => Number(o.price)));
+    const bestSellRaw = Math.min(Infinity, ...sells.map((o: any) => Number(o.price)));
+    const bestSell = Number.isFinite(bestSellRaw) ? bestSellRaw : 0;
+    const buyVolume = buys.reduce((n: number, o: any) => n + Number(o.volume_remain), 0);
+    const sellVolume = sells.reduce((n: number, o: any) => n + Number(o.volume_remain), 0);
+    const midPrice = (bestBuy + bestSell) / 2;
+    const spread = Math.max(0, bestSell - bestBuy);
+    const spreadPct = midPrice > 0 ? (spread / midPrice) * 100 : 0;
+    const profit = bestSell * (1 - tax.rate) - bestBuy;
+    const profitRatePct = bestBuy > 0 ? (profit / bestBuy) * 100 : 0;
+
+    const series = snapshot.history || [];
+    const volumes = series.map((r: any) => Number(r.volume) || 0);
+    const avgs = series.map((r: any) => Number(r.avgPrice) || 0).filter((v: number) => v > 0);
+    const traded = volumes.filter((v: number) => v > 0).length;
+    const dailyVolume = series.length ? volumes.reduce((a: number, b: number) => a + b, 0) / series.length : 0;
+    const last = series[series.length - 1] as any;
+    const avgPriceChangePct = avgs.length > 1 ? ((avgs[avgs.length - 1] - avgs[0]) / avgs[0]) * 100 : 0;
+    const minAvg = avgs.length ? Math.min(...avgs) : 0;
+    const maxAvg = avgs.length ? Math.max(...avgs) : 0;
+    const volatilityPct = minAvg > 0 ? ((maxAvg - minAvg) / minAvg) * 100 : 0;
+    const intradayPct = last && Number(last.lowest) > 0
+      ? ((Number(last.highest) - Number(last.lowest)) / Number(last.lowest)) * 100 : 0;
+    const median30 = median(avgs);
+    const deviationPct = median30 > 0 ? ((bestSell - median30) / median30) * 100 : 0;
+
+    return {
+      typeId, regionId, days: safeDays,
+      typeName: names[typeId] || `#${typeId}`,
+      regionName: names[regionId] || `#${regionId}`,
+      updatedAt: new Date().toISOString(),
+      visible: true,
+      bestSell, bestBuy, midPrice, spread, spreadPct,
+      sellOrders: sells.length, sellVolume, buyOrders: buys.length, buyVolume,
+      taxRate: tax.rate, taxEstimate: tax,
+      profit, profitRatePct,
+      dailyVolume, avgPriceChangePct, globalAvg: snapshot.globalAvg,
+      rating: volatilityRating(volatilityPct),
+      tradeDayCount: traded, tradeDays: `${traded}/${safeDays}`,
+      volatilityPct, intradayPct,
+      buySellRatio: sellVolume > 0 ? buyVolume / sellVolume : 0,
+      top5SellPrice: weightedTop(sells, 0.05, false),
+      top5BuyPrice: weightedTop(buys, 0.05, true),
+      median30, deviationPct,
+    };
+  }
+
+  /** 60 秒快照 + 单飞：多用户同时打开抽屉只打一次 ESI */
+  private async marketSnapshot(regionId: number, typeId: number, days: number) {
+    const key = `${regionId}:${typeId}:${days}`;
+    const cached = this.detailCache.get(key);
+    if (cached && Date.now() - cached.at < 60_000) return cached.value;
+    const inflight = this.detailInflight.get(key);
+    if (inflight) return inflight;
+    const task = (async () => {
+      const [orders, history, global] = await Promise.all([
+        this.esi.getMarketOrders(regionId, typeId).catch(() => [] as any[]),
+        this.historyTrend(regionId, typeId, '', days).catch(() => [] as any[]),
+        this.prices.findOne({ where: { typeId } }).catch(() => null),
+      ]);
+      const value = { orders: orders || [], history: history || [], globalAvg: Number(global?.averagePrice || 0) };
+      this.detailCache.set(key, { at: Date.now(), value });
+      return value;
+    })();
+    this.detailInflight.set(key, task);
+    try {
+      return await task;
+    } finally {
+      this.detailInflight.delete(key);
+    }
+  }
+
+  private async resolveMarketNames(typeId: number, regionId: number) {
+    if (!this.universe) return {} as Record<number, string>;
+    try {
+      return await this.universe.resolve([typeId, regionId]) || {};
+    } catch {
+      return {} as Record<number, string>;
+    }
+  }
+
+  /**
+   * 税率估算：会计学每级 -0.5%，经纪人关系每级 -0.1%，
+   * 外交蓝名单声望每点 -0.15%（最多 -1.5%）。仅作估算，实际以交易站点为准。
+   */
+  private async estimateTax(actor?: AccessActor) {
+    const baseTax = 0.08;
+    const baseBroker = 0.01;
+    const fallback = {
+      rate: baseTax + baseBroker, transactionTax: baseTax, brokerFee: baseBroker,
+      accountingLevel: 0, brokerLevel: 0, standing: 0, standingBonus: 0,
+      source: 'default', note: '未读取到角色技能/外交数据，按基础税率估算',
+    };
+    if (!actor || !this.skills || !this.diplomacy || !this.access) return fallback;
+
+    let scope: Awaited<ReturnType<CorpAccessService['scopeFor']>>;
+    try { scope = await this.access.scopeFor(actor); } catch { return fallback; }
+
+    let accounting = 0;
+    let broker = 0;
+    try {
+      const qb = this.skills.createQueryBuilder('s')
+        .where('(s.skillId IN (:...ids) OR LOWER(s.name) IN (:...names))', {
+          ids: [16622, 34489],
+          names: ['accounting', '会计学', 'broker relations', '经纪人关系'],
+        });
+      if (!scope.unrestricted && scope.characterIds.length) {
+        qb.andWhere('s.characterId IN (:...cids)', { cids: scope.characterIds });
+      }
+      for (const row of await qb.getMany()) {
+        const id = Number(row.skillId);
+        const name = String(row.name || '').toLowerCase();
+        const level = Math.max(0, Math.min(5, Number(row.trainedLevel) || 0));
+        if (id === 16622 || name === 'accounting' || name === '会计学') accounting = Math.max(accounting, level);
+        if (id === 34489 || name.includes('broker') || name.includes('经纪人')) broker = Math.max(broker, level);
+      }
+    } catch { /* 技能表不可用时退回基础税率 */ }
+
+    let standing = 0;
+    try {
+      const qb = this.diplomacy.createQueryBuilder('d').where("d.relation = 'blue'");
+      if (!scope.unrestricted && scope.orgIds.length) qb.andWhere('d.orgId IN (:...oids)', { oids: scope.orgIds });
+      standing = Math.max(0, ...(await qb.getMany()).map((d) => Number(d.standing) || 0));
+    } catch { /* 外交表不可用时忽略声望加成 */ }
+
+    const standingBonus = Math.min(0.015, standing * 0.0015);
+    const transactionTax = Math.max(0, baseTax - accounting * 0.005 - standingBonus);
+    const brokerFee = Math.max(0.005, baseBroker - broker * 0.001);
+    return {
+      rate: transactionTax + brokerFee, transactionTax, brokerFee,
+      accountingLevel: accounting, brokerLevel: broker, standing, standingBonus,
+      source: 'estimate', note: '按会计学/经纪人关系技能与外交蓝名单声望估算，实际税率以交易站点为准',
+    };
   }
 
   // ------------------------------------------------------------ 参考价同步 ----

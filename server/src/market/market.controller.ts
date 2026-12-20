@@ -74,6 +74,17 @@ export class MarketController {
     return this.svc.listWatches(typeId ? +typeId : undefined, user);
   }
 
+  /** 市场详情：订单簿 + 历史 + 参考价 + 技能/声望税率估算 */
+  @Get('detail')
+  detail(
+    @Query('typeId') typeId: string,
+    @Query('regionId') regionId: string,
+    @Query('days') days: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.svc.detail(+typeId, +regionId, days ? +days : 30, user);
+  }
+
   @Get('compare')
   compare(@Query('typeId') typeId: string, @Query('regions') regions: string, @CurrentUser() user: AuthUser) {
     const ids = (regions || '').split(',').map((r) => +r).filter(Boolean);

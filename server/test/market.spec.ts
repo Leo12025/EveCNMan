@@ -29,6 +29,15 @@ function qbWith(rows: any[]) {
   return qb;
 }
 
+function qbWithRows(rows: any[]) {
+  const qb: any = {
+    where: jest.fn(() => qb),
+    andWhere: jest.fn(() => qb),
+    getMany: jest.fn(async () => rows),
+  };
+  return qb;
+}
+
 function createService(overrides: Record<string, any> = {}) {
   const defaults: Record<string, any> = {
     orders: {
@@ -52,7 +61,7 @@ function createService(overrides: Record<string, any> = {}) {
       findOne: jest.fn(async () => null),
       createQueryBuilder: jest.fn(() => qbWith([])),
     },
-    prices: { save: jest.fn(async (v: any) => v), find: jest.fn(async () => []) },
+    prices: { save: jest.fn(async (v: any) => v), find: jest.fn(async () => []), findOne: jest.fn(async () => null) },
     accounts: { find: jest.fn(async () => []), save: jest.fn(async (v: any) => v) },
     tokens: { findOne: jest.fn(async () => null), save: jest.fn(async (v: any) => v) },
     esi: {
@@ -72,12 +81,14 @@ function createService(overrides: Record<string, any> = {}) {
       applyOrgColumnScope: jest.fn(),
       isPlatformPrivileged: jest.fn(() => true),
     },
+    skills: { createQueryBuilder: jest.fn(() => qbWithRows([])) },
+    diplomacy: { createQueryBuilder: jest.fn(() => qbWithRows([])) },
   };
   const deps = { ...defaults, ...overrides };
   const service = new MarketService(
     deps.orders, deps.watches, deps.history, deps.prices,
     deps.accounts, deps.tokens, deps.esi, deps.access,
-    overrides.universe,
+    overrides.universe, deps.skills, deps.diplomacy,
   );
   return { service, deps };
 }
@@ -354,6 +365,72 @@ describe('MarketService ESI 订单导入', () => {
 
     expect(universe.resolve).toHaveBeenCalledWith([587, 10000002]);
     expect(rows[0]).toMatchObject({ esiOrderId: 55, typeName: '三钛合金', regionName: '吉他' });
+  });
+});
+
+describe('MarketService 市场详情', () => {
+  it('按订单量加权计算前 5% 均价、税后利润与历史指标，并复用快照缓存', async () => {
+    const { service, deps } = createService();
+    deps.esi.getMarketOrders.mockResolvedValue([
+      { is_buy_order: false, price: 100, volume_remain: 100 },
+      { is_buy_order: false, price: 110, volume_remain: 100 },
+      { is_buy_order: true, price: 50, volume_remain: 100 },
+      { is_buy_order: true, price: 40, volume_remain: 100 },
+    ]);
+    deps.prices.findOne.mockResolvedValue({ averagePrice: 120 });
+    deps.history.createQueryBuilder.mockImplementation(() => qbWith([
+      { date: '2026-12-01', avgPrice: 80, highest: 90, lowest: 70, volume: 100 },
+      { date: '2026-12-02', avgPrice: 100, highest: 110, lowest: 90, volume: 300 },
+    ]));
+
+    const res: any = await service.detail(587, 10000001, 30);
+    await service.detail(587, 10000001, 30);
+
+    expect(res.bestSell).toBe(100);
+    expect(res.bestBuy).toBe(50);
+    expect(res.midPrice).toBe(75);
+    expect(res.spread).toBe(50);
+    expect(res.top5SellPrice).toBe(100);
+    expect(res.top5BuyPrice).toBe(50);
+    expect(res.taxRate).toBe(0.09);
+    expect(res.profit).toBeCloseTo(100 * 0.91 - 50);
+    expect(res.dailyVolume).toBe(200);
+    expect(res.tradeDays).toBe('2/30');
+    expect(res.median30).toBe(90);
+    expect(res.globalAvg).toBe(120);
+    expect(deps.esi.getMarketOrders).toHaveBeenCalledTimes(1);
+  });
+
+  it('按会计学/经纪人关系技能与外交声望估算税率', async () => {
+    const { service, deps } = createService();
+    deps.skills.createQueryBuilder.mockReturnValue(qbWithRows([
+      { skillId: 16622, name: 'Accounting', trainedLevel: 5 },
+      { skillId: 34489, name: 'Broker Relations', trainedLevel: 5 },
+    ]));
+    deps.diplomacy.createQueryBuilder.mockReturnValue(qbWithRows([
+      { relation: 'blue', standing: 10 },
+    ]));
+
+    const res: any = await service.detail(587, 10000001, 30, { role: 'user', sub: 1 } as any);
+
+    expect(res.taxEstimate).toMatchObject({
+      accountingLevel: 5, brokerLevel: 5, standing: 10,
+      transactionTax: 0.04, brokerFee: 0.005, rate: 0.045,
+      source: 'estimate',
+    });
+  });
+
+  it('无可见范围时返回不可见详情，不拉取 ESI', async () => {
+    const { service, deps } = createService({
+      access: {
+        scopeFor: jest.fn(async () => ({ unrestricted: false, orgIds: [], characterIds: [] })),
+      },
+    });
+
+    const res: any = await service.detail(587, 10000001, 30, { role: 'user', sub: 1 } as any);
+
+    expect(res.visible).toBe(false);
+    expect(deps.esi.getMarketOrders).not.toHaveBeenCalled();
   });
 });
 

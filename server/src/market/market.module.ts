@@ -11,6 +11,8 @@ import { CorpAccessModule } from '../access/corp-access.module';
 import { UniverseModule } from '../universe/universe.module';
 import { EveAccount } from '../common/entities/eve-account.entity';
 import { EveAccountToken } from '../common/entities/eve-account-token.entity';
+import { CharacterSkill } from '../common/entities/skill.entity';
+import { Diplomacy } from '../common/entities';
 
 @Module({
   imports: [
@@ -21,6 +23,8 @@ import { EveAccountToken } from '../common/entities/eve-account-token.entity';
       MarketPrice,
       EveAccount,
       EveAccountToken,
+      CharacterSkill,
+      Diplomacy,
     ]),
     EsiModule,
     CorpAccessModule,
