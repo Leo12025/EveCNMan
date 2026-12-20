@@ -1,4 +1,6 @@
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { AuthService } from '../src/auth/auth.service';
+import { AuthSettingsService } from '../src/auth/auth-settings.service';
 import { AuthController } from '../src/auth/auth.controller';
 import { JwtStrategy } from '../src/auth/jwt.strategy';
 import { hashPassword } from '../src/auth/password.util';
@@ -183,5 +185,47 @@ describe('AuthService SSO 会话签发', () => {
     const strategy = new JwtStrategy(users as any);
     const result = await strategy.validate({ sub: 1, username: 'eve:123', role: 'admin', kind: 'eve' });
     expect(result).toMatchObject({ sub: 1, kind: 'eve', role: 'member' });
+  });
+});
+
+describe('AuthSettingsService 登录方式开关', () => {
+  it('默认全部开启，更新后持久化并拒绝非法值', async () => {
+    const store = new Map<string, string>();
+    const repo = {
+      findOne: jest.fn(async ({ where }: any) =>
+        store.has(where.key) ? { key: where.key, value: store.get(where.key) } : null),
+      create: jest.fn((value: any) => value),
+      save: jest.fn(async (value: any) => { store.set(value.key, value.value); return value; }),
+    };
+    const service = new AuthSettingsService(repo as any);
+
+    expect(await service.all()).toEqual({
+      esiLoginEnabled: true, passwordLoginEnabled: true, registrationEnabled: true,
+    });
+    await service.update({ esiLoginEnabled: false });
+    expect(await service.isEnabled('esi')).toBe(false);
+    expect(await service.isEnabled('password')).toBe(true);
+    await expect(service.update({ registrationEnabled: 'yes' as any })).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('后台关闭的登录方式在服务端被拒绝', async () => {
+    const settings = { isEnabled: jest.fn(async (feature: string) => feature === 'register') };
+    const auth = {
+      loginWithPassword: jest.fn(),
+      register: jest.fn(),
+      buildAuthorizeUrl: jest.fn(),
+      verifySsoState: jest.fn(() => ({ mode: 'personal', scopes: [] })),
+    };
+    const controller = new AuthController(auth as any, settings as any);
+
+    await expect(controller.login({ username: 'a', password: 'b' } as any)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(controller.authorizeUrl('personal')).rejects.toBeInstanceOf(ForbiddenException);
+    // 回调内部统一转成前端错误跳转，不会泄漏内部异常
+    await expect(controller.callback('code', 'state')).resolves.toMatchObject({
+      url: expect.stringContaining('error=exchange_failed'),
+    });
+    await controller.register({ username: 'abc', password: '12345678' } as any);
+    expect(auth.register).toHaveBeenCalled();
+    expect(auth.buildAuthorizeUrl).not.toHaveBeenCalled();
   });
 });

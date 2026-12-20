@@ -268,6 +268,45 @@
         </div>
       </el-tab-pane>
 
+      <!-- ============ 登录设置（管理员） ============ -->
+      <el-tab-pane v-if="store.isAdmin" name="login">
+        <template #label><span class="tab-label">登录设置</span></template>
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">前台登录方式</div>
+              <div class="hint">关闭后前端不再显示对应入口，服务端也会直接拒绝该方式的登录请求；已登录用户绑定/重新授权角色不受影响。</div>
+            </div>
+          </div>
+          <div class="login-settings">
+            <div class="login-setting-row">
+              <div>
+                <div class="setting-name">EVE 角色登录（ESI 授权）</div>
+                <div class="setting-desc">允许前台通过 EVE 账号授权登录后自动创建平台身份</div>
+              </div>
+              <el-switch v-model="loginSettings.esiLoginEnabled" />
+            </div>
+            <div class="login-setting-row">
+              <div>
+                <div class="setting-name">平台账号登录</div>
+                <div class="setting-desc">允许使用用户名 + 密码登录平台账号</div>
+              </div>
+              <el-switch v-model="loginSettings.passwordLoginEnabled" />
+            </div>
+            <div class="login-setting-row">
+              <div>
+                <div class="setting-name">平台账号注册</div>
+                <div class="setting-desc">允许访客在前台自助注册平台账号</div>
+              </div>
+              <el-switch v-model="loginSettings.registrationEnabled" />
+            </div>
+          </div>
+          <div class="login-settings-actions">
+            <el-button type="primary" size="small" :loading="savingLoginSettings" @click="saveLoginSettings">保存设置</el-button>
+          </div>
+        </div>
+      </el-tab-pane>
+
       <!-- ============ 说明 ============ -->
       <el-tab-pane name="help">
         <template #label><span class="tab-label">说明</span></template>
@@ -338,6 +377,8 @@ const bindUrl = ref('');
 const accounts = ref<any[]>([]);
 const serverStatus = ref<any>(null);
 const cfg = ref<any>({});
+const loginSettings = ref({ esiLoginEnabled: true, passwordLoginEnabled: true, registrationEnabled: true });
+const savingLoginSettings = ref(false);
 const savingPwd = ref(false);
 const pwdForm = ref({ currentPassword: '', newPassword: '', confirm: '' });
 
@@ -518,6 +559,11 @@ const roleDesc = [
 onMounted(async () => {
   cfg.value = await configApi.get();
   ssoConfigured.value = cfg.value.ssoConfigured;
+  loginSettings.value = {
+    esiLoginEnabled: cfg.value.esiLoginEnabled !== false,
+    passwordLoginEnabled: cfg.value.passwordLoginEnabled !== false,
+    registrationEnabled: cfg.value.registrationEnabled !== false,
+  };
   if (route.query.auth === 'done') {
     await store.fetchMe();
     ElMessage.success('授权已完成，当前平台身份保持不变');
@@ -526,6 +572,22 @@ onMounted(async () => {
   loadStatus();
   loadScopeCatalog();
 });
+
+async function saveLoginSettings() {
+  savingLoginSettings.value = true;
+  try {
+    const result: any = await configApi.update(loginSettings.value);
+    loginSettings.value = {
+      esiLoginEnabled: result.esiLoginEnabled,
+      passwordLoginEnabled: result.passwordLoginEnabled,
+      registrationEnabled: result.registrationEnabled,
+    };
+    cfg.value = { ...cfg.value, ...result };
+    ElMessage.success('登录设置已保存');
+  } finally {
+    savingLoginSettings.value = false;
+  }
+}
 
 async function loadAccounts() {
   try {
@@ -730,6 +792,11 @@ async function unbind(row: any) {
   color: #7d89a8;
   line-height: 1.8;
 }
+.login-settings { display: grid; gap: 10px; }
+.login-setting-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 14px; background:#0f1730; border:1px solid #1e2942; border-radius:8px; }
+.setting-name { font-size:13px; color:#c6cfe8; font-weight:600; }
+.setting-desc { font-size:11px; color:#7d89a8; margin-top:4px; }
+.login-settings-actions { margin-top:14px; }
 .hint code {
   background: #16203c;
   padding: 2px 6px;

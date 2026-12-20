@@ -9,15 +9,18 @@
       </div>
 
       <div class="mode-tabs">
-        <button class="mode-tab" :class="{ active: mode === 'sso' }" type="button" @click="mode = 'sso'">
+        <button v-if="esiLoginEnabled" class="mode-tab" :class="{ active: mode === 'sso' }" type="button" @click="mode = 'sso'">
           EVE 角色登录（SSO）
         </button>
-        <button class="mode-tab" :class="{ active: mode === 'password' }" type="button" @click="mode = 'password'">
+        <button v-if="passwordLoginEnabled" class="mode-tab" :class="{ active: mode === 'password' }" type="button" @click="mode = 'password'">
           平台账号登录
         </button>
-        <button class="mode-tab" :class="{ active: mode === 'register' }" type="button" @click="mode = 'register'">
+        <button v-if="registrationEnabled" class="mode-tab" :class="{ active: mode === 'register' }" type="button" @click="mode = 'register'">
           注册平台账号
         </button>
+      </div>
+      <div v-if="!esiLoginEnabled && !passwordLoginEnabled && !registrationEnabled && !allowMock" class="login-note">
+        当前未开放任何登录方式，请联系管理员在后台「设置 → 登录设置」开启。
       </div>
 
       <!-- EVE SSO 登录：会话为该角色自身，仅拥有该角色权限 -->
@@ -143,7 +146,9 @@
       </template>
 
       <div class="tip">
-        <p>三种方式：<b>平台账号注册/登录</b>（可绑定多个 EVE 角色并聚合权限）、<b>EVE SSO</b>（首次自动创建平台账号）、<b>演示登录</b>（仅本地）。</p>
+        <p>
+          可用方式：<template v-if="registrationEnabled">平台账号注册、</template><template v-if="passwordLoginEnabled">平台账号登录、</template><template v-if="esiLoginEnabled">EVE 授权登录（ESI）、</template>演示登录（仅本地）。
+        </p>
         <p v-if="allowMock">演示模式：无需真实 SSO 即可体验完整功能，数据为虚构示例。</p>
         <p>军团数据：登录后在「系统设置」对角色发起「军团授权」二次授权（需角色具备相应军团职位）。</p>
       </div>
@@ -168,6 +173,9 @@ const ssoAccount = reactive({ username: '', password: '' });
 const registration = reactive({ username: '', password: '', confirm: '' });
 const mockName = ref('演示管理员');
 const allowMock = ref(false);
+const esiLoginEnabled = ref(true);
+const passwordLoginEnabled = ref(true);
+const registrationEnabled = ref(true);
 const ssoUrl = ref('');
 const ssoOpened = ref(false);
 let ssoWindow: Window | null = null;
@@ -178,10 +186,28 @@ onMounted(async () => {
   try {
     const cfg: any = await configApi.get();
     allowMock.value = Boolean(cfg.allowMock);
+    esiLoginEnabled.value = cfg.esiLoginEnabled !== false;
+    passwordLoginEnabled.value = cfg.passwordLoginEnabled !== false;
+    registrationEnabled.value = cfg.registrationEnabled !== false;
+    // 默认模式被后台关闭时，切到首个仍可用的登录方式
+    const enabled = ([
+      ['sso', esiLoginEnabled.value],
+      ['password', passwordLoginEnabled.value],
+      ['register', registrationEnabled.value],
+    ] as const).filter(([, ok]) => ok).map(([key]) => key);
+    if (enabled.length && !enabled.includes(mode.value)) mode.value = enabled[0];
   } catch {
     allowMock.value = false;
   }
 });
+
+function ensureEnabled(feature: 'sso' | 'password' | 'register'): boolean {
+  const ok = feature === 'sso' ? esiLoginEnabled.value
+    : feature === 'password' ? passwordLoginEnabled.value
+    : registrationEnabled.value;
+  if (!ok) ElMessage.warning('该登录方式已在后台关闭');
+  return ok;
+}
 
 onUnmounted(() => {
   if (winCheckTimer) window.clearInterval(winCheckTimer);
@@ -189,6 +215,7 @@ onUnmounted(() => {
 
 /** 弹窗打开授权页（先同步开窗避免被浏览器拦截） */
 async function openSsoWindow() {
+  if (!ensureEnabled('sso')) return;
   const win = window.open('about:blank', '_blank', 'noopener=no');
   if (!win) {
     ElMessage.warning('弹窗被浏览器拦截，请允许本站弹出新窗口后重试');
@@ -216,6 +243,7 @@ async function openSsoWindow() {
 
 /** 粘贴回调 URL 完成 SSO 登录 */
 async function completeSsoLogin() {
+  if (!ensureEnabled('sso')) return;
   const raw = ssoUrl.value.trim();
   if (!raw) {
     ElMessage.warning('请先粘贴授权完成后浏览器地址栏的完整 URL');
@@ -245,6 +273,7 @@ async function completeSsoLogin() {
 
 /** 平台账号登录 */
 async function platformLogin() {
+  if (!ensureEnabled('password')) return;
   if (!account.username.trim()) {
     ElMessage.warning('请输入平台账号用户名');
     return;
@@ -269,6 +298,7 @@ async function platformLogin() {
 
 /** 注册平台账号并直接登录 */
 async function registerPlatform() {
+  if (!ensureEnabled('register')) return;
   const name = registration.username.trim();
   if (name.length < 3) {
     ElMessage.warning('用户名至少 3 个字符');

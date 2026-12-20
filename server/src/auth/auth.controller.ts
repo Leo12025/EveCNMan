@@ -1,6 +1,7 @@
-import { Body, Controller, Delete, Get, Param, Post, Query, Redirect, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Optional, Param, Post, Query, Redirect, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
+import { AuthSettingsService, type LoginFeature } from './auth-settings.service';
 import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import {
@@ -16,7 +17,16 @@ import {
 @Throttle({ default: { limit: 10, ttl: 60_000 } })
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    @Optional() private readonly settings?: AuthSettingsService,
+  ) {}
+
+  /** 后台关闭的登录方式在服务端直接拒绝，不能只靠前端隐藏入口 */
+  private async assertEnabled(feature: LoginFeature) {
+    if (!this.settings || (await this.settings.isEnabled(feature))) return;
+    throw new ForbiddenException('该登录方式已在后台关闭');
+  }
 
   private async buildAuthorization(
     scope: string,
@@ -56,6 +66,7 @@ export class AuthController {
     @Query('scopes') scopesParam?: string,
     @Query('mode') modeParam?: 'personal' | 'corp' | 'both',
   ) {
+    await this.assertEnabled('esi');
     return this.buildAuthorization(scope, scopesParam, modeParam);
   }
 
@@ -85,6 +96,8 @@ export class AuthController {
     if (!code) return { url: `${front}/#/login?error=missing_code` };
     try {
       const { mode, scopes, actorUserId } = this.auth.verifySsoState(state);
+      // 已登录用户的二次授权（绑定角色）不受前台 ESI 登录开关限制
+      if (!actorUserId) await this.assertEnabled('esi');
       const tokens = await this.auth.exchangeCode(code);
       const verify = await this.auth.verifyCharacter(tokens.accessToken);
       if (actorUserId) {
@@ -130,13 +143,15 @@ export class AuthController {
 
   /** 公开注册平台账号：注册后即为平台登录主体，默认 member */
   @Post('register')
-  register(@Body() dto: RegisterDto) {
+  async register(@Body() dto: RegisterDto) {
+    await this.assertEnabled('register');
     return this.auth.register(dto.username, dto.password);
   }
 
   /** 平台账号登录（用户名 + 密码） */
   @Post('login')
-  login(@Body() dto: PasswordLoginDto) {
+  async login(@Body() dto: PasswordLoginDto) {
+    await this.assertEnabled('password');
     return this.auth.loginWithPassword(dto.username, dto.password);
   }
 
@@ -149,7 +164,8 @@ export class AuthController {
 
   /** 未登录 SSO 登录：可附平台账号密码，把角色关联到已有账号 */
   @Post('sso-login')
-  ssoLogin(@Body() dto: SsoLoginDto) {
+  async ssoLogin(@Body() dto: SsoLoginDto) {
+    await this.assertEnabled('esi');
     return this.auth.ssoLogin(dto.url, { username: dto.username, password: dto.password });
   }
 

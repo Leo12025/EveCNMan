@@ -45,6 +45,7 @@ import { VisitorAlert } from '../../visitor-alerts/visitor-alert.entity';
 import { CorpGrant } from './corp-grant.entity';
 import { CorpGrantAudit } from './corp-grant-audit.entity';
 import { EveAccountToken } from './eve-account-token.entity';
+import { AppSetting } from './app-setting.entity';
 
 export { User } from './user.entity';
 export { EveAccount } from './eve-account.entity';
@@ -89,6 +90,7 @@ export { VisitorAlert } from '../../visitor-alerts/visitor-alert.entity';
 export { CorpGrant, type CorpGrantLevel, type CorpGrantStatus } from './corp-grant.entity';
 export { CorpGrantAudit } from './corp-grant-audit.entity';
 export { EveAccountToken, type EveTokenKind } from './eve-account-token.entity';
+export { AppSetting } from './app-setting.entity';
 export { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory, UniverseDogmaAttribute, UniverseTypeAttribute, UniverseDogmaEffect, UniverseEffectModifier, UniverseTypeEffect } from './universe.entity';
 export { CharacterSkill, CharacterSkillQueue } from './skill.entity';
 export { Killmail, KillmailParticipant } from './killmail.entity';
@@ -154,4 +156,5 @@ export default [
   CorpGrant,
   CorpGrantAudit,
   EveAccountToken,
+  AppSetting,
 ];

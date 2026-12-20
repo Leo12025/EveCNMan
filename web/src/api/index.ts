@@ -80,6 +80,8 @@ export const structureApi = {
 
 export const configApi = {
   get: () => client.get('/config'),
+  update: (patch: { esiLoginEnabled?: boolean; passwordLoginEnabled?: boolean; registrationEnabled?: boolean }) =>
+    client.put('/config', patch),
 };
 
 export const orgApi = {
