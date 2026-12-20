@@ -3,14 +3,22 @@
     <div ref="tip" class="map-tip" v-show="tipVisible" :style="{ left: tipX + 'px', top: tipY + 'px' }">
       <b>{{ tipData?.name }}</b> #{{ tipData?.id }}<br />
       安全 {{ Number(tipData?.security || 0).toFixed(1) }}
+      <span v-if="tipData?.sovereignty?.ownerName" style="color:#a78bfa"> · {{ tipData.sovereignty.ownerName }}</span>
       <span v-if="tipData?.kind === 'constellation'" style="color:#818cf8"> · {{ tipData?.systemCount }} 星系</span>
       <span v-if="tipData?.boundary" style="color:#fbbf24"> · 跨星域边界</span>
     </div>
     <div class="map-legend">
-      <span><i style="background:#4ade80"></i>高安</span>
-      <span><i style="background:#fbbf24"></i>低安</span>
-      <span><i style="background:#f87171"></i>00区</span>
-      <span><i style="background:#5eead4"></i>航线</span>
+      <template v-if="colorMode === 'owner'">
+        <span><i :style="{ background: NO_SOV_COLOR }"></i>无主权</span>
+        <span><i style="background:#60a5fa"></i>联盟势力（按 ID 区分）</span>
+        <span><i style="background:#5eead4"></i>航线</span>
+      </template>
+      <template v-else>
+        <span><i style="background:#4ade80"></i>高安</span>
+        <span><i style="background:#fbbf24"></i>低安</span>
+        <span><i style="background:#f87171"></i>00区</span>
+        <span><i style="background:#5eead4"></i>航线</span>
+      </template>
       <span class="muted">拖拽旋转 · 滚轮缩放 · 点击星系</span>
     </div>
   </div>
@@ -20,13 +28,14 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { MAP_THEME, secColorNum } from '../starmap/theme';
+import { MAP_THEME, NO_SOV_COLOR, ownerColorNum, secColorNum } from '../starmap/theme';
 
 const props = defineProps<{
   nodes: any[];
   links: any[];
   highlightId?: number | null;
   routePath?: number[];
+  colorMode?: 'security' | 'owner';
 }>();
 const emit = defineEmits<{ (e: 'node-click', id: number): void }>();
 
@@ -104,7 +113,10 @@ function build() {
     const c = new THREE.Color(
       n.id === props.highlightId ? MAP_THEME.highlight
         : onRoute ? MAP_THEME.accent
-          : (n.boundary ? 0xfbbf24 : secColorNum(n.security)),
+          : (n.boundary ? 0xfbbf24
+            : (props.colorMode === 'owner'
+              ? ownerColorNum(n.sovereignty?.ownerId)
+              : secColorNum(n.security))),
     );
     positions.push(n.x, n.y, n.z);
     colors.push(c.r, c.g, c.b);
@@ -283,7 +295,7 @@ onBeforeUnmount(() => {
   glowTexture?.dispose();
   if (renderer?.domElement?.parentNode) renderer.domElement.parentNode.removeChild(renderer.domElement);
 });
-watch(() => [props.nodes, props.links, props.routePath], build, { deep: true });
+watch(() => [props.nodes, props.links, props.routePath, props.colorMode], build, { deep: true });
 watch(() => props.highlightId, () => focusNode(props.highlightId));
 </script>
 

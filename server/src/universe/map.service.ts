@@ -6,6 +6,9 @@ import { UniverseName, UniverseSystem, UniverseStargate } from '../common/entiti
 
 @Injectable()
 export class MapService {
+  /** 主权地图短时缓存：graph 每次渲染都要用，避免重复打 ESI */
+  private sovCache: { at: number; rows: any[]; names: Record<number, string> } | null = null;
+
   constructor(
     private readonly esi: EsiService,
     @InjectRepository(UniverseSystem) private readonly systems: Repository<UniverseSystem>,
@@ -36,16 +39,29 @@ export class MapService {
     };
   }
 
+  /** 主权快照（5 分钟缓存）：星系 → 势力归属及拥有者名称 */
+  private async sovereigntySnapshot() {
+    const now = Date.now();
+    if (this.sovCache && now - this.sovCache.at < 5 * 60_000) return this.sovCache;
+    const rows: any[] = await this.esi.getSovereigntyMap().catch(() => []);
+    const ownerIds = [...new Set(rows.flatMap((s: any) => [s.alliance_id, s.corporation_id].filter(Boolean)))] as number[];
+    const names = ownerIds.length ? await this.esi.resolveNames(ownerIds).catch(() => ({})) : {};
+    this.sovCache = { at: now, rows, names: names as Record<number, string> };
+    return this.sovCache;
+  }
+
   /**
    * 可视化图数据：节点（含三维真实坐标）+ 星门连线，支持按区域/星座下钻。
    * 坐标归一化到 [-1000,1000]，供 2D 平面布局与 3D 视图共用。
    */
   async graph(regionId?: number, constellationId?: number, systemIds?: number[]) {
-    const [allSystems, gates, nameRows] = await Promise.all([
+    const [allSystems, gates, nameRows, sov] = await Promise.all([
       this.systems.find(),
       this.stargates.find(),
       this.names.find({ where: { category: 'system' } }),
+      this.sovereigntySnapshot(),
     ]);
+    const sovMap = new Map(sov.rows.map((s: any) => [s.solar_system_id, s]));
     const sysMap = new Map(allSystems.map((s) => [s.systemId, s]));
     const nameMap = new Map(nameRows.map((n) => [n.entityId, n.name]));
     const posMap = new Map<number, { x: number; y: number; z: number }>();
@@ -85,12 +101,21 @@ export class MapService {
     const makeNode = (id: number, boundary: boolean) => {
       const s = sysMap.get(id);
       const p = posMap.get(id);
+      const rawSov: any = sovMap.get(id);
+      const ownerId = rawSov ? (rawSov.alliance_id ?? rawSov.corporation_id) : null;
       return {
         id,
         name: nameMap.get(id) || s?.name || `#${id}`,
         security: s?.security ?? 0,
         regionId: s?.regionId ?? null,
         constellationId: s?.constellationId ?? null,
+        sovereignty: rawSov ? {
+          allianceId: rawSov.alliance_id ?? null,
+          corporationId: rawSov.corporation_id ?? null,
+          factionId: rawSov.faction_id ?? null,
+          ownerId,
+          ownerName: ownerId ? (sov.names[ownerId] || `#${ownerId}`) : null,
+        } : null,
         boundary,
         x: p ? norm(p.x, 'x') : 0,
         y: p ? norm(p.y, 'y') : 0,

@@ -5,7 +5,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import * as echarts from 'echarts';
-import { MAP_THEME, secColorHex } from '../starmap/theme';
+import { MAP_THEME, ownerColorHex, secColorHex } from '../starmap/theme';
 import { toEchartsGraphData } from '../starmap/graph-data';
 
 const props = defineProps<{
@@ -14,6 +14,7 @@ const props = defineProps<{
   layout: 'force' | 'plane';
   highlightId?: number | null;
   routePath?: number[];
+  colorMode?: 'security' | 'owner';
 }>();
 const emit = defineEmits<{
   (e: 'node-click', id: number): void;
@@ -46,15 +47,23 @@ function baseSymbolSize(n: any) {
   return Math.max(6, 7 + Number(n.security || 0) * 5);
 }
 
+/** 势力模式下无主权节点用中性色；聚合星座节点没有 sovereignty 字段，继续按安全等级着色 */
+function nodeColor(n: any): string {
+  if (props.colorMode === 'owner' && n.sovereignty) return ownerColorHex(n.sovereignty.ownerId);
+  return secColorHex(n.security);
+}
+
 function nodeTooltipHtml(n: any, onRoute: boolean) {
-  const color = onRoute ? MAP_THEME.accent : secColorHex(n.security);
+  const color = onRoute ? MAP_THEME.accent : nodeColor(n);
   const routeTag = onRoute ? ' · <span style="color:#5eead4">航线节点</span>' : '';
   if (n.kind === 'constellation') {
     return `<div style="min-width:180px"><b style="color:${color}">${n.name}</b> 星座 #${n.id}<br/>区域 #${n.regionId ?? '—'} · ${n.systemCount ?? 0} 星系 · 安全均值 <b style="color:${color}">${Number(n.security || 0).toFixed(2)}</b>${routeTag}<br/><span style="color:#7d89a8">点击下钻到该星座星系</span></div>`;
   }
   const sec = Number(n.security || 0);
   const extra = n.boundary ? ' · <span style="color:#fbbf24">跨星域边界</span>' : '';
-  return `<div style="min-width:160px"><b style="color:${color}">${n.name}</b> #${n.id}<br/>安全等级 <b style="color:${color}">${sec.toFixed(1)}</b> · ${sec >= 0.5 ? '高安' : sec >= 0.1 ? '低安' : '00区'}${extra}${routeTag}<br/><span style="color:#7d89a8">点击查看详情 / 星门跳转</span></div>`;
+  const sov = n.sovereignty?.ownerName
+    ? `<br/>所属势力 <b style="color:${ownerColorHex(n.sovereignty.ownerId)}">${n.sovereignty.ownerName}</b>` : '';
+  return `<div style="min-width:160px"><b style="color:${color}">${n.name}</b> #${n.id}<br/>安全等级 <b>${sec.toFixed(1)}</b> · ${sec >= 0.5 ? '高安' : sec >= 0.1 ? '低安' : '00区'}${extra}${routeTag}${sov}<br/><span style="color:#7d89a8">点击查看详情 / 星门跳转</span></div>`;
 }
 
 function linkTooltipHtml(l: any) {
@@ -81,7 +90,7 @@ function planeBounds() {
 }
 
 function nodeItem(n: any, isHi: boolean, onRoute: boolean) {
-  const color = onRoute ? MAP_THEME.accent : secColorHex(n.security);
+  const color = onRoute ? MAP_THEME.accent : nodeColor(n);
   return {
     color: isHi ? MAP_THEME.highlight : color,
     borderColor: onRoute ? MAP_THEME.accent : (isHi ? MAP_THEME.accent : color),
@@ -322,7 +331,7 @@ onBeforeUnmount(() => {
   chart?.dispose();
   chart = null;
 });
-watch(() => [props.nodes, props.links, props.layout, props.routePath], render, { deep: true });
+watch(() => [props.nodes, props.links, props.layout, props.routePath, props.colorMode], render, { deep: true });
 watch(() => props.highlightId, () => focusNode(props.highlightId));
 </script>
 

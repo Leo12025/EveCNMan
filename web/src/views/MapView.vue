@@ -3,7 +3,7 @@
     <div class="toolbar">
       <div>
         <div class="page-title">EVE 星图</div>
-        <div class="page-sub">区域 → 星座 → 星系，安全等级着色、主权、星门连接与多段交通规划。</div>
+        <div class="page-sub">区域 → 星座 → 星系，安全等级 / 所属势力着色、主权、星门连接与多段交通规划。</div>
       </div>
       <div class="toolbar-actions">
         <el-radio-group v-model="view" size="small">
@@ -78,14 +78,14 @@
           v-if="view === 'force' || view === 'plane'"
           ref="map2dRef"
           :nodes="displayNodes" :links="displayLinks" :layout="view === 'force' ? 'force' : 'plane'"
-          :highlight-id="mapHighlightId" :route-path="routePath"
+          :highlight-id="mapHighlightId" :route-path="routePath" :color-mode="colorMode"
           @node-click="onGraphNodeClick" @link-click="onGraphLinkClick"
         />
         <StarMap3D
           v-else
           ref="map3dRef"
           :nodes="displayNodes" :links="displayLinks"
-          :highlight-id="mapHighlightId" :route-path="routePath"
+          :highlight-id="mapHighlightId" :route-path="routePath" :color-mode="colorMode"
           @node-click="onGraphNodeClick"
         />
       </div>
@@ -104,6 +104,10 @@
           <el-option v-for="c in graphConstellations" :key="c.id" :label="c.name" :value="c.id" />
         </el-select>
         <span class="stage-scope">{{ scopePath }}</span>
+        <el-radio-group v-model="colorMode" size="small">
+          <el-radio-button value="security">安全等级</el-radio-button>
+          <el-radio-button value="owner">所属势力</el-radio-button>
+        </el-radio-group>
         <el-button v-if="graphScope !== 'all'" size="small" text type="primary" @click="resetScope">全星系</el-button>
         <el-autocomplete v-model="searchText" :fetch-suggestions="searchSystems" size="small" clearable
           placeholder="搜索星系定位" style="width:180px" :trigger-on-focus="false" @select="onSearchSelect">
@@ -112,9 +116,15 @@
         <el-button size="small" type="primary" plain @click="routeDialog = true">交通规划</el-button>
         <span class="stage-count">{{ displayNodes.length }} {{ isAggregateScope ? '星座' : '星系' }} · {{ displayLinks.length }} {{ isAggregateScope ? '星座连接' : '星门' }}</span>
         <span class="sec-legend">
-          <span><i class="legend-dot" :style="{ background: secColor(0.7) }"></i>高安</span>
-          <span><i class="legend-dot" :style="{ background: secColor(0.3) }"></i>低安</span>
-          <span><i class="legend-dot" :style="{ background: secColor(0) }"></i>00区</span>
+          <template v-if="colorMode === 'owner'">
+            <span v-for="o in topOwners" :key="o.id"><i class="legend-dot" :style="{ background: ownerColorHex(o.id) }"></i>{{ o.name }}</span>
+            <span><i class="legend-dot" :style="{ background: NO_SOV_COLOR }"></i>无主权</span>
+          </template>
+          <template v-else>
+            <span><i class="legend-dot" :style="{ background: secColor(0.7) }"></i>高安</span>
+            <span><i class="legend-dot" :style="{ background: secColor(0.3) }"></i>低安</span>
+            <span><i class="legend-dot" :style="{ background: secColor(0) }"></i>00区</span>
+          </template>
           <span v-if="routePath.length"><i class="legend-dot" :style="{ background: '#5eead4' }"></i>航线</span>
         </span>
       </div>
@@ -191,7 +201,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { FullScreen, Refresh } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { universeApi } from '../api';
-import { secColorHex } from '../starmap/theme';
+import { NO_SOV_COLOR, ownerColorHex, secColorHex } from '../starmap/theme';
 import { buildConstellationGraph, filterConstellationGraph } from '../starmap/aggregate';
 import StarMap2D from '../components/StarMap2D.vue';
 import StarMap3D from '../components/StarMap3D.vue';
@@ -206,6 +216,7 @@ type GraphScope = 'all' | 'region' | 'constellation' | 'route';
 const graphScope = ref<GraphScope>('region');
 const scopeBeforeRoute = ref<GraphScope>('region');
 const view = ref<'tree' | 'force' | 'plane' | '3d'>('tree');
+const colorMode = ref<'security' | 'owner'>('security');
 const detailCollapsed = ref(false);
 const isFullscreen = ref(false);
 const graphNodes = ref<any[]>([]);
@@ -263,6 +274,18 @@ const scopedConstellationGraph = computed(() =>
 );
 const displayNodes = computed(() => (isAggregateScope.value ? scopedConstellationGraph.value.nodes : graphNodes.value));
 const displayLinks = computed(() => (isAggregateScope.value ? scopedConstellationGraph.value.links : graphLinks.value));
+/** 势力着色图例只展示当前视野内星系数最多的前 5 个势力 */
+const topOwners = computed(() => {
+  const counts = new Map<number, { id: number; name: string; count: number }>();
+  for (const n of displayNodes.value) {
+    const sov = n.sovereignty;
+    if (!sov?.ownerId) continue;
+    const entry = counts.get(sov.ownerId) || { id: sov.ownerId, name: sov.ownerName || `#${sov.ownerId}`, count: 0 };
+    entry.count++;
+    counts.set(sov.ownerId, entry);
+  }
+  return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 5);
+});
 // 聚合层级下高亮所选星系所属的星座，下钻到星座后才高亮具体星系
 const mapHighlightId = computed(() => {
   if (!selected.value) return null;

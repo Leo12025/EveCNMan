@@ -1,4 +1,5 @@
 import { UniverseService } from '../src/universe/universe.service';
+import { MapService } from '../src/universe/map.service';
 
 describe('UniverseService.resolve', () => {
   it('物品类型 ID 优先从本地 universe_types 解析，不再空等 universe/names', async () => {
@@ -94,5 +95,34 @@ describe('UniverseService 新物品发现推送', () => {
     // 已有 1 条 → 非首轮；ESI 返回 [1,2,3] → 新增 2、3 两个，推送 1 组
     expect(push).toHaveBeenCalledTimes(1);
     expect(push.mock.calls[0][0].meta.typeIds).toEqual([2, 3]);
+  });
+});
+
+describe('MapService.graph 所属势力', () => {
+  it('节点携带主权归属与拥有者名称，并复用主权快照缓存', async () => {
+    const esi = {
+      getSovereigntyMap: jest.fn().mockResolvedValue([
+        { solar_system_id: 100, alliance_id: 99000001, corporation_id: null, faction_id: null },
+      ]),
+      resolveNames: jest.fn().mockResolvedValue({ 99000001: '测试联盟' }),
+    };
+    const systems = {
+      find: jest.fn().mockResolvedValue([
+        { systemId: 100, name: '测试星系', security: 0.2, regionId: 1, constellationId: 2, stargates: '[]', planets: '[]' },
+      ]),
+    };
+    const names = { find: jest.fn().mockResolvedValue([]) };
+    const stargates = { find: jest.fn().mockResolvedValue([]) };
+    const svc = new MapService(esi as any, systems as any, names as any, stargates as any);
+
+    const first = await svc.graph();
+    await svc.graph();
+
+    expect(first.nodes[0].sovereignty).toEqual({
+      allianceId: 99000001, corporationId: null, factionId: null,
+      ownerId: 99000001, ownerName: '测试联盟',
+    });
+    expect(esi.getSovereigntyMap).toHaveBeenCalledTimes(1);
+    expect(esi.resolveNames).toHaveBeenCalledTimes(1);
   });
 });
