@@ -1974,20 +1974,12 @@ export class EsiSyncService {
       .groupBy(`strftime('%Y-%m', j.date), j.characterId`)
       .getRawMany();
 
-    // 与现有税单比对：仅当聚合结果真正变化时才重建并推送，避免每小时同步重复刷屏
-    const signature = rows
-      .filter((r) => r.characterId && r.ym)
-      .map((r) => `${r.ym}:${r.characterId}:${Math.round(r.total)}`)
-      .sort()
-      .join('|');
-    const existingRows = await this.taxes.find({ where: { orgId: org.id } });
-    const existingSignature = existingRows
-      .map((r) => `${r.year}-${String(r.month).padStart(2, '0')}:${r.characterId}:${Math.round(r.amount)}`)
-      .sort()
-      .join('|');
-    const changed = signature !== existingSignature;
+    // 每月只推送 1 次：按「组织 + 当前自然月（北京时间）」去重，避免每小时同步重复刷屏
+    const bj = new Date(Date.now() + 8 * 3600_000);
+    const currentMonth = `${bj.getUTCFullYear()}-${String(bj.getUTCMonth() + 1).padStart(2, '0')}`;
+    const pushKey = `${org.id}:${currentMonth}`;
 
-    // 覆盖式写入：清空该组织的税单后重建
+    // 覆盖式写入：清空该组织的税单后重建（与是否推送无关，账目始终刷新）
     await this.taxes.delete({ orgId: org.id });
     let n = 0;
     for (const r of rows) {
@@ -2014,15 +2006,18 @@ export class EsiSyncService {
       }
       n++;
     }
-    if (n > 0 && changed) {
+    if (n > 0) {
       try {
-        await this.notify.push({
-          title: '月度军税账单已生成',
-          body: `${org.name} ${rows.length ? '' : ''}本期共聚合 ${n} 条成员税单，可在「财务与税务」查看与导出。`,
-          channel: 'inapp',
-          event: 'tax',
-          meta: { orgId: org.id, orgName: org.name, count: n },
-        });
+        const pushedThisMonth = await this.notify.hasPushedMeta('月度军税账单已生成', 'pushKey', pushKey);
+        if (!pushedThisMonth) {
+          await this.notify.push({
+            title: '月度军税账单已生成',
+            body: `${org.name} 本期共聚合 ${n} 条成员税单，可在「财务与税务」查看与导出。`,
+            channel: 'inapp',
+            event: 'tax',
+            meta: { orgId: org.id, orgName: org.name, count: n, pushKey },
+          });
+        }
       } catch {}
     }
     return n;

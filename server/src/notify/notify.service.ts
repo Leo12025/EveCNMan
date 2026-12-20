@@ -86,6 +86,19 @@ export class NotifyService {
     return sent;
   }
 
+  /**
+   * 是否已推送过带指定 meta 标记的同类通知（用于月度等周期性去重）。
+   * meta 以 JSON 字符串存储，这里用 LIKE 精确匹配 {"key":"value"} 片段。
+   */
+  async hasPushedMeta(title: string, metaKey: string, metaValue: string): Promise<boolean> {
+    const count = await this.notes
+      .createQueryBuilder('n')
+      .where('n.title = :title', { title })
+      .andWhere('n.meta LIKE :pattern', { pattern: `%"${metaKey}":"${metaValue}"%` })
+      .getCount();
+    return count > 0;
+  }
+
   /** 机器人插件轮询待推送内容（按 id 升序，逐步推送） */
   async pendingPush(limit = 20) {
     const take = Math.max(1, Math.min(100, Number(limit) || 20));
