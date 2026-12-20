@@ -167,6 +167,8 @@ export const marketApi = {
   compare: (typeId: number, regions: number[]) => client.get('/market/compare', { params: { typeId, regions: regions.join(',') } }),
   history: (params: { regionId: number; typeId: number; typeName?: string; days?: number }) =>
     client.get('/market/history', { params }),
+  detail: (typeId: number, regionId: number, days = 30) =>
+    client.get('/market/detail', { params: { typeId, regionId, days } }),
   prices: () => client.get('/market/prices'),
   syncPrices: () => client.post('/market/sync-prices'),
   regionTypes: (regionId: number) => client.get(`/market/region-types/${regionId}`),

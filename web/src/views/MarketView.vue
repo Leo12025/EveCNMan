@@ -28,7 +28,11 @@
         </div>
         <div class="panel">
           <el-table :data="orders" size="small" style="width: 100%" :class="'dark-table'" v-loading="loadingOrders">
-            <el-table-column prop="typeName" label="物品" min-width="160" />
+            <el-table-column label="物品" min-width="160">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="openDetail(row.typeId, row.regionId, row.typeName)">{{ row.typeName || `#${row.typeId}` }}</el-button>
+              </template>
+            </el-table-column>
             <el-table-column label="方向" width="80">
               <template #default="{ row }">
                 <el-tag size="small" :type="row.side === 'buy' ? 'warning' : 'success'">{{ row.side === 'buy' ? '收购' : '出售' }}</el-tag>
@@ -71,7 +75,11 @@
         <div class="panel">
           <el-table :data="structureOrders" size="small" style="width: 100%" :class="'dark-table'" v-loading="loadingStructureOrders">
             <el-table-column prop="esiOrderId" label="订单号" width="120" />
-            <el-table-column prop="typeId" label="TypeID" width="120" />
+            <el-table-column label="TypeID" width="120">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="openDetail(row.typeId, row.regionId)">{{ row.typeId }}</el-button>
+              </template>
+            </el-table-column>
             <el-table-column label="方向" width="90">
               <template #default="{ row }">
                 <el-tag size="small" :type="row.side === 'buy' ? 'warning' : 'success'">{{ row.side === 'buy' ? '收购' : '出售' }}</el-tag>
@@ -104,6 +112,7 @@
               <el-option v-for="r in regions" :key="r.id" :label="r.name" :value="r.id" />
             </el-select>
             <el-button size="small" type="primary" plain @click="doCompare">查询比价</el-button>
+            <el-button size="small" plain :disabled="!compareTypeId" @click="openDetail(Number(compareTypeId), compareRegions[0] || regions[0]?.id || 0)">市场详情</el-button>
           </div>
           <div class="toolbar-right">
             <el-button v-if="store.isAdmin" size="small" plain :loading="syncing" @click="doSyncPrices">同步价格</el-button>
@@ -162,8 +171,16 @@
         </div>
         <div class="panel">
           <el-table :data="watches" size="small" style="width: 100%" :class="'dark-table'">
-            <el-table-column prop="typeName" label="物品" min-width="160" />
-            <el-table-column prop="regionName" label="区域" min-width="120" />
+            <el-table-column label="物品" min-width="160">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="openDetail(row.typeId, row.regionId, row.typeName)">{{ row.typeName || `#${row.typeId}` }}</el-button>
+              </template>
+            </el-table-column>
+            <el-table-column label="区域" min-width="120">
+              <template #default="{ row }">
+                <el-button link size="small" @click="openDetail(row.typeId, row.regionId, row.typeName, row.regionName)">{{ row.regionName || `#${row.regionId}` }}</el-button>
+              </template>
+            </el-table-column>
             <el-table-column label="收购价" align="right" width="110">
               <template #default="{ row }">{{ fmtNumber(row.buy) }}</template>
             </el-table-column>
@@ -289,6 +306,12 @@
         <el-button type="primary" :loading="importing" @click="doImport">开始导入</el-button>
       </template>
     </el-dialog>
+
+    <!-- 市场详情抽屉：点击物品名/价格监控项打开 -->
+    <MarketDetailDrawer
+      v-model="detailVisible" :type-id="detailTypeId" :region-id="detailRegionId"
+      :regions="regions" :orgs="orgOptions" @update:region-id="detailRegionId = $event"
+    />
   </div>
 </template>
 
@@ -299,6 +322,7 @@ import * as echarts from 'echarts';
 import { marketApi, orgApi, universeApi } from '../api';
 import { fmtNumber } from '../utils/format';
 import { useUserStore } from '../stores/user';
+import MarketDetailDrawer from '../components/MarketDetailDrawer.vue';
 
 const store = useUserStore();
 const tab = ref('orders');
@@ -329,6 +353,9 @@ const structureOrders = ref<any[]>([]);
 const loadingStructureOrders = ref(false);
 const regionTypeOptions = ref<number[]>([]);
 const regionTypeId = ref<number | undefined>(undefined);
+const detailVisible = ref(false);
+const detailTypeId = ref(0);
+const detailRegionId = ref(0);
 
 /** 物品模糊搜索：从物品字典 suggest，选中后回填 typeId/typeName */
 const typeSuggestions = ref<any[]>([]);
@@ -526,6 +553,13 @@ async function doWatch() {
   loadWatches();
 }
 
+function openDetail(typeId: number, regionId: number, _typeName?: string, _regionName?: string) {
+  if (!typeId) return ElMessage.warning('请先选择物品');
+  if (!regionId) return ElMessage.warning('请先选择区域');
+  detailTypeId.value = Number(typeId);
+  detailRegionId.value = Number(regionId);
+  detailVisible.value = true;
+}
 function regionName(id: number) {
   return regions.value.find((r) => r.id === id)?.name || String(id);
 }
