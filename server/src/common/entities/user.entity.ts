@@ -4,7 +4,7 @@ import { EveAccount } from './eve-account.entity';
 /** 平台角色：viewer 只读 / member 普通 / officer 管理协作 / admin 管理 / super_admin 超级管理 */
 export type UserRole = 'super_admin' | 'admin' | 'officer' | 'member' | 'viewer';
 
-/** 身份主体类型：platform=平台账号（密码登录，聚合名下角色）；eve=EVE SSO 角色独立会话 */
+/** 身份主体类型：platform=平台账号（密码登录，聚合名下角色）；eve=EVE 角色（ESI 授权）独立会话 */
 export type UserKind = 'platform' | 'eve';
 
 @Entity('users')

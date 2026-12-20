@@ -34,7 +34,7 @@
       <el-col :span="6"><div class="stat-card"><div class="stat-label">加固/锚定/解锚</div><div class="stat-value warn">{{ transitionCount }}</div></div></el-col>
     </el-row>
 
-    <el-table :data="items" style="width: 100%" :class="'dark-table'" v-loading="loading" height="calc(100vh - 320px)" empty-text="暂无建筑数据，请先同步建筑或检查 SSO 授权">
+    <el-table :data="items" style="width: 100%" :class="'dark-table'" v-loading="loading" height="calc(100vh - 320px)" empty-text="暂无建筑数据，请先同步建筑或检查 ESI 授权">
       <el-table-column label="建筑" min-width="220" fixed>
         <template #default="{ row }">
           <div class="cell-main">{{ row.name || row.typeName || ('建筑 ' + row.id) }}</div>
@@ -287,7 +287,7 @@ async function syncStructures() {
     }
     await refreshAll();
   } catch {
-    loadError.value = '同步失败，请检查角色授权是否有效（授权过期需重新 SSO 授权）';
+    loadError.value = '同步失败，请检查角色授权是否有效（授权过期需重新完成 ESI 授权）';
   } finally {
     syncing.value = false;
   }

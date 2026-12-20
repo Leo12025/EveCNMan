@@ -32,7 +32,7 @@ export class EveAccount {
   /**
    * 归属的平台账号（聚合「名下角色」用）。
    * 与 `user` 解耦：`user` 恒为该角色的独立身份（eve:<角色ID>），即使角色被绑定到平台账号，
-   * 该角色用 EVE SSO 直接登录时仍以自身身份为会话、只拥有自身权限；平台账号登录时按本列取并集。
+   * 该角色用 EVE 角色授权（ESI）直接登录时仍以自身身份为会话、只拥有自身权限；平台账号登录时按本列取并集。
    */
   @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'platformUserId' })

@@ -162,7 +162,7 @@ export class AuthController {
     return this.auth.switchToPlatform(user.sub, dto.username, dto.password);
   }
 
-  /** 未登录 SSO 登录：可附平台账号密码，把角色关联到已有账号 */
+  /** 未登录 EVE 角色授权登录（ESI）：可附平台账号密码，把角色关联到已有账号 */
   @Post('sso-login')
   async ssoLogin(@Body() dto: SsoLoginDto) {
     await this.assertEnabled('esi');
@@ -182,7 +182,7 @@ export class AuthController {
     return this.auth.me(user.sub);
   }
 
-  /** 平台账号自助设置或修改密码（SSO 自动建号首次设置无需当前密码） */
+  /** 平台账号自助设置或修改密码（EVE 角色授权自动建号首次设置无需当前密码） */
   @UseGuards(JwtAuthGuard)
   @Post('set-password')
   setPassword(@CurrentUser() user: AuthUser, @Body() dto: SetPasswordDto) {

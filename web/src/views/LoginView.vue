@@ -10,7 +10,7 @@
 
       <div class="mode-tabs">
         <button v-if="esiLoginEnabled" class="mode-tab" :class="{ active: mode === 'sso' }" type="button" @click="mode = 'sso'">
-          EVE 角色登录（SSO）
+          EVE 角色登录（ESI）
         </button>
         <button v-if="passwordLoginEnabled" class="mode-tab" :class="{ active: mode === 'password' }" type="button" @click="mode = 'password'">
           平台账号登录
@@ -20,17 +20,17 @@
         </button>
       </div>
       <div v-if="!esiLoginEnabled && !passwordLoginEnabled && !registrationEnabled && !allowMock" class="login-note">
-        当前未开放任何登录方式，请联系管理员在后台「设置 → 登录设置」开启。
+        当前未开放任何登录方式，请联系管理员在「系统设置 → 平台设置」开启。
       </div>
 
-      <!-- EVE SSO 登录：会话为该角色自身，仅拥有该角色权限 -->
+      <!-- EVE 角色授权登录（ESI）：会话为该角色自身，仅拥有该角色权限 -->
       <template v-if="mode === 'sso'">
         <div class="login-note">
           通过 EVE 授权登录后，你将以<b style="color:#e8a23d">该角色自身身份</b>登录：只拥有这个角色的数据权限；若该角色被平台账号绑定，仍可独立登录。
           首次使用前请先访问 <code>login.evepc.163.com/account/logoff</code> 清理登录缓存，授权窗口才会要求重新登录。
         </div>
         <el-button class="sso-btn" type="primary" size="large" @click="openSsoWindow">
-          <span class="btn-icon">◎</span> 使用 EVE 账号登录（SSO · 个人授权）
+          <span class="btn-icon">◎</span> 使用 EVE 账号登录（ESI · 个人授权）
         </el-button>
 
         <div v-if="ssoOpened" class="sso-backfill">
@@ -41,7 +41,7 @@
             <span class="step-num">2</span> 授权完成后浏览器停在 <code>oauth2-redirect.html?code=...</code>，<b style="color:#e8a23d">立即</b>复制地址栏完整 URL（授权码有效期很短，请尽快提交）
           </div>
           <div class="sso-step">
-            <span class="step-num">3</span> 粘贴到下方输入框，点击「完成 SSO 登录」
+            <span class="step-num">3</span> 粘贴到下方输入框，点击「完成 EVE 角色授权」
           </div>
           <el-input
             v-model="ssoUrl"
@@ -51,7 +51,7 @@
             class="sso-input"
           />
           <el-button class="sso-done-btn" type="primary" size="large" :loading="loading" @click="completeSsoLogin">
-            完成 SSO 登录
+            完成 EVE 角色授权
           </el-button>
           <div v-if="!ssoWindowClosed" class="sso-hint">※ 授权窗口未关闭时，可切回该窗口复制 URL</div>
         </div>
@@ -149,7 +149,7 @@
         <p>
           可用方式：<template v-if="registrationEnabled">平台账号注册、</template><template v-if="passwordLoginEnabled">平台账号登录、</template><template v-if="esiLoginEnabled">EVE 授权登录（ESI）、</template>演示登录（仅本地）。
         </p>
-        <p v-if="allowMock">演示模式：无需真实 SSO 即可体验完整功能，数据为虚构示例。</p>
+        <p v-if="allowMock">演示模式：无需真实 EVE 角色授权（ESI）即可体验完整功能，数据为虚构示例。</p>
         <p>军团数据：登录后在「系统设置」对角色发起「军团授权」二次授权（需角色具备相应军团职位）。</p>
       </div>
     </div>
@@ -241,7 +241,7 @@ async function openSsoWindow() {
   }, 1000);
 }
 
-/** 粘贴回调 URL 完成 SSO 登录 */
+/** 粘贴回调 URL 完成 EVE 角色授权 */
 async function completeSsoLogin() {
   if (!ensureEnabled('sso')) return;
   const raw = ssoUrl.value.trim();
@@ -262,10 +262,10 @@ async function completeSsoLogin() {
     );
     store.setToken(token);
     await store.fetchMe();
-    ElMessage.success('SSO 登录成功');
+    ElMessage.success('EVE 角色授权登录成功（ESI）');
     router.push('/dashboard');
   } catch (e: any) {
-    ElMessage.error(e?.message || 'SSO 登录失败，请确认粘贴的是完整授权回调 URL');
+    ElMessage.error(e?.message || 'EVE 角色授权登录失败，请确认粘贴的是完整授权回调 URL');
   } finally {
     loading.value = false;
   }

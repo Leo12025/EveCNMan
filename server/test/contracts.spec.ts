@@ -451,6 +451,6 @@ describe('ContractsService 权限与 token', () => {
     orgs.findOne.mockResolvedValue(org);
     accounts.find.mockResolvedValue([{ characterId: 5, accessToken: null }]);
 
-    await expect(svc.syncCorporationByOrgId(981, undefined)).rejects.toThrow(/SSO 授权/);
+    await expect(svc.syncCorporationByOrgId(981, undefined)).rejects.toThrow(/ESI 授权/);
   });
 });

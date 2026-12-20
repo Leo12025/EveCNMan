@@ -37,7 +37,7 @@ export const authApi = {
   /** scope 注册表 / 默认模板 / 分类说明 */
   scopes: () => client.get('/auth/scopes'),
   mockLogin: (username: string) => client.post('/auth/mock-login', { username }),
-  /** SSO 登录；传用户名密码时把角色关联到已有平台账号 */
+  /** EVE 角色授权登录（ESI）；传用户名密码时把角色关联到已有平台账号 */
   ssoLogin: (url: string, username?: string, password?: string) =>
     client.post('/auth/sso-login', { url, username, password }),
   bindCode: (url: string) => client.post('/auth/bind-code', { url }),

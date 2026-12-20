@@ -229,7 +229,7 @@ function describeRun(part: SyncPart, detail: any, ok: boolean): RunDescription {
       status: !ok ? 'failed' : detail?.skipped ? 'partial' : scale.failed ? 'partial' : 'success',
       scale,
       scaleText: detail?.skipped
-        ? '演示环境跳过（无真实 SSO 账号）'
+        ? '演示环境跳过（无真实 ESI 授权账号）'
         : `角色 ${scale.characters} / 军团 ${scale.organizations} / 联盟 ${scale.alliances} / 失败 ${scale.failed}`,
     };
   }

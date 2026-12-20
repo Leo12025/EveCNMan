@@ -2,7 +2,7 @@
   <div class="callback">
     <div class="card">
       <div class="spin"></div>
-      <p>SSO 登录成功，正在进入管理后台...</p>
+      <p>EVE 角色授权登录成功（ESI），正在进入管理后台...</p>
     </div>
   </div>
 </template>

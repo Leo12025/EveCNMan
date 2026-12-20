@@ -277,7 +277,7 @@ export class CorpAccessService {
     }
     try {
       const token = await this.ensureFreshToken(account, corpToken);
-      // 公开接口补验「当前仍属于目标军团」；失败时回退到 SSO 写入的军团 ID，不新增失败点
+      // 公开接口补验「当前仍属于目标军团」；失败时回退到 ESI 授权写入的军团 ID，不新增失败点
       const [characterInfo, corporationInfo, roleInfo] = await Promise.all([
         this.esi.getCharacter(account.characterId).catch(() => null),
         this.esi.getCorporation(orgId).catch(() => null),

@@ -159,7 +159,7 @@ describe('组织架构同步：token 预检、成员数与公开同步回退', (
 
     expect(result.ok).toBe(true);
     expect(result.counts.members).toBe(3);
-    expect(result.warnings?.[0]).toContain('没有军团数据 SSO 权限');
+    expect(result.warnings?.[0]).toContain('没有军团数据 ESI 权限');
     expect(esi.getCorporationMembers).toHaveBeenCalledWith(98106504, 'usable-token');
     expect(esi.getCorporationWallets).toHaveBeenCalledTimes(2);
     expect(esi.getCorporationWalletJournal).not.toHaveBeenCalled();
@@ -197,7 +197,7 @@ describe('组织架构同步：token 预检、成员数与公开同步回退', (
     expect(result.ok).toBe(true);
     expect(result.counts.members).toBe(321);
     expect(result.warnings?.[0]).toContain('l微风吹过l');
-    expect(result.warnings?.[0]).toContain('SSO 授权已失效');
+    expect(result.warnings?.[0]).toContain('ESI 授权已失效');
     expect(esi.getCorporationWallets).not.toHaveBeenCalled();
     expect(esi.getCorporationStructures).not.toHaveBeenCalled();
     expect(esi.getCorporation).toHaveBeenCalledWith(98106504);
@@ -233,7 +233,7 @@ describe('组织架构同步：token 预检、成员数与公开同步回退', (
 
     expect(ok).toBe(true);
     expect(warnings).toEqual([
-      '建筑未同步：l微风吹过l 没有建筑 SSO 权限或游戏内建筑管理角色',
+      '建筑未同步：l微风吹过l 没有建筑 ESI 权限或游戏内建筑管理角色',
     ]);
     expect(esi.getCorporationStructures).toHaveBeenCalledTimes(2);
   });

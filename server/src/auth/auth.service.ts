@@ -550,14 +550,14 @@ export class AuthService {
   }
 
   /**
-   * 未登录 SSO 登录：粘贴回调 URL 完成登录。
+   * 未登录 EVE 角色授权登录（ESI）：粘贴回调 URL 完成登录。
    * 可选 username/password 用于把角色关联到已有平台账号；不提供则自动建 eve_<角色ID> 账号。
    */
   async ssoLogin(
     rawUrl: string,
     credentials?: { username?: string; password?: string },
   ): Promise<{ token: string; user: any }> {
-    if (!this.esi.enabled) throw new BadRequestException('未配置 EVE_SSO_CLIENT_ID，无法使用 SSO 登录');
+    if (!this.esi.enabled) throw new BadRequestException('未配置 EVE_SSO_CLIENT_ID，无法使用 EVE 角色授权登录');
     if (Boolean(credentials?.username) !== Boolean(credentials?.password)) {
       throw new BadRequestException('关联已有平台账号需同时提供用户名和密码');
     }
@@ -723,7 +723,7 @@ export class AuthService {
 
   /**
    * EVE 角色身份切换到其归属的平台账号（需验证平台账号密码）。
-   * 适用场景：EVE 角色 SSO 登录后仅拥有自身权限（role=member）；若该角色已绑定到某平台账号，
+   * 适用场景：EVE 角色授权（ESI）登录后仅拥有自身权限（role=member）；若该角色已绑定到某平台账号，
    * 角色持有者可在身份更新/授权后，通过验证平台账号密码「切换」到平台账号会话，获得平台权限
    * （名下所有聚合角色的并集）。当前若已是平台账号则无需切换。
    */

@@ -418,7 +418,7 @@ export class ContractsService {
     const accounts = await this.accounts.find({ where: { corporationId: org.id } });
     const director = accounts.find((a) => a.accessToken && (a.scopes || '').split(/[\s,]+/).includes(CORP_CONTRACTS_SCOPE))
       || accounts.find((a) => a.accessToken);
-    if (!director) throw new BadRequestException('未找到可用的军团授权角色，请先完成 SSO 授权');
+    if (!director) throw new BadRequestException('未找到可用的军团授权角色，请先完成 ESI 授权');
     const token = await this.freshToken(director);
     const counts = await this.syncCorporationContracts(org, token);
     return { ok: true, orgId: org.id, ...counts };

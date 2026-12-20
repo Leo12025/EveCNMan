@@ -131,7 +131,7 @@ export class EsiService {
     const envCorp = (process.env.EVE_CORP_SCOPES || '').split(/\s+/).filter(Boolean);
     this.corpScopes = envCorp.length ? envCorp : [...CORP_SCOPES];
     this.scopes = this.personalScopes;
-    this.logger.log(`EVE SSO scopes：个人 ${this.personalScopes.length} 个 / 军团额外 ${this.corpScopes.length} 个`);
+    this.logger.log(`EVE ESI scopes：个人 ${this.personalScopes.length} 个 / 军团额外 ${this.corpScopes.length} 个`);
 
     this.http = axios.create({ timeout: 30000 });
   }
@@ -339,11 +339,11 @@ export class EsiService {
     } catch (e: any) {
       const d = e?.response?.data || {};
       const desc = d.error_description || d.error || e?.message || '未知错误';
-      // invalid_grant：授权 code 或 refresh_token 已失效，均需重新完成 SSO 授权
+      // invalid_grant：授权 code 或 refresh_token 已失效，均需重新完成 EVE 角色授权（ESI）
       if (d.error === 'invalid_grant') {
-        throw new BadRequestException('SSO 授权已过期，请重新完成授权（国服授权有效期较短）');
+        throw new BadRequestException('ESI 授权已过期，请重新完成授权（国服授权有效期较短）');
       }
-      throw new BadRequestException(`SSO token 交换失败：${desc}`);
+      throw new BadRequestException(`ESI token 交换失败：${desc}`);
     }
     const d = resp.data;
     return {

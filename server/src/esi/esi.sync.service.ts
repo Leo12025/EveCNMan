@@ -41,7 +41,7 @@ import { mockCorporationMembers, mockCorporationAssets, mockTaxRecords, mockCorp
 
 const TAX_REF_TYPES = ['player_tax', 'player_donation'];
 
-/** 是否已存在真实 SSO 绑定的账号（决定是否可走真实 ESI；无则回退演示数据） */
+/** 是否已存在真实 ESI 授权绑定的账号（决定是否可走真实 ESI；无则回退演示数据） */
 /** 国服官方 scope；CHAR_ASSETS/CORP_ASSETS 仅作旧 token 兼容标记，官方 v1.19 已无对应 scope 与路由 */
 export const ESI_SCOPES = {
   CHAR_WALLET: 'esi-wallet.read_character_wallet.v1',
@@ -502,7 +502,7 @@ export class EsiSyncService {
           ? await this.tokenService.refresh(account)
           : await this.refreshAccountTokenLegacy(account);
       } catch (refreshError: any) {
-        throw new Error(`SSO 授权已失效，请重新完成授权：${refreshError?.message || refreshError}`);
+        throw new Error(`ESI 授权已失效，请重新完成授权：${refreshError?.message || refreshError}`);
       }
       // 刷新成功后的重试仍 403 属于权限不足，交给调用方按业务域提示，不再冒充刷新失败
       return await fn(token);
@@ -549,7 +549,7 @@ export class EsiSyncService {
 
   // ========================================================== 角色同步 ======
 
-  /** 是否存在真实 SSO 绑定的账号（无则回退演示数据） */
+  /** 是否存在真实 ESI 授权绑定的账号（无则回退演示数据） */
   private async hasRealAccounts(): Promise<boolean> {
     const n = await this.accounts
       .createQueryBuilder('a')
@@ -1458,7 +1458,7 @@ export class EsiSyncService {
     const expiresAt = director.tokenExpiresAt ? new Date(director.tokenExpiresAt).getTime() : 0;
     if (!expiresAt || expiresAt - Date.now() < 60_000) {
       if (!director.refreshToken) {
-        unavailableMessage = `${director.characterName} 的 SSO 授权已过期，请重新完成授权`;
+        unavailableMessage = `${director.characterName} 的 ESI 授权已过期，请重新完成授权`;
       } else {
         try {
           if (this.tokenService) {
@@ -1484,7 +1484,7 @@ export class EsiSyncService {
             await this.accounts.save(director);
           }
         } catch (e: any) {
-          unavailableMessage = `${director.characterName} 的 SSO 授权已失效，请重新完成授权：${e?.message || e}`;
+          unavailableMessage = `${director.characterName} 的 ESI 授权已失效，请重新完成授权：${e?.message || e}`;
         }
       }
     }
@@ -1494,11 +1494,11 @@ export class EsiSyncService {
       try {
         memberIds = await this.withToken(director, (t) => this.esi.getCorporationMembers(org.id, t));
       } catch (e: any) {
-        const detail = String(e?.message || e).replace(/^SSO 授权已失效，请重新完成授权：/, '');
+        const detail = String(e?.message || e).replace(/^ESI 授权已失效，请重新完成授权：/, '');
         if (e?.response?.status === 403 || detail.includes('403')) {
-          throw new Error(`${director.characterName} 没有军团成员 SSO 权限或游戏内角色`);
+          throw new Error(`${director.characterName} 没有军团成员 ESI 权限或游戏内角色`);
         }
-        throw new Error(`${director.characterName} 的 SSO 授权已失效，请重新完成授权：${detail}`);
+        throw new Error(`${director.characterName} 的 ESI 授权已失效，请重新完成授权：${detail}`);
       }
     }
 
@@ -1507,9 +1507,9 @@ export class EsiSyncService {
       try {
         wallets = await this.withToken(director, (t) => this.esi.getCorporationWallets(org.id, t));
       } catch (e: any) {
-        const detail = String(e?.message || e).replace(/^SSO 授权已失效，请重新完成授权：/, '');
+        const detail = String(e?.message || e).replace(/^ESI 授权已失效，请重新完成授权：/, '');
         unavailableMessage = e?.response?.status === 403 || detail.includes('403')
-          ? `${director.characterName} 没有军团数据 SSO 权限或游戏内管理角色，已跳过钱包/建筑等授权数据`
+          ? `${director.characterName} 没有军团数据 ESI 权限或游戏内管理角色，已跳过钱包/建筑等授权数据`
           : `${director.characterName} 的军团授权不可用，已跳过钱包/建筑等授权数据：${detail}`;
       }
     }
@@ -1634,13 +1634,13 @@ export class EsiSyncService {
       } catch (e: any) {
         const status = e?.response?.status;
         const message = status === 403 || String(e?.message || '').includes('403')
-          ? `建筑未同步：${director.characterName} 没有建筑 SSO 权限或游戏内建筑管理角色`
+          ? `建筑未同步：${director.characterName} 没有建筑 ESI 权限或游戏内建筑管理角色`
           : `建筑同步失败：${e?.message || e}`;
         this.logger.warn(`军团 ${id} ${message}`);
         warnings.push(message);
       }
     } else if (!unavailableMessage) {
-      const message = `建筑未同步：角色缺少 ${ESI_SCOPES.CORP_STRUCTURES} 授权（游戏内建筑管理权不等于 SSO scope）`;
+      const message = `建筑未同步：角色缺少 ${ESI_SCOPES.CORP_STRUCTURES} 授权（游戏内建筑管理权不等于 ESI scope）`;
       this.logger.warn(`军团 ${id} ${message}`);
       warnings.push(message);
     }
@@ -2310,7 +2310,7 @@ export class EsiSyncService {
 
   /**
    * 同步全部已绑定角色 + 已管理军团/联盟（定时任务与「快速同步」共用）。
-   * 纯演示环境（无真实 SSO 账号）跳过，避免对不存在的实体反复请求真实 ESI。
+   * 纯演示环境（无真实 ESI 授权账号）跳过，避免对不存在的实体反复请求真实 ESI。
    */
   async syncAllBound(): Promise<{
     characters: number; organizations: number; alliances: number; failed: number; skipped: boolean;

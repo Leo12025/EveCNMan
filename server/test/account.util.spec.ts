@@ -13,7 +13,7 @@ describe('account.util', () => {
     expect(isReservedUsername(' normal_user ')).toBe(false);
   });
 
-  it('SSO 自动建号使用稳定用户名', () => {
+  it('EVE 角色授权自动建号使用稳定用户名', () => {
     expect(platformUsernameForCharacter(98765432)).toBe('eve_98765432');
   });
 

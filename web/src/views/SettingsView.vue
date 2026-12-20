@@ -40,7 +40,7 @@
               <div class="panel-title">{{ isPlatform ? '名下 EVE 角色' : '我的 EVE 角色' }}</div>
               <div class="hint">
                 {{ isPlatform
-                  ? '平台账号聚合名下所有角色的权限（并集）；每个角色仍可独立 SSO 登录。'
+                  ? '平台账号聚合名下所有角色的权限（并集）；每个角色仍可独立进行 EVE 角色授权（ESI）。'
                   : '当前为 EVE 角色身份，仅拥有该角色自身权限。' }}
               </div>
             </div>
@@ -100,7 +100,7 @@
         <div v-if="isPlatform" class="panel">
           <div class="panel-title">平台账号密码</div>
           <div class="hint" style="margin-bottom: 10px">
-            SSO 自动创建的账号默认没有密码，设置后即可用用户名密码登录；已有密码则填写当前密码后修改。
+            EVE 角色授权自动创建的账号默认没有密码，设置后即可用用户名密码登录；已有密码则填写当前密码后修改。
           </div>
           <el-form label-width="100px" style="max-width: 460px">
             <el-form-item label="当前密码">
@@ -197,7 +197,7 @@
           </div>
 
           <el-collapse class="sso-help">
-            <el-collapse-item title="国服 SSO 授权说明（首次使用必读）" name="sso">
+            <el-collapse-item title="国服 EVE 角色授权（ESI）说明（首次使用必读）" name="sso">
               <div class="hint">
                 1. 首次授权前先访问 <a href="https://login.evepc.163.com/account/logoff" target="_blank" rel="noopener noreferrer"><code>login.evepc.163.com/account/logoff</code></a> 清理网易账号登录缓存；<br />
                 2. 在弹窗中用网易账号登录并确认授权；<br />
@@ -283,7 +283,7 @@
             <div class="panel">
               <div class="panel-title">连接状态</div>
               <div class="hint">
-                SSO：<b :class="ssoConfigured ? 'ok' : 'muted'">{{ ssoConfigured ? '已连接国服 ESI' : '演示模式' }}</b>
+                ESI 授权服务：<b :class="ssoConfigured ? 'ok' : 'muted'">{{ ssoConfigured ? '已连接国服 ESI' : '演示模式' }}</b>
                 <span v-if="ssoConfigured && cfg.clientId" class="muted">（client_id: {{ cfg.clientId }}）</span><br />
                 回调地址：{{ cfg.callbackUrl || '—' }}
               </div>
@@ -420,7 +420,7 @@ const groupedScopes = computed(() => {
 const highRiskCount = computed(() =>
   selectedScopes.value.filter((id) => scopeCatalog.value.scopes?.find((s: any) => s.id === id)?.risk === 'high').length,
 );
-/** 按勾选的权限点判定 scope 类型（用于生成正确的 SSO scope 列表） */
+/** 按勾选的权限点判定 scope 类型（用于生成正确的 ESI scope 列表） */
 const selectedTokenKind = computed<'personal' | 'corp'>(() => {
   const corpIds = new Set<string>(scopeCatalog.value.corpScopes || []);
   return selectedScopes.value.some((id) => corpIds.has(id)) ? 'corp' : 'personal';

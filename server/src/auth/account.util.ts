@@ -17,7 +17,7 @@ export function displayUsername(value: unknown, fallback: string): string {
   return isCorruptedUsername(value) ? fallback : normalizeUsername(value);
 }
 
-/** eve: / eve_ 前缀保留给角色身份与 SSO 自动建号，用户不可自注册占用。 */
+/** eve: / eve_ 前缀保留给角色身份与 EVE 角色授权自动建号，用户不可自注册占用。 */
 export function isReservedUsername(username: string): boolean {
   return /^eve[:_]/i.test(normalizeUsername(username));
 }

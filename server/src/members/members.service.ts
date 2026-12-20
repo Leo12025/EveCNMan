@@ -83,7 +83,7 @@ export class MembersService {
     qb.skip((page - 1) * pageSize).take(pageSize);
 
     const [items, total] = await qb.getManyAndCount();
-    // 标记成员是否已绑定 ESI（存在对应 SSO 账号）
+    // 标记成员是否已绑定 ESI（存在对应 EVE 角色授权账号）
     const charIds = items.map((m) => m.characterId);
     const boundIds = new Set<number>();
     if (charIds.length) {

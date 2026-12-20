@@ -14,7 +14,7 @@
         </div>
         <div class="panel-sub">
           身份主体分为两类：<b>平台账号</b>（用户名+密码登录，名下可聚合多个 EVE 角色并拥有其权限并集）与
-          <b>EVE 角色身份</b>（EVE SSO 登录自动创建，仅拥有该角色自身权限）。
+          <b>EVE 角色身份</b>（EVE 角色授权（ESI）自动创建，仅拥有该角色自身权限）。
         </div>
         <el-table :data="users" class="dark-table" v-loading="loading">
           <el-table-column prop="id" label="ID" width="70" />
