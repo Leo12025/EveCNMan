@@ -44,6 +44,7 @@ _stub(
 from astrbot_plugin_eveman.crypto import decrypt_token, encrypt_token  # noqa: E402
 from astrbot_plugin_eveman.render import (  # noqa: E402
     render_market,
+    render_market_detail,
     render_overview,
     render_structures,
     render_taxes,
@@ -86,6 +87,26 @@ class TestRender(unittest.TestCase):
         )
         self.assertIn("区域比价", text)
         self.assertIn("10000002", text)
+
+    def test_market_detail_metrics(self) -> None:
+        text = render_market_detail({
+            "visible": True,
+            "typeName": "三钛合金", "regionName": "吉他",
+            "bestSell": 8.9, "bestBuy": 5.0,
+            "sellOrders": 1, "sellVolume": 27704,
+            "buyOrders": 0, "buyVolume": 0,
+            "midPrice": 6.95, "spread": 3.9, "spreadPct": 56.1,
+            "profit": 8.28, "profitRatePct": 165.6, "taxRate": 0.07,
+            "dailyVolume": 3800000, "globalAvg": 8.17, "rating": "稳定",
+            "tradeDays": "1/30", "volatilityPct": 0, "intradayPct": 0,
+            "buySellRatio": 0, "top5SellPrice": 8.9, "top5BuyPrice": 0,
+            "median30": 9.4, "deviationPct": -5.3,
+            "taxEstimate": {"source": "estimate", "accountingLevel": 5, "brokerLevel": 5, "standing": 0},
+        })
+        self.assertIn("税后利润 8.28 ISK", text)
+        self.assertIn("估算税率 7.0%", text)
+        self.assertIn("卖单前5% 8.90", text)
+        self.assertIn("会计学 5 级", text)
 
     def test_structures_show_state_and_fuel(self) -> None:
         text = render_structures(

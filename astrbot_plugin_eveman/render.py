@@ -87,6 +87,14 @@ def count(value: Any) -> str:
     return money(value)
 
 
+def price(value: Any) -> str:
+    """单价保留两位小数；大额汇总仍用 money 的 K/M/B 缩写。"""
+    try:
+        return f"{float(value):,.2f}"
+    except (TypeError, ValueError):
+        return str(value or 0)
+
+
 def lines(*parts: Any) -> str:
     return "\n".join(str(p) for p in parts if p not in (None, ""))
 
@@ -358,6 +366,46 @@ def render_market(compare: Any, watches: Any, max_items: int = 8) -> str:
     return "\n".join(parts)
 
 
+def _pct(value: Any) -> str:
+    try:
+        return f"{float(value):.1f}%"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def render_market_detail(data: Any) -> str:
+    """把 /market/detail 的六宫格指标压成聊天可读的紧凑文本。"""
+    if not isinstance(data, dict) or data.get("visible") is False:
+        return "暂无可见的市场数据"
+    try:
+        tax_pct = float(pick(data, "taxRate", default=0)) * 100
+    except (TypeError, ValueError):
+        tax_pct = 0
+    parts = [
+        f"卖 {price(pick(data, 'bestSell', default=0))} "
+        f"({count(pick(data, 'sellOrders', default=0))} 单 / {count(pick(data, 'sellVolume', default=0))} 件) | "
+        f"买 {price(pick(data, 'bestBuy', default=0))} "
+        f"({count(pick(data, 'buyOrders', default=0))} 单 / {count(pick(data, 'buyVolume', default=0))} 件)",
+        f"中间价 {price(pick(data, 'midPrice', default=0))} | 价差 {price(pick(data, 'spread', default=0))} "
+        f"({_pct(pick(data, 'spreadPct', default=0))})",
+        f"税后利润 {price(pick(data, 'profit', default=0))} ISK | 利润率 {_pct(pick(data, 'profitRatePct', default=0))} "
+        f"| 估算税率 {_pct(tax_pct)}",
+        f"日均成交 {count(pick(data, 'dailyVolume', default=0))} 件 | 全服均价 {price(pick(data, 'globalAvg', default=0))} "
+        f"| 评级 {pick(data, 'rating', default='—')}",
+        f"成交 {pick(data, 'tradeDays', default='—')} | 波动 {_pct(pick(data, 'volatilityPct', default=0))} "
+        f"| 日内 {_pct(pick(data, 'intradayPct', default=0))} | 买卖量比 {pick(data, 'buySellRatio', default='—')}",
+        f"卖单前5% {price(pick(data, 'top5SellPrice', default=0))} | 收单前5% {price(pick(data, 'top5BuyPrice', default=0))} "
+        f"| 中位价 {price(pick(data, 'median30', default=0))} | 现价偏离 {_pct(pick(data, 'deviationPct', default=0))}",
+    ]
+    tax = data.get("taxEstimate")
+    if isinstance(tax, dict) and tax.get("source") == "estimate":
+        parts.append(
+            f"税率估算：会计学 {pick(tax, 'accountingLevel', default=0)} 级 / "
+            f"经纪人关系 {pick(tax, 'brokerLevel', default=0)} 级 / 声望 {pick(tax, 'standing', default=0)}"
+        )
+    return "\n".join(parts)
+
+
 def render_structures(stats: Any, items: Any, alerts: Any, max_items: int = 8) -> str:
     parts = ["建筑"]
     if isinstance(stats, dict):
@@ -594,7 +642,7 @@ def render_esi_status(status: Any, logs: Any, max_items: int = 5) -> str:
 HELP_TEXT = """eveMan 军团助手指令（/eve 开头）
 查询：
   角色 <名称|ID> · 技能 <名称|ID> · 资产 <名称|ID>
-  击杀 [角色|军团] <名称|ID> · 税 [YYYY-MM] · 市场 <物品>
+  击杀 [角色|军团] <名称|ID> · 税 [YYYY-MM] · 市场 <物品> · 价格 <物品> [区域ID|区域名]
   建筑 · 外交 · 星图 <名称> [终点] · 总览 · 状态 · 舰队 · SRP
   配装 <角色> · 模拟 <舰船ID> <物品:数量> · 洞察 <类型> · 查 <关键词>
   分层 · 授权健康

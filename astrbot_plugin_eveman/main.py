@@ -53,6 +53,7 @@ from .render import (
     render_insight,
     render_killboard,
     render_market,
+    render_market_detail,
     render_notifications,
     render_overview,
     render_search,
@@ -533,6 +534,50 @@ class EveManPlugin(Star):
             name = pick(first, "name", "typeName", default=item)
             return f"市场 - {name}\n" + render_market(compare, watches, limit)
 
+        if kind == "price":
+            item = str(params.get("query") or "").strip()
+            if not item:
+                return "用法：/eve 价格 <物品名称> [区域ID|区域名]"
+            suggest = await api.get("universe/types/suggest", params={"q": item, "limit": 8})
+            rows = as_list(suggest)
+            if not rows:
+                suggest = await api.get("universe/global-search", params={"q": item, "limit": 8})
+                rows = as_list(suggest)
+            first = rows[0] if rows and isinstance(rows[0], dict) else {}
+            type_id = pick(first, "id", "typeId", "type_id")
+            if not type_id:
+                return f"没有找到物品：{item}"
+            region = str(params.get("region") or "").strip()
+            region_id = 0
+            if region.isdigit():
+                region_id = int(region)
+            elif region:
+                try:
+                    hierarchy = await api.get("universe/hierarchy")
+                except EvemanError:
+                    hierarchy = {}
+                region_rows = as_list(
+                    hierarchy.get("regions") if isinstance(hierarchy, dict) else hierarchy
+                )
+                for row in region_rows:
+                    if isinstance(row, dict) and region.lower() in str(
+                        pick(row, "name", default="")
+                    ).lower():
+                        region_id = int(pick(row, "id", default=0) or 0)
+                        break
+            if not region_id:
+                for token in str(self._cfg("market_regions", "10000002,10000043,10000030")).split(","):
+                    if token.strip().isdigit():
+                        region_id = int(token.strip())
+                        break
+            if not region_id:
+                return "未配置默认市场区域，请在插件配置中设置 market_regions 或指定区域 ID"
+            detail = await api.get(
+                "market/detail", params={"typeId": type_id, "regionId": region_id}
+            )
+            name = pick(first, "name", "typeName", default=item)
+            return f"价格 - {name} · {pick(detail, 'regionName', default=region_id)}\n" + render_market_detail(detail)
+
         if kind == "structures":
             stats = await api.get("structures/stats")
             items = await api.get("structures", params={"pageSize": limit})
@@ -725,6 +770,8 @@ class EveManPlugin(Star):
             "税": self.cmd_taxes,
             "军税": self.cmd_taxes,
             "市场": self.cmd_market,
+            "价格": self.cmd_price,
+            "price": self.cmd_price,
             "建筑": self.cmd_structures,
             "外交": self.cmd_diplomacy,
             "星图": self.cmd_map,
@@ -911,6 +958,17 @@ class EveManPlugin(Star):
 
     async def cmd_market(self, event: AstrMessageEvent, args: list[str]) -> str:
         return await self._query_text("market", {"query": " ".join(args)}, await self._api_for(event))
+
+    async def cmd_price(self, event: AstrMessageEvent, args: list[str]) -> str:
+        if not args:
+            return "用法：/eve 价格 <物品名称> [区域ID|区域名]"
+        region = ""
+        if len(args) >= 2 and args[-1].isdigit():
+            region = args[-1]
+            args = args[:-1]
+        return await self._query_text(
+            "price", {"query": " ".join(args), "region": region}, await self._api_for(event)
+        )
 
     async def cmd_structures(self, event: AstrMessageEvent, args: list[str]) -> str:
         return await self._query_text("structures", {}, await self._api_for(event))
@@ -1683,6 +1741,21 @@ class EveManPlugin(Star):
             yield event.plain_result("eveMan 自然语言工具未启用")
             return
         yield event.plain_result(await self._query_text("market", {"query": item}, await self._api_for(event)))
+
+    @filter.llm_tool(name="eveman_price")
+    async def tool_price(self, event: AstrMessageEvent, item: str, region: str = "") -> Any:
+        """查询物品的市场详情：最优买卖价、税后倒卖利润、成交与波动指标。
+
+        Args:
+            item(string): 物品名称或 TypeID。
+            region(string): 可选区域 ID 或区域名，留空使用插件默认区域。
+        """
+        if not bool(self._cfg("enable_llm_tools", True)):
+            yield event.plain_result("eveMan 自然语言工具未启用")
+            return
+        yield event.plain_result(
+            await self._query_text("price", {"query": item, "region": region}, await self._api_for(event))
+        )
 
     @filter.llm_tool(name="eveman_alerts")
     async def tool_alerts(self, event: AstrMessageEvent, kind: str = "all") -> Any:
