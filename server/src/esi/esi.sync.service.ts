@@ -1974,6 +1974,19 @@ export class EsiSyncService {
       .groupBy(`strftime('%Y-%m', j.date), j.characterId`)
       .getRawMany();
 
+    // 与现有税单比对：仅当聚合结果真正变化时才重建并推送，避免每小时同步重复刷屏
+    const signature = rows
+      .filter((r) => r.characterId && r.ym)
+      .map((r) => `${r.ym}:${r.characterId}:${Math.round(r.total)}`)
+      .sort()
+      .join('|');
+    const existingRows = await this.taxes.find({ where: { orgId: org.id } });
+    const existingSignature = existingRows
+      .map((r) => `${r.year}-${String(r.month).padStart(2, '0')}:${r.characterId}:${Math.round(r.amount)}`)
+      .sort()
+      .join('|');
+    const changed = signature !== existingSignature;
+
     // 覆盖式写入：清空该组织的税单后重建
     await this.taxes.delete({ orgId: org.id });
     let n = 0;
@@ -2001,7 +2014,7 @@ export class EsiSyncService {
       }
       n++;
     }
-    if (n > 0) {
+    if (n > 0 && changed) {
       try {
         await this.notify.push({
           title: '月度军税账单已生成',
