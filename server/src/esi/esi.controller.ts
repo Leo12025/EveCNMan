@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { EsiService } from './esi.service';
 import { EsiSyncService } from './esi.sync.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -91,9 +91,14 @@ export class EsiController {
     return this.sync.backfillEsiRecords();
   }
 
-  /** 最近同步日志 */
+  /** 最近同步日志（支持状态、来源、消息筛选；最多 200 条） */
   @Get('logs')
-  logs() {
-    return this.sync.recentLogs(20);
+  logs(
+    @Query('limit') limit?: string,
+    @Query('status') status?: string,
+    @Query('source') source?: string,
+    @Query('q') q?: string,
+  ) {
+    return this.sync.recentLogs({ limit: limit ? +limit : undefined, status, source, q });
   }
 }

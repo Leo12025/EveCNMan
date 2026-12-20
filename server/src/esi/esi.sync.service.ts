@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, IsNull, Not, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Like, Not, Repository } from 'typeorm';
 import { EveAccount } from '../common/entities/eve-account.entity';
 import { EveAccountToken } from '../common/entities/eve-account-token.entity';
 import { Organization, OrgType } from '../common/entities/organization.entity';
@@ -2360,8 +2360,15 @@ export class EsiSyncService {
     return result;
   }
 
-  /** 最近同步日志 */
-  async recentLogs(limit = 20) {
-    return this.logs.find({ order: { createdAt: 'DESC' }, take: limit });
+  /** 最近同步日志（可按状态、来源、消息筛选，最多返回 200 条） */
+  async recentLogs(options: { limit?: number; status?: string; source?: string; q?: string } = {}) {
+    const where: any = {};
+    if (options.status && ['success', 'failed', 'partial'].includes(options.status)) {
+      where.status = options.status;
+    }
+    if (options.source) where.source = options.source;
+    if (options.q) where.message = Like(`%${options.q}%`);
+    const take = Math.min(Math.max(options.limit || 20, 1), 200);
+    return this.logs.find({ where, order: { createdAt: 'DESC' }, take });
   }
 }

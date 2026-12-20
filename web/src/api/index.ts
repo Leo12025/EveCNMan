@@ -372,7 +372,8 @@ export const esiApi = {
   syncPublic: () => client.post('/esi/sync-public', undefined, { timeout: 120000 }),
   backfillExtras: () => client.post('/esi/backfill-extras', undefined, { timeout: 120000 }),
   health: () => client.get('/esi/health'),
-  logs: () => client.get('/esi/logs'),
+  logs: (params?: { limit?: number; status?: string; source?: string; q?: string }) =>
+    client.get('/esi/logs', { params }),
 };
 
 export const esiExtraApi = {

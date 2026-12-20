@@ -1,7 +1,9 @@
 <template>
   <div>
-    <div class="panel">
-      <div class="panel-title">数据同步中心</div>
+    <el-tabs v-model="activeTab" class="system-tabs">
+      <el-tab-pane label="数据同步" name="sync">
+        <div class="panel">
+          <div class="panel-title">数据同步中心</div>
       <div class="sec-item">
         <div class="sec-desc">
           系统字典（星图 / 物品 / 市场价）每周自动同步，KB 击杀每小时自动同步，角色/组织每小时自动同步。
@@ -62,12 +64,14 @@
           </el-table-column>
         </el-table>
         <div class="hint" style="margin-top: 6px">
-          运行记录保存在内存中，重启后清空；完整历史可在下方「同步日志」查看。鼠标悬停状态标签可查看错误摘要。
+          运行记录保存在内存中，重启后清空；完整历史可在「日志中心」标签页查看。鼠标悬停状态标签可查看错误摘要。
         </div>
       </div>
     </div>
+      </el-tab-pane>
 
-    <el-row :gutter="16" style="margin-top: 16px">
+      <el-tab-pane label="数据备份" name="backup">
+    <el-row :gutter="16">
       <el-col :span="24">
         <div class="panel">
           <div class="panel-title">数据库备份</div>
@@ -89,8 +93,45 @@
         </div>
       </el-col>
     </el-row>
+      </el-tab-pane>
 
-    <div class="panel" style="margin-top: 16px">
+      <el-tab-pane label="平台设置" name="platform">
+    <div class="panel">
+      <div class="panel-title">前台登录方式（平台设置）</div>
+      <div class="hint" style="margin-bottom: 8px">
+        关闭后前端不再显示对应入口，服务端也会直接拒绝该方式的登录请求；已登录用户绑定/重新授权角色不受影响。
+      </div>
+      <div class="login-settings">
+        <div class="login-setting-row">
+          <div>
+            <div class="setting-name">EVE 角色登录（ESI 授权）</div>
+            <div class="setting-desc">允许前台通过 EVE 账号授权登录后自动创建平台身份</div>
+          </div>
+          <el-switch v-model="loginSettings.esiLoginEnabled" />
+        </div>
+        <div class="login-setting-row">
+          <div>
+            <div class="setting-name">平台账号登录</div>
+            <div class="setting-desc">允许使用用户名 + 密码登录平台账号</div>
+          </div>
+          <el-switch v-model="loginSettings.passwordLoginEnabled" />
+        </div>
+        <div class="login-setting-row">
+          <div>
+            <div class="setting-name">平台账号注册</div>
+            <div class="setting-desc">允许访客在前台自助注册平台账号</div>
+          </div>
+          <el-switch v-model="loginSettings.registrationEnabled" />
+        </div>
+      </div>
+      <div class="login-settings-actions">
+        <el-button type="primary" size="small" :loading="savingLoginSettings" @click="saveLoginSettings">保存设置</el-button>
+      </div>
+    </div>
+      </el-tab-pane>
+
+      <el-tab-pane label="ESI 配置" name="esi">
+    <div class="panel">
       <div class="panel-title">ESI 端点可用性体检</div>
       <div class="panel-actions">
         <span class="hint">
@@ -123,7 +164,7 @@
       <el-empty v-else-if="!healthLoading" description="尚未检测，点击「重新检测」开始" :image-size="50" />
     </div>
 
-    <div class="panel" style="margin-top: 16px">
+    <div class="panel">
       <div class="panel-title">ESI 写操作功能开关（默认全部关闭）</div>
       <div class="hint" style="margin-bottom: 8px">
         所有写能力默认关闭。开启后仍需角色完成授权并具备对应 scope 才可调用；每一次调用均记入审计日志。
@@ -151,7 +192,7 @@
       </el-table>
     </div>
 
-    <div class="panel" style="margin-top: 16px">
+    <div class="panel">
       <div class="panel-title">ESI 写操作审计日志</div>
       <el-table :data="writeAudits" size="small" class="dark-table" style="width: 100%">
         <el-table-column label="时间" width="150">
@@ -176,42 +217,87 @@
       </el-table>
       <el-empty v-if="!writeAudits.length" description="暂无写操作记录" :image-size="50" />
     </div>
+      </el-tab-pane>
 
-    <el-row :gutter="16" style="margin-top: 16px">
-      <el-col :span="14">
+      <el-tab-pane label="演示数据" name="demo">
         <div class="panel">
           <div class="panel-title">演示数据管理</div>
           <div class="hint" style="margin-bottom: 8px">
             绑定真实角色后，各页面数据来自真实 ESI；未绑定时可先导入演示数据体验完整功能。
           </div>
-          <el-button type="primary" plain :loading="seeding" @click="seedDemo">
-            {{ demoSeeded ? '重新导入演示数据' : '导入演示数据' }}
-          </el-button>
-          <el-button type="danger" plain :loading="clearing" @click="clearDemo">清空示例数据</el-button>
+          <div class="demo-actions">
+            <el-button type="primary" plain :loading="seeding" @click="seedDemo">
+              {{ demoSeeded ? '重新导入演示数据' : '导入演示数据' }}
+            </el-button>
+            <el-button type="danger" plain :loading="clearing" @click="clearDemo">清空示例数据</el-button>
+          </div>
           <div class="hint" style="margin-top: 8px">
             导入可生成 2 个联盟、4 个军团的完整演示数据（成员 / 资产 / 税收）。
           </div>
         </div>
-      </el-col>
-      <el-col :span="10">
+      </el-tab-pane>
+
+      <el-tab-pane label="日志中心" name="logs">
         <div class="panel">
           <div class="panel-title">同步日志</div>
-          <el-timeline>
-            <el-timeline-item
-              v-for="log in logs"
-              :key="log.id"
-              :type="log.status === 'success' ? 'success' : 'danger'"
-              :timestamp="fmtDateTime(log.createdAt)"
-            >
-              {{ log.source }} #{{ log.entityId }} — {{ log.message }}
-            </el-timeline-item>
-          </el-timeline>
-          <el-empty v-if="!logs.length" description="暂无同步记录" :image-size="60" />
+          <div class="log-toolbar">
+            <el-input v-model="logKeyword" size="small" clearable placeholder="搜索消息内容" class="log-search" />
+            <el-select v-model="logStatus" size="small" class="log-filter">
+              <el-option label="全部状态" value="" />
+              <el-option label="成功" value="success" />
+              <el-option label="部分成功" value="partial" />
+              <el-option label="失败" value="failed" />
+            </el-select>
+            <el-select v-model="logSource" size="small" class="log-filter">
+              <el-option label="全部来源" value="" />
+              <el-option v-for="s in sourceOptions" :key="s" :label="sourceLabel(s)" :value="s" />
+            </el-select>
+            <el-button size="small" :loading="logsLoading" @click="loadLogs">刷新</el-button>
+          </div>
+          <el-table :data="pagedLogs" size="small" class="dark-table" style="width: 100%" v-loading="logsLoading">
+            <el-table-column label="时间" width="170">
+              <template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="100" align="center">
+              <template #default="{ row }">
+                <el-tag :type="statusTag(row.status)" size="small" effect="plain">{{ statusLabel(row.status) }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="来源" width="110">
+              <template #default="{ row }">{{ sourceLabel(row.source) }}</template>
+            </el-table-column>
+            <el-table-column label="实体 ID" width="110" align="center">
+              <template #default="{ row }">{{ row.entityId }}</template>
+            </el-table-column>
+            <el-table-column label="消息" min-width="300">
+              <template #default="{ row }">
+                <el-tooltip :content="logMessageDetail(row)" placement="top" popper-class="log-tooltip" :show-after="300">
+                  <div class="log-message">{{ logMessage(row.message) }}</div>
+                </el-tooltip>
+              </template>
+            </el-table-column>
+            <el-table-column label="耗时" width="100" align="center">
+              <template #default="{ row }">{{ row.durationMs != null ? `${(row.durationMs / 1000).toFixed(2)}s` : '—' }}</template>
+            </el-table-column>
+          </el-table>
+          <div class="log-footer">
+            <span>共 {{ filteredLogs.length }} 条记录（最多加载 200 条）</span>
+            <el-pagination
+              v-model:current-page="logPage"
+              v-model:page-size="logPageSize"
+              :total="filteredLogs.length"
+              :page-sizes="[20, 50, 100]"
+              layout="sizes, prev, pager, next"
+              small
+              background
+            />
+          </div>
+          <el-empty v-if="!filteredLogs.length && !logsLoading" description="没有符合条件的日志" :image-size="60" />
         </div>
-      </el-col>
-    </el-row>
+      </el-tab-pane>
 
-    <div class="panel" style="margin-top: 16px">
+      <el-tab-pane label="安全说明" name="security">
+    <div class="panel">
       <div class="panel-title">安全说明</div>
       <div class="sec-desc">
         1. 生产环境务必在 <code>.env</code> 中配置 <code>TOKEN_ENC_KEY</code>（32 字节 base64），否则重启后旧密文无法解密。<br />
@@ -220,21 +306,30 @@
         4. 日志保留策略与备份周期建议按组织规章配置。
       </div>
     </div>
+      </el-tab-pane>
+    </el-tabs>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { systemApi, esiApi, esiWriteApi, syncApi } from '../api';
+import { systemApi, esiApi, esiWriteApi, syncApi, configApi } from '../api';
 import { fmtDateTime } from '../utils/format';
 
+const activeTab = ref('sync');
 const backing = ref(false);
 const backupResult = ref<any>(null);
 const backups = ref<any[]>([]);
 const health = ref<any>(null);
 const healthLoading = ref(false);
 const logs = ref<any[]>([]);
+const logsLoading = ref(false);
+const logKeyword = ref('');
+const logStatus = ref('');
+const logSource = ref('');
+const logPage = ref(1);
+const logPageSize = ref(20);
 const demoSeeded = ref(false);
 const seeding = ref(false);
 const clearing = ref(false);
@@ -246,6 +341,8 @@ const syncRunning = ref(false);
 const syncSummary = ref('');
 const syncStatus = ref<any>(null);
 const syncStatusLoading = ref(false);
+const loginSettings = ref({ esiLoginEnabled: true, passwordLoginEnabled: true, registrationEnabled: true });
+const savingLoginSettings = ref(false);
 
 function statusTag(status: string) {
   return status === 'success' ? 'success' : status === 'partial' ? 'warning' : 'danger';
@@ -254,14 +351,115 @@ function statusLabel(status: string) {
   return status === 'success' ? '成功' : status === 'partial' ? '部分' : '失败';
 }
 function sourceLabel(source: string) {
-  return source === 'schedule' ? '定时' : source === 'quick' ? '快速' : '手动';
+  const labels: Record<string, string> = {
+    schedule: '定时', quick: '快速', manual: '手动',
+    character: '角色', corporation: '军团', alliance: '联盟',
+    system: '系统字典', killmails: 'KB 击杀', public: '公开情报',
+    cleanup: '数据清理', news: '官网公告',
+  };
+  return labels[source] || source || '—';
+}
+
+const LOG_FIELD_LABELS: Record<string, string> = {
+  wallet: '钱包', journal: '钱包流水', skills: '技能', skillQueue: '技能队列',
+  location: '位置', blueprints: '蓝图', contracts: '合同', items: '物品',
+  bids: '竞标', failed: '失败',
+};
+
+function logMessage(raw: string, full = false) {
+  const text = String(raw || '—').replace(/\s+/g, ' ').trim();
+  const jsonMatch = text.match(/^(.*?)[：:]\s*(\{.*\})$/);
+  if (jsonMatch) {
+    const prefix = jsonMatch[1].trim();
+    try {
+      const obj = JSON.parse(jsonMatch[2]);
+      const parts = Object.entries(obj)
+        .filter(([, v]) => (typeof v === 'number' ? v > 0 : Boolean(v)))
+        .map(([k, v]) => `${LOG_FIELD_LABELS[k] || k} ${v}`);
+      return `${prefix}：${parts.length ? parts.join(' / ') : '无新增数据'}`;
+    } catch {
+      return full ? text.slice(0, 600) : `${prefix}：数据摘要不可用`;
+    }
+  }
+  if (text.includes('击杀同步失败')) {
+    const names = Array.from(text.matchAll(/(?:^|；)\s*角色\s+([^；]+?)\s+击杀同步失败/g))
+      .map((m) => m[1].trim())
+      .filter((name) => name && !/[0-9/]/.test(name) && !name.includes('失败') && !name.includes('角色'));
+    const count = text.match(/失败\s*(\d+)/)?.[1] || String(names.length);
+    const limit = full ? 20 : 3;
+    const preview = names.slice(0, limit).join('、');
+    return `击杀同步失败 ${count} 个角色${preview ? `：${preview}${names.length > limit ? ' 等' : ''}` : ''}`;
+  }
+  if (full) return text.slice(0, 600);
+  return text.length > 160 ? `${text.slice(0, 160)}…` : text;
+}
+
+function logMessageDetail(row: any) {
+  return logMessage(row.message, true);
+}
+
+const sourceOptions = computed(() =>
+  Array.from(new Set(logs.value.map((l: any) => l.source).filter(Boolean))).sort(),
+);
+const filteredLogs = computed(() => {
+  const kw = logKeyword.value.trim().toLowerCase();
+  return logs.value.filter((l: any) => {
+    if (logStatus.value && l.status !== logStatus.value) return false;
+    if (logSource.value && l.source !== logSource.value) return false;
+    if (kw) {
+      const haystack = `${l.message || ''} ${l.entityId ?? ''} ${sourceLabel(l.source)}`.toLowerCase();
+      if (!haystack.includes(kw)) return false;
+    }
+    return true;
+  });
+});
+const pagedLogs = computed(() => {
+  const start = (logPage.value - 1) * logPageSize.value;
+  return filteredLogs.value.slice(start, start + logPageSize.value);
+});
+
+watch([logKeyword, logStatus, logSource, logPageSize], () => {
+  logPage.value = 1;
+});
+
+async function loadLogs() {
+  logsLoading.value = true;
+  try {
+    logs.value = await esiApi.logs({ limit: 200 });
+  } catch {
+    logs.value = [];
+  } finally {
+    logsLoading.value = false;
+  }
+}
+
+async function saveLoginSettings() {
+  savingLoginSettings.value = true;
+  try {
+    const result: any = await configApi.update(loginSettings.value);
+    loginSettings.value = {
+      esiLoginEnabled: result.esiLoginEnabled,
+      passwordLoginEnabled: result.passwordLoginEnabled,
+      registrationEnabled: result.registrationEnabled,
+    };
+    ElMessage.success('前台登录方式已保存');
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || '保存前台登录方式失败');
+  } finally {
+    savingLoginSettings.value = false;
+  }
 }
 
 onMounted(async () => {
-  const [bk, lg] = await Promise.all([systemApi.backups(), esiApi.logs()]);
+  const [bk, cfg] = await Promise.all([systemApi.backups(), configApi.get()]);
   backups.value = bk;
-  logs.value = lg;
-  demoSeeded.value = lg.some((l: any) => l.source === 'corporation');
+  await loadLogs();
+  demoSeeded.value = logs.value.some((l: any) => l.source === 'corporation');
+  loginSettings.value = {
+    esiLoginEnabled: cfg.esiLoginEnabled !== false,
+    passwordLoginEnabled: cfg.passwordLoginEnabled !== false,
+    registrationEnabled: cfg.registrationEnabled !== false,
+  };
   loadHealth();
   loadWriteData();
   loadSyncStatus();
@@ -287,8 +485,8 @@ async function doQuickSync() {
       ElMessage.warning('已有同步任务在进行中，请稍后重试');
       return;
     }
-    ElMessage.success('快速同步已执行，详情见下方同步状态与日志');
-    await Promise.all([loadSyncStatus(), esiApi.logs().then((l: any) => (logs.value = l))]);
+    ElMessage.success('快速同步已执行，详情见同步状态与「日志中心」');
+    await Promise.all([loadSyncStatus(), loadLogs()]);
     const done = (syncStatus.value?.tasks || []).filter((t: any) => res.parts.includes(t.key) && t.lastRun?.source === 'quick');
     const lines = done.map((t: any) => `${t.label}：${t.lastRun.scaleText || statusLabel(t.lastRun.status)}`);
     syncSummary.value = `${res.ok ? '同步完成' : '部分维度失败'}（${((res.durationMs || 0) / 1000).toFixed(1)}s）—— ${lines.join('；')}`;
@@ -381,7 +579,7 @@ async function seedDemo() {
     const res = await esiApi.seedDemo();
     ElMessage.success(`演示数据已导入：${res.orgs} 个组织，${res.members} 名成员`);
     demoSeeded.value = true;
-    logs.value = await esiApi.logs();
+    await loadLogs();
   } finally {
     seeding.value = false;
   }
@@ -398,7 +596,7 @@ async function clearDemo() {
       `已清空：组织 ${res.deletedOrgs}、成员 ${res.deletedMembers}、税单 ${res.deletedTaxes}、钱包 ${res.deletedBalances}、资产 ${res.deletedAssets}`,
     );
     demoSeeded.value = false;
-    logs.value = await esiApi.logs();
+    await loadLogs();
   } finally {
     clearing.value = false;
   }
@@ -406,6 +604,15 @@ async function clearDemo() {
 </script>
 
 <style scoped>
+.system-tabs :deep(.el-tabs__item) {
+  color: #9aa5c1;
+}
+.system-tabs :deep(.el-tabs__item.is-active) {
+  color: #7a9cff;
+}
+.system-tabs :deep(.el-tabs__content) {
+  padding-top: 16px;
+}
 .panel {
   background: #111834;
   border: 1px solid #1e2942;
@@ -460,6 +667,33 @@ async function clearDemo() {
   color: #5b6780;
   line-height: 1.6;
 }
+.login-settings {
+  display: grid;
+  gap: 10px;
+}
+.login-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  background: #0f1730;
+  border: 1px solid #1e2942;
+  border-radius: 8px;
+}
+.setting-name {
+  font-size: 13px;
+  color: #c6cfe8;
+  font-weight: 600;
+}
+.setting-desc {
+  font-size: 11px;
+  color: #7d89a8;
+  margin-top: 4px;
+}
+.login-settings-actions {
+  margin-top: 14px;
+}
 .muted {
   font-size: 12px;
   color: #5b6780;
@@ -481,6 +715,39 @@ async function clearDemo() {
   display: flex;
   gap: 6px;
 }
+.demo-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.log-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.log-search {
+  width: 240px;
+}
+.log-filter {
+  width: 140px;
+}
+.log-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  color: #7d89a8;
+  font-size: 12px;
+}
+.log-message {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .dark-table {
   --el-table-bg-color: transparent;
   --el-table-tr-bg-color: transparent;
@@ -489,5 +756,14 @@ async function clearDemo() {
   --el-table-text-color: #c6cfe8;
   --el-table-header-text-color: #7d89a8;
   --el-table-row-hover-bg-color: #16203c;
+}
+</style>
+
+<style>
+.log-tooltip.el-popper {
+  max-width: 520px !important;
+  white-space: normal !important;
+  line-height: 1.6;
+  font-size: 12px;
 }
 </style>
