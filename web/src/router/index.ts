@@ -22,6 +22,7 @@ const routes: RouteRecordRaw[] = [
       ...pageRoutes,
       // 详情页不进菜单，但仍需登录
       { path: 'characters/:id', name: 'character-detail', component: () => import('../views/CharacterDetailView.vue'), meta: { title: '角色详情' } },
+      { path: 'killmails/:id', name: 'killmail-detail', component: () => import('../views/KillmailDetailView.vue'), meta: { title: '击杀详情' } },
     ],
   },
 ];

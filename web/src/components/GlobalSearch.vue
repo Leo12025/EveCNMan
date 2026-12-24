@@ -164,7 +164,7 @@ function choose(index: number) {
     case 'intel': router.push({ path: '/intel' }); break;
     case 'tax': router.push({ path: '/taxes' }); break;
     case 'wallet': router.push({ path: '/wallets', query: { q: item.name } }); break;
-    case 'killmail': router.push({ path: '/killboard', query: { q: item.name } }); break;
+    case 'killmail': item.id ? router.push(`/killmails/${item.id}`) : router.push({ path: '/killboard', query: { q: item.name } }); break;
     case 'skill': router.push({ path: '/skills', query: { q: item.name } }); break;
     default: ElMessage.info(`暂无 ${item.type} 的跳转目标`);
   }

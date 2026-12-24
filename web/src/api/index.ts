@@ -131,7 +131,7 @@ export const skillApi = {
 export const killmailApi = {
   list: (params: any = {}) => client.get('/killmails', { params }),
   stats: () => client.get('/killmails/stats'),
-  detail: (killmailId: number) => client.get(`/killmails/${killmailId}`),
+  detail: (killmailId: number, market?: string) => client.get(`/killmails/${killmailId}`, { params: market ? { market } : undefined }),
   syncCharacter: (accountId: number) => client.post(`/killmails/sync/character/${accountId}`),
   syncCorporation: (orgId: number) => client.post(`/killmails/sync/corporation/${orgId}`),
 };

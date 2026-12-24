@@ -93,84 +93,18 @@
       </div>
     </div>
 
-    <el-drawer v-model="detailVisible" title="Killmail 详情" size="760px" destroy-on-close>
-      <div v-if="detailLoading" class="drawer-loading">加载中…</div>
-      <template v-else-if="detail">
-        <el-descriptions :column="2" border size="small" class="detail-desc">
-          <el-descriptions-item label="Killmail ID">{{ detail.killmailId }}</el-descriptions-item>
-          <el-descriptions-item label="发生时间">{{ fmtDateTime(detail.killTime) }}</el-descriptions-item>
-          <el-descriptions-item label="星系">{{ detail.solarSystemName || `#${detail.solarSystemId}` }}</el-descriptions-item>
-          <el-descriptions-item label="损失估值">{{ fmtIsk(detail.victimValue) }}</el-descriptions-item>
-          <el-descriptions-item label="被害方">{{ detail.victimCharacterName || detail.victimCorporationName || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="被害舰船">{{ detail.victimShipName || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="最终击杀">{{ detail.finalAttackerCharacterName || detail.finalAttackerCorporationName || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="参与人数">{{ detail.attackerCount }}</el-descriptions-item>
-        </el-descriptions>
-
-        <div class="detail-section-title">参与者</div>
-        <el-table :data="detail.participants || []" size="small" class="dark-table" style="width: 100%">
-          <el-table-column label="阵营" width="80">
-            <template #default="{ row }">
-              <el-tag size="small" :type="sideTagType(row.side)" effect="dark">{{ sideLabel(row.side) }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="角色" min-width="150">
-            <template #default="{ row }">{{ row.characterName || `#${row.characterId}` }}</template>
-          </el-table-column>
-          <el-table-column label="军团" min-width="140">
-            <template #default="{ row }">{{ row.corporationName || (row.corporationId ? `#${row.corporationId}` : '—') }}</template>
-          </el-table-column>
-          <el-table-column label="伤害" width="100" align="right">
-            <template #default="{ row }">{{ fmtNumber(row.damageDone) }}</template>
-          </el-table-column>
-          <el-table-column label="终结" width="70" align="center">
-            <template #default="{ row }">
-              <el-tag v-if="row.finalAttacker" size="small" type="danger" effect="dark">是</el-tag>
-              <span v-else>—</span>
-            </template>
-          </el-table-column>
-        </el-table>
-
-        <div class="detail-section-title">损失物品</div>
-        <div v-if="detail.items?.length" class="value-summary">
-          当前估值合计：<strong>{{ fmtIsk(detail.itemCurrentValue) }}</strong>
-          <span class="divider">｜</span>
-          损失时估值合计：{{ fmtIsk(detail.itemHistoricalValue) }}
-        </div>
-        <el-table :data="detail.items || []" size="small" class="dark-table" style="width: 100%">
-          <el-table-column label="物品" min-width="150">
-            <template #default="{ row }">{{ row.name || `#${row.itemTypeId}` }}</template>
-          </el-table-column>
-          <el-table-column label="摧毁" width="75" align="right">
-            <template #default="{ row }">{{ fmtNumber(row.quantityDestroyed) }}</template>
-          </el-table-column>
-          <el-table-column label="掉落" width="75" align="right">
-            <template #default="{ row }">{{ fmtNumber(row.quantityDropped) }}</template>
-          </el-table-column>
-          <el-table-column label="损失时估值" width="115" align="right">
-            <template #default="{ row }">{{ fmtIsk(row.value) }}</template>
-          </el-table-column>
-          <el-table-column label="当前均价" width="115" align="right">
-            <template #default="{ row }">{{ fmtIsk(row.currentPrice) }}</template>
-          </el-table-column>
-          <el-table-column label="当前估值" width="115" align="right">
-            <template #default="{ row }">{{ fmtIsk(row.currentValue) }}</template>
-          </el-table-column>
-          <template #empty><div class="empty">无物品明细</div></template>
-        </el-table>
-      </template>
-    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { authApi, killmailApi, orgApi } from '../api';
 import { fmtDateTime, fmtIsk, fmtNumber } from '../utils/format';
 
 const route = useRoute();
+const router = useRouter();
 const accounts = ref<any[]>([]);
 const orgs = ref<any[]>([]);
 const filters = reactive({
@@ -188,9 +122,6 @@ const pageSize = 50;
 const loading = ref(false);
 const stats = ref<any>({ total: 0, kills: 0, losses: 0, killValue: 0, lossValue: 0, topShips: [] });
 
-const detailVisible = ref(false);
-const detailLoading = ref(false);
-const detail = ref<any>(null);
 const syncingChar = ref(false);
 const syncingOrg = ref(false);
 
@@ -256,15 +187,8 @@ function resetAndLoad() {
   void loadList();
 }
 
-async function openDetail(row: any) {
-  detail.value = null;
-  detailVisible.value = true;
-  detailLoading.value = true;
-  try {
-    detail.value = await killmailApi.detail(row.killmailId);
-  } finally {
-    detailLoading.value = false;
-  }
+function openDetail(row: any) {
+  void router.push(`/killmails/${row.killmailId}`);
 }
 
 async function syncCharacter() {
@@ -299,13 +223,6 @@ async function syncCorporation() {
   }
 }
 
-function sideLabel(side: string) {
-  return side === 'victim' ? '损失' : '击杀';
-}
-
-function sideTagType(side: string) {
-  return side === 'victim' ? 'danger' : 'success';
-}
 </script>
 
 <style scoped>
@@ -406,21 +323,6 @@ function sideTagType(side: string) {
   display: flex;
   justify-content: flex-end;
   margin-top: 12px;
-}
-
-.value-summary {
-  margin-bottom: 8px;
-  color: #9fb0d9;
-  font-size: 12px;
-}
-.value-summary strong { color: #67c23a; }
-.value-summary .divider { margin: 0 8px; color: #4c5878; }
-
-.detail-section-title {
-  margin: 20px 0 8px;
-  color: #c9d4f5;
-  font-size: 13px;
-  font-weight: 600;
 }
 
 .empty {
