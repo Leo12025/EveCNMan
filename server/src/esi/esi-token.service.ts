@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { EsiService, TokenPair } from './esi.service';
+import { refreshFailureException } from './esi-auth-error';
 import { EveAccount } from '../common/entities/eve-account.entity';
 import { EveAccountToken } from '../common/entities/eve-account-token.entity';
 
@@ -109,7 +110,7 @@ export class EsiTokenService {
   /** 真正的刷新：一次 exchange，双表回写 */
   private async doRefresh(account: EveAccount, rows: EveAccountToken[]): Promise<string> {
     const source = rows.find((r) => r.refreshToken)?.refreshToken || account.refreshToken;
-    if (!source) throw new BadRequestException('该账号无 refresh_token，需重新授权');
+    if (!source) throw refreshFailureException(new BadRequestException('无 refresh_token'), account.characterName);
 
     const pair: TokenPair = await this.esi.refreshAccessToken(source);
     const expiresAt = new Date(Date.now() + pair.expiresIn * 1000);

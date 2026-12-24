@@ -8,6 +8,7 @@ import { Membership } from '../common/entities/membership.entity';
 import { WalletJournal } from '../common/entities/wallet-journal.entity';
 import { Asset } from '../common/entities/asset.entity';
 import { EsiService } from '../esi/esi.service';
+import { missingScopeException, refreshFailureException } from '../esi/esi-auth-error';
 import { UniverseService } from '../universe/universe.service';
 import { CorpAccessService } from '../access/corp-access.service';
 
@@ -218,9 +219,14 @@ export class EsiExtraService {
   private async refreshMailToken(account: EveAccount, row: EveAccountToken | null): Promise<string> {
     const source: EveAccount | EveAccountToken = row || account;
     if (!source.refreshToken) {
-      throw new BadRequestException('角色邮件授权已过期，请重新完成 ESI 授权');
+      throw refreshFailureException(new BadRequestException('无 refresh_token'), account.characterName);
     }
-    const refreshed = await this.esi.refreshAccessToken(source.refreshToken);
+    let refreshed;
+    try {
+      refreshed = await this.esi.refreshAccessToken(source.refreshToken);
+    } catch (e: any) {
+      throw refreshFailureException(e, account.characterName);
+    }
     source.accessToken = refreshed.accessToken;
     if (refreshed.refreshToken) source.refreshToken = refreshed.refreshToken;
     source.tokenExpiresAt = new Date(Date.now() + refreshed.expiresIn * 1000);
@@ -274,7 +280,7 @@ export class EsiExtraService {
       where: { accountId: account.id, kind: 'personal', status: 'active' },
     });
     if (!this.hasMailScope(tokenRow?.scopes ?? account.scopes)) {
-      throw new BadRequestException('该角色未授权「阅读邮件」，请重新授权后重试');
+      throw missingScopeException([MAIL_READ_SCOPE], tokenRow?.scopes ?? account.scopes);
     }
 
     const detail = await this.withMailToken(account, tokenRow, (token) =>

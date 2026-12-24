@@ -77,7 +77,9 @@ describe('EsiExtraService.mailDetail', () => {
   it('rejects a personal token without read_mail scope', async () => {
     tokens.findOne.mockResolvedValue({ ...tokenRow, scopes: 'esi-mail.organize_mail.v1' });
     await expect(service.mailDetail(actor, 9001, 123))
-      .rejects.toBeInstanceOf(BadRequestException);
+      .rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.mailDetail(actor, 9001, 123))
+      .rejects.toThrow('这不是授权过期');
     expect(esi.refreshAccessToken).not.toHaveBeenCalled();
   });
 

@@ -9,6 +9,7 @@ import { Organization, OrgType } from '../common/entities/organization.entity';
 import { CorpGrant, CorpGrantLevel } from '../common/entities/corp-grant.entity';
 import { CorpGrantAudit } from '../common/entities/corp-grant-audit.entity';
 import { EsiService } from '../esi/esi.service';
+import { refreshFailureException } from '../esi/esi-auth-error';
 
 /** 军团级权限点。officer 为军团管理员，director 为总监（敏感数据/审批）。 */
 export type CorpPermission =
@@ -210,8 +211,15 @@ export class CorpAccessService {
     const source: EveAccount | EveAccountToken = row || account;
     const expires = source.tokenExpiresAt ? new Date(source.tokenExpiresAt).getTime() : 0;
     if (source.accessToken && expires > Date.now() + 60_000) return source.accessToken;
-    if (!source.refreshToken) throw new BadRequestException('角色授权已过期，请重新完成 ESI 授权');
-    const refreshed = await this.esi.refreshAccessToken(source.refreshToken);
+    if (!source.refreshToken) {
+      throw refreshFailureException(new BadRequestException('无 refresh_token'), account.characterName);
+    }
+    let refreshed;
+    try {
+      refreshed = await this.esi.refreshAccessToken(source.refreshToken);
+    } catch (e: any) {
+      throw refreshFailureException(e, account.characterName);
+    }
     source.accessToken = refreshed.accessToken;
     if (refreshed.refreshToken) source.refreshToken = refreshed.refreshToken;
     source.tokenExpiresAt = new Date(Date.now() + refreshed.expiresIn * 1000);

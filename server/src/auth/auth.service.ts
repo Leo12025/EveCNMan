@@ -603,7 +603,7 @@ export class AuthService {
   }
 
   private async refreshTokenRow(row: EveAccountToken): Promise<void> {
-    if (!row.refreshToken) throw new BadRequestException('该授权无 refresh_token，需重新授权');
+    if (!row.refreshToken) throw new BadRequestException('该角色缺少长期授权（refresh_token），无法续期短期 access_token，请在「系统设置 → 绑定与授权」重新完成 ESI 授权');
     const refreshed = await this.esi.refreshAccessToken(row.refreshToken);
     row.accessToken = refreshed.accessToken;
     if (refreshed.refreshToken) row.refreshToken = refreshed.refreshToken;
@@ -620,7 +620,7 @@ export class AuthService {
     const rows = await this.tokens.find({ where: { accountId } });
     if (!rows.length) {
       // 旧数据兼容：尚无独立 token 记录时沿用 EveAccount 镜像
-      if (!account.refreshToken) throw new BadRequestException('该账号无 refresh_token，需重新授权');
+      if (!account.refreshToken) throw new BadRequestException('该角色缺少长期授权（refresh_token），无法续期短期 access_token，请在「系统设置 → 绑定与授权」重新完成 ESI 授权');
       const refreshed = await this.esi.refreshAccessToken(account.refreshToken);
       account.accessToken = refreshed.accessToken;
       if (refreshed.refreshToken) account.refreshToken = refreshed.refreshToken;

@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Not, Repository, SelectQueryBuilder } from 'typeorm';
 import { AuthUser } from '../common/decorators/current-user.decorator';
@@ -14,6 +14,14 @@ import {
 } from '../common/entities';
 import { CorpAccessService } from '../access/corp-access.service';
 import { MarketPrice } from '../market/market-price.entity';
+import { EsiTokenService } from '../esi/esi-token.service';
+import {
+  isInsufficientScopeError,
+  missingScopeException,
+  missingScopes,
+  postRefreshFailureException,
+  refreshFailureException,
+} from '../esi/esi-auth-error';
 import { KillmailMarketService } from './killmail-market.service';
 import { KillmailCelestialService } from './killmail-celestial.service';
 import { describeFlag, FLAG_GROUP_ORDER } from './killmail-flags';
@@ -48,6 +56,7 @@ export class KillmailService {
     private readonly access: CorpAccessService,
     private readonly markets: KillmailMarketService,
     private readonly celestials: KillmailCelestialService,
+    @Optional() private readonly tokenService?: EsiTokenService,
   ) {}
 
   // ---------- 权限与 scope ----------
@@ -128,19 +137,41 @@ export class KillmailService {
 
   // ---------- 同步 ----------
 
-  /** token 失效自动刷新并重试一次 */
-  private async withToken<T>(account: EveAccount, fn: (token: string) => Promise<T>): Promise<T> {
-    if (!account.accessToken) throw new BadRequestException('无 access_token，请重新授权');
+  /**
+   * 短期 access_token 失效时自动用长期 refresh_token 续期并重试一次。
+   * 明确区分三种情况：
+   * - 短期 token 过期：自动续期成功，不报错
+   * - refresh_token 失效：提示必须重新完成 ESI 授权
+   * - 缺少 scope：提示勾选对应权限，而不是误报授权过期
+   */
+  private async withToken<T>(account: EveAccount, requiredScope: string, fn: (token: string) => Promise<T>): Promise<T> {
+    if (!account.accessToken) {
+      throw refreshFailureException(new BadRequestException('无 access_token'), account.characterName);
+    }
     try {
       return await fn(account.accessToken);
     } catch (e: any) {
-      if (!account.refreshToken || ![401, 403, 404].includes(e?.response?.status)) throw e;
-      const pair = await this.esi.refreshAccessToken(account.refreshToken);
-      account.accessToken = pair.accessToken;
-      account.tokenExpiresAt = new Date(Date.now() + pair.expiresIn * 1000);
-      if (pair.refreshToken) account.refreshToken = pair.refreshToken;
-      await this.accounts.save(account);
-      return fn(account.accessToken);
+      // 国服 access_token 过期可能返回 401/403/404；但 403 也可能是 scope 不足，先排除
+      if (![401, 403, 404].includes(e?.response?.status)) throw e;
+      if (isInsufficientScopeError(e) || missingScopes([requiredScope], account.scopes).length) {
+        throw missingScopeException([requiredScope], account.scopes, e);
+      }
+      if (!account.refreshToken) {
+        throw refreshFailureException(new BadRequestException('无 refresh_token'), account.characterName);
+      }
+      let token: string;
+      try {
+        token = this.tokenService
+          ? await this.tokenService.refresh(account)
+          : (await this.esi.refreshAccessToken(account.refreshToken)).accessToken;
+      } catch (refreshError: any) {
+        throw refreshFailureException(refreshError, account.characterName);
+      }
+      try {
+        return await fn(token);
+      } catch (retryError: any) {
+        throw postRefreshFailureException(retryError, [requiredScope], account.scopes, account.characterName);
+      }
     }
   }
 
@@ -157,9 +188,9 @@ export class KillmailService {
   /** 角色击杀同步核心（不含用户权限校验，供定时/快速同步复用） */
   private async syncCharacterCore(account: EveAccount) {
     if (!this.hasScope(account, CHARACTER_KILLMAIL_SCOPE)) {
-      throw new BadRequestException('该角色未授权「角色击毁记录」，请重新授权后重试');
+      throw missingScopeException([CHARACTER_KILLMAIL_SCOPE], account.scopes);
     }
-    const list = await this.withToken(account, (t) =>
+    const list = await this.withToken(account, CHARACTER_KILLMAIL_SCOPE, (t) =>
       this.esi.getCharacterKillmailsList(account.characterId, t),
     );
     const pairs = this.toKillmailPairs(list);
@@ -192,7 +223,9 @@ export class KillmailService {
 
   /** 军团击杀同步核心（不含用户权限校验，供定时/快速同步复用） */
   private async syncCorporationCore(orgId: number, account: EveAccount) {
-    const list = await this.withToken(account, (t) => this.esi.getCorporationKillmails(orgId, t));
+    const list = await this.withToken(account, CORPORATION_KILLMAIL_SCOPE, (t) =>
+      this.esi.getCorporationKillmails(orgId, t),
+    );
     const pairs = this.toKillmailPairs(list);
     const result = await this.saveKillmails(pairs);
     return { orgId, found: pairs.length, ...result };

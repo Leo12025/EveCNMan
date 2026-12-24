@@ -8,6 +8,7 @@ import {
   PERSONAL_SCOPES as REGISTRY_PERSONAL_SCOPES,
   CORP_SCOPES as REGISTRY_CORP_SCOPES,
 } from './scope-registry';
+import { invalidGrantException } from './esi-auth-error';
 export { PERSONAL_SCOPES, CORP_SCOPES } from './scope-registry';
 
 export interface TokenPair {
@@ -339,9 +340,9 @@ export class EsiService {
     } catch (e: any) {
       const d = e?.response?.data || {};
       const desc = d.error_description || d.error || e?.message || '未知错误';
-      // invalid_grant：授权 code 或 refresh_token 已失效，均需重新完成 EVE 角色授权（ESI）
+      // invalid_grant：区分授权码过期与 refresh_token 真正失效（短期 access_token 过期会自动续期）
       if (d.error === 'invalid_grant') {
-        throw new BadRequestException('ESI 授权已过期，请重新完成授权（国服授权有效期较短）');
+        throw invalidGrantException(String(body.get('grant_type') || ''), desc);
       }
       throw new BadRequestException(`ESI token 交换失败：${desc}`);
     }

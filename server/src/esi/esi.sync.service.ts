@@ -34,6 +34,14 @@ import { RecruitGate } from '../members/recruit-gate.entity';
 import { MembersService } from '../members/members.service';
 import { EsiService } from './esi.service';
 import { EsiTokenService } from './esi-token.service';
+import {
+  isInsufficientScopeError,
+  missingScopeException,
+  missingScopes,
+  postRefreshFailureException,
+  refreshFailureException,
+  describeRefreshFailure,
+} from './esi-auth-error';
 import { StructuresService } from '../structures/structures.service';
 import { NotifyService } from '../notify/notify.service';
 import { ContractsService } from '../contracts/contracts.service';
@@ -484,9 +492,10 @@ export class EsiSyncService {
   private async withToken<T>(
     account: EveAccount,
     fn: (token: string) => Promise<T>,
-    opts: { refreshOnNotFound?: boolean } = {},
+    opts: { refreshOnNotFound?: boolean; requiredScopes?: string[] } = {},
   ): Promise<T> {
-    if (!account.accessToken) throw new Error('无 access_token');
+    if (!account.accessToken) throw refreshFailureException(new Error('无 access_token'), account.characterName);
+    const required = opts.requiredScopes || [];
     const needRefresh = (e: any) => {
       const status = e?.response?.status;
       return status === 401 || status === 403 || (opts.refreshOnNotFound && status === 404);
@@ -494,7 +503,14 @@ export class EsiSyncService {
     try {
       return await fn(account.accessToken);
     } catch (e: any) {
-      if (!account.refreshToken || !needRefresh(e)) throw e;
+      if (!needRefresh(e)) throw e;
+      // 403 且 ESI 明确指出 insufficient_scope / 本地缺少所需 scope → 不是授权过期
+      if (isInsufficientScopeError(e) || (required.length && missingScopes(required, account.scopes).length)) {
+        throw missingScopeException(required, account.scopes, e);
+      }
+      if (!account.refreshToken) {
+        throw refreshFailureException(new Error('无 refresh_token'), account.characterName);
+      }
       let token: string;
       try {
         // 统一入口：串行刷新 + 双表回写，避免与其他同步任务竞争同一枚 refresh_token
@@ -502,10 +518,14 @@ export class EsiSyncService {
           ? await this.tokenService.refresh(account)
           : await this.refreshAccountTokenLegacy(account);
       } catch (refreshError: any) {
-        throw new Error(`ESI 授权已失效，请重新完成授权：${refreshError?.message || refreshError}`);
+        throw refreshFailureException(refreshError, account.characterName);
       }
-      // 刷新成功后的重试仍 403 属于权限不足，交给调用方按业务域提示，不再冒充刷新失败
-      return await fn(token);
+      // 刷新成功后的重试仍 403/401 时明确区分 scope 不足与职位不足
+      try {
+        return await fn(token);
+      } catch (retryError: any) {
+        throw postRefreshFailureException(retryError, required, account.scopes, account.characterName);
+      }
     }
   }
 
@@ -1458,7 +1478,7 @@ export class EsiSyncService {
     const expiresAt = director.tokenExpiresAt ? new Date(director.tokenExpiresAt).getTime() : 0;
     if (!expiresAt || expiresAt - Date.now() < 60_000) {
       if (!director.refreshToken) {
-        unavailableMessage = `${director.characterName} 的 ESI 授权已过期，请重新完成授权`;
+        unavailableMessage = describeRefreshFailure(new Error('无 refresh_token'), director.characterName);
       } else {
         try {
           if (this.tokenService) {
@@ -1484,7 +1504,7 @@ export class EsiSyncService {
             await this.accounts.save(director);
           }
         } catch (e: any) {
-          unavailableMessage = `${director.characterName} 的 ESI 授权已失效，请重新完成授权：${e?.message || e}`;
+          unavailableMessage = describeRefreshFailure(e, director.characterName);
         }
       }
     }
@@ -1492,25 +1512,34 @@ export class EsiSyncService {
     let memberIds: number[] | null = null;
     if (scopes.includes(ESI_SCOPES.CORP_MEMBERS)) {
       try {
-        memberIds = await this.withToken(director, (t) => this.esi.getCorporationMembers(org.id, t));
+        memberIds = await this.withToken(director, (t) => this.esi.getCorporationMembers(org.id, t), {
+          requiredScopes: [ESI_SCOPES.CORP_MEMBERS],
+        });
       } catch (e: any) {
-        const detail = String(e?.message || e).replace(/^ESI 授权已失效，请重新完成授权：/, '');
+        const detail = String(e?.message || e);
+        if (detail.includes('这不是授权过期') || detail.includes('refresh_token') || detail.includes('缺少必要 ESI 权限')) {
+          throw e;
+        }
         if (e?.response?.status === 403 || detail.includes('403')) {
           throw new Error(`${director.characterName} 没有军团成员 ESI 权限或游戏内角色`);
         }
-        throw new Error(`${director.characterName} 的 ESI 授权已失效，请重新完成授权：${detail}`);
+        throw new Error(`${director.characterName} 的 ESI 授权不可用：${detail}`);
       }
     }
 
     let wallets: any[] | null = null;
     if (scopes.includes(ESI_SCOPES.CORP_WALLETS) && !unavailableMessage) {
       try {
-        wallets = await this.withToken(director, (t) => this.esi.getCorporationWallets(org.id, t));
+        wallets = await this.withToken(director, (t) => this.esi.getCorporationWallets(org.id, t), {
+          requiredScopes: [ESI_SCOPES.CORP_WALLETS],
+        });
       } catch (e: any) {
-        const detail = String(e?.message || e).replace(/^ESI 授权已失效，请重新完成授权：/, '');
-        unavailableMessage = e?.response?.status === 403 || detail.includes('403')
-          ? `${director.characterName} 没有军团数据 ESI 权限或游戏内管理角色，已跳过钱包/建筑等授权数据`
-          : `${director.characterName} 的军团授权不可用，已跳过钱包/建筑等授权数据：${detail}`;
+        const detail = String(e?.message || e);
+        unavailableMessage = detail.includes('这不是授权过期') || detail.includes('refresh_token') || detail.includes('缺少必要 ESI 权限')
+          ? detail
+          : e?.response?.status === 403 || detail.includes('403')
+            ? `${director.characterName} 没有军团数据 ESI 权限或游戏内管理角色，已跳过钱包/建筑等授权数据`
+            : `${director.characterName} 的军团授权不可用，已跳过钱包/建筑等授权数据：${detail}`;
       }
     }
     return { memberIds, wallets, unavailableMessage };

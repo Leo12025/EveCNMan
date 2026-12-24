@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { EsiService } from './esi.service';
+import { isInsufficientScopeError, missingScopeException, postRefreshFailureException, refreshFailureException } from './esi-auth-error';
 import { WRITE_FEATURES, isWriteFeature } from './write-features';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { EsiWriteAudit, EsiWriteFlag, EveAccount } from '../common/entities';
@@ -87,17 +88,28 @@ export class EsiWriteService {
 
   /** token 失效自动刷新并重试一次 */
   private async withToken(account: EveAccount, fn: (token: string) => Promise<any>) {
-    if (!account.accessToken) throw new Error('无 access_token，请重新授权');
+    if (!account.accessToken) throw refreshFailureException(new Error('无 access_token'), account.characterName);
     try {
       return await fn(account.accessToken);
     } catch (e: any) {
-      if (!account.refreshToken || ![401, 403, 404].includes(e?.response?.status)) throw e;
-      const pair = await this.esi.refreshAccessToken(account.refreshToken);
+      if (![401, 403, 404].includes(e?.response?.status)) throw e;
+      if (isInsufficientScopeError(e)) throw missingScopeException([], account.scopes, e);
+      if (!account.refreshToken) throw refreshFailureException(new Error('无 refresh_token'), account.characterName);
+      let pair;
+      try {
+        pair = await this.esi.refreshAccessToken(account.refreshToken);
+      } catch (refreshError: any) {
+        throw refreshFailureException(refreshError, account.characterName);
+      }
       account.accessToken = pair.accessToken;
       account.tokenExpiresAt = new Date(Date.now() + pair.expiresIn * 1000);
       if (pair.refreshToken) account.refreshToken = pair.refreshToken;
       await this.accounts.save(account);
-      return fn(account.accessToken);
+      try {
+        return await fn(account.accessToken);
+      } catch (retryError: any) {
+        throw postRefreshFailureException(retryError, [], account.scopes, account.characterName);
+      }
     }
   }
 

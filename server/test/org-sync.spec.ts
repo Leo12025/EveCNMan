@@ -197,7 +197,8 @@ describe('组织架构同步：token 预检、成员数与公开同步回退', (
     expect(result.ok).toBe(true);
     expect(result.counts.members).toBe(321);
     expect(result.warnings?.[0]).toContain('l微风吹过l');
-    expect(result.warnings?.[0]).toContain('ESI 授权已失效');
+    expect(result.warnings?.[0]).toContain('ESI 授权刷新失败');
+    expect(result.warnings?.[0]).toContain('重新完成 ESI 授权');
     expect(esi.getCorporationWallets).not.toHaveBeenCalled();
     expect(esi.getCorporationStructures).not.toHaveBeenCalled();
     expect(esi.getCorporation).toHaveBeenCalledWith(98106504);

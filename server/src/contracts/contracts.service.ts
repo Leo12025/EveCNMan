@@ -14,6 +14,7 @@ import { ContractItem } from './contract-item.entity';
 import { ContractBid } from './contract-bid.entity';
 import { ContractQuery, ContractSyncCounts } from './contract.dto';
 import { EsiService } from '../esi/esi.service';
+import { refreshFailureException } from '../esi/esi-auth-error';
 import { AccessActor, CorpAccessService } from '../access/corp-access.service';
 import { EveAccount } from '../common/entities/eve-account.entity';
 import { Organization, OrgType } from '../common/entities/organization.entity';
@@ -428,8 +429,15 @@ export class ContractsService {
   private async freshToken(account: EveAccount): Promise<string> {
     const expires = account.tokenExpiresAt ? new Date(account.tokenExpiresAt).getTime() : 0;
     if (account.accessToken && expires > Date.now() + 60_000) return account.accessToken;
-    if (!account.refreshToken) throw new BadRequestException('角色授权已过期，请重新完成 ESI 授权');
-    const pair = await this.esi.refreshAccessToken(account.refreshToken);
+    if (!account.refreshToken) {
+      throw refreshFailureException(new BadRequestException('无 refresh_token'), account.characterName);
+    }
+    let pair;
+    try {
+      pair = await this.esi.refreshAccessToken(account.refreshToken);
+    } catch (e: any) {
+      throw refreshFailureException(e, account.characterName);
+    }
     account.accessToken = pair.accessToken;
     account.tokenExpiresAt = new Date(Date.now() + (pair.expiresIn || 3600) * 1000);
     if (pair.refreshToken) account.refreshToken = pair.refreshToken;
