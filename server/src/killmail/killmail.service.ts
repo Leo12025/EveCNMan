@@ -14,6 +14,9 @@ import {
 } from '../common/entities';
 import { CorpAccessService } from '../access/corp-access.service';
 import { MarketPrice } from '../market/market-price.entity';
+import { KillmailMarketService } from './killmail-market.service';
+import { KillmailCelestialService } from './killmail-celestial.service';
+import { describeFlag, FLAG_GROUP_ORDER } from './killmail-flags';
 
 const CHARACTER_KILLMAIL_SCOPE = 'esi-killmails.read_killmails.v1';
 const CORPORATION_KILLMAIL_SCOPE = 'esi-killmails.read_corporation_killmails.v1';
@@ -43,6 +46,8 @@ export class KillmailService {
     private readonly esi: EsiService,
     private readonly auth: AuthService,
     private readonly access: CorpAccessService,
+    private readonly markets: KillmailMarketService,
+    private readonly celestials: KillmailCelestialService,
   ) {}
 
   // ---------- 权限与 scope ----------
@@ -319,12 +324,15 @@ export class KillmailService {
       ...(victim.items || []).map((i: any) => i.item_type_id),
     ];
 
-    const [entityNames, typeNames, systemName, prices] = await Promise.all([
+    const [entityNames, typeNames, systemRow, prices] = await Promise.all([
       this.resolveEntityNames(entityIds),
       this.resolveTypeNames(typeIds),
-      this.resolveSystemName(systemId),
+      systemId
+        ? this.systems.findOne({ where: { systemId }, select: ['name', 'security'] })
+        : Promise.resolve(null),
       this.getPriceMap(),
     ]);
+    const systemName = systemRow?.name ?? null;
 
     const items = (victim.items || []).map((i: any) => ({
       itemTypeId: i.item_type_id,
@@ -332,6 +340,7 @@ export class KillmailService {
       quantityDestroyed: i.quantity_destroyed ?? 0,
       quantityDropped: i.quantity_dropped ?? 0,
       flag: i.flag,
+      singleton: i.singleton ?? 0,
       value: (prices.get(i.item_type_id) || 0) * ((i.quantity_destroyed ?? 0) + (i.quantity_dropped ?? 0)),
     }));
     const victimValue = (prices.get(victim.ship_type_id) || 0) + items.reduce((s: number, i: any) => s + i.value, 0);
@@ -352,6 +361,9 @@ export class KillmailService {
       victimShipTypeId: victim.ship_type_id ?? null,
       victimShipName: typeNames.get(victim.ship_type_id) || null,
       victimValue,
+      victimDamageTaken: victim.damage_taken ?? null,
+      securityStatus: systemRow?.security ?? null,
+      victimPositionJson: victim.position ? JSON.stringify(victim.position) : null,
       finalAttackerCharacterId: finalAttacker.character_id ?? null,
       finalAttackerCharacterName: nameOf(finalAttacker.character_id) ?? finalAttacker.character_name ?? null,
       finalAttackerCorporationId: finalAttacker.corporation_id ?? null,
@@ -359,7 +371,12 @@ export class KillmailService {
       finalAttackerShipTypeId: finalAttacker.ship_type_id ?? null,
       finalAttackerShipName: typeNames.get(finalAttacker.ship_type_id) || null,
       attackerCount: attackers.length,
-      participantsJson: JSON.stringify(attackers),
+      participantsJson: JSON.stringify(attackers.map((a: any) => ({
+        ...a,
+        character_name: a.character_name || nameOf(a.character_id),
+        corporation_name: nameOf(a.corporation_id),
+        alliance_name: nameOf(a.alliance_id),
+      }))),
       itemsJson: JSON.stringify(items),
     });
     await this.killmails.save(row);
@@ -559,8 +576,8 @@ export class KillmailService {
     };
   }
 
-  /** 详情：击杀主体 + 参与者 + 物品 */
-  async detail(killmailId: number, actor: AuthUser) {
+  /** 详情：击杀主体 + 市场估值 + 物品分组 + 参与者 + 最近天体 + 相关击杀 */
+  async detail(killmailId: number, actor: AuthUser, marketId?: string) {
     const km = await this.killmails.findOne({ where: { killmailId } });
     if (!km) throw new NotFoundException('击杀记录不存在');
     const participants = await this.participants.find({ where: { killmailId }, order: { damageDone: 'DESC' } });
@@ -572,29 +589,133 @@ export class KillmailService {
       );
       if (!visible) throw new ForbiddenException('无权查看该击杀记录');
     }
+
     const items: any[] = km.itemsJson ? JSON.parse(km.itemsJson) : [];
-    const typeIds = [...new Set(items.map((i) => Number(i.itemTypeId)).filter((id) => id > 0))];
-    const priceRows = typeIds.length
-      ? await this.marketPrices.find({
-          where: { typeId: In(typeIds) },
-          select: ['typeId', 'averagePrice', 'adjustedPrice'],
-        })
-      : [];
-    // 当前市场参考价优先用均价，均价为 0 时回退到调整价；与落库时的损失估值并列展示
+    const rawAttackers: any[] = km.participantsJson ? JSON.parse(km.participantsJson) : [];
+    const [systemRow, priceRows] = await Promise.all([
+      km.solarSystemId
+        ? this.systems.findOne({ where: { systemId: km.solarSystemId }, select: ['regionId', 'security'] })
+        : Promise.resolve(null),
+      (() => {
+        const typeIds = [...new Set(items.map((i) => Number(i.itemTypeId)).filter((id) => id > 0))];
+        return typeIds.length
+          ? this.marketPrices.find({
+              where: { typeId: In(typeIds) },
+              select: ['typeId', 'averagePrice', 'adjustedPrice'],
+            })
+          : Promise.resolve([]);
+      })(),
+    ]);
+    const regionId = systemRow?.regionId ?? null;
     const priceMap = new Map(priceRows.map((p) => [Number(p.typeId), Number(p.averagePrice) || Number(p.adjustedPrice) || 0]));
+
+    const option = this.markets.resolveOption(marketId, regionId);
+    const valuation = await this.markets.valuation(km.victimShipTypeId, items, option, regionId);
     const pricedItems = items.map((item) => {
-      const qty = Number(item.quantityDestroyed || 0) + Number(item.quantityDropped || 0);
-      const currentPrice = priceMap.get(Number(item.itemTypeId)) ?? 0;
-      return { ...item, currentPrice, currentValue: currentPrice * qty };
+      const destroyed = Number(item.quantityDestroyed || 0);
+      const dropped = Number(item.quantityDropped || 0);
+      const qty = destroyed + dropped;
+      const quote = valuation.quotes[Number(item.itemTypeId)] || { minSell: 0, maxBuy: 0 };
+      const flag = describeFlag(item.flag);
+      const currentPrice = quote.minSell || priceMap.get(Number(item.itemTypeId)) || 0;
+      return {
+        ...item,
+        ...flag,
+        minSell: quote.minSell,
+        maxBuy: quote.maxBuy,
+        droppedValue: quote.minSell * dropped,
+        destroyedValue: quote.minSell * destroyed,
+        sellValue: quote.minSell * qty,
+        buyValue: quote.maxBuy * qty,
+        currentPrice,
+        currentValue: currentPrice * qty,
+      };
     });
+
+    const itemGroups = FLAG_GROUP_ORDER
+      .map((group) => {
+        const list = pricedItems.filter((i) => i.group === group);
+        return {
+          group,
+          count: list.length,
+          quantity: list.reduce((s, i) => s + Number(i.quantityDestroyed || 0) + Number(i.quantityDropped || 0), 0),
+          sellValue: list.reduce((s, i) => s + Number(i.sellValue || 0), 0),
+        };
+      })
+      .filter((g) => g.count > 0);
+
+    let position: { x: number; y: number; z: number } | null = null;
+    try { position = km.victimPositionJson ? JSON.parse(km.victimPositionJson) : null; } catch { position = null; }
+    const nearestCelestial = await this.celestials.nearest(km.solarSystemId, position);
+
+    const attackerTypeIds = [
+      ...new Set(rawAttackers.flatMap((a: any) => [Number(a.weapon_type_id), Number(a.ship_type_id)]).filter((id) => id > 0)),
+    ];
+    const attackerTypeNames = attackerTypeIds.length ? await this.resolveTypeNames(attackerTypeIds) : new Map<number, string>();
+    const enrichedAttackers = rawAttackers.map((a: any) => ({
+      ...a,
+      weaponTypeName: a.weapon_type_id ? (attackerTypeNames.get(Number(a.weapon_type_id)) || null) : null,
+      shipTypeName: a.ship_type_id ? (attackerTypeNames.get(Number(a.ship_type_id)) || null) : null,
+    }));
+
+    const related = await this.relatedKillmails(km, scope);
 
     return {
       ...km,
+      damageTaken: km.victimDamageTaken ?? (
+        rawAttackers.length
+          ? rawAttackers.reduce((s: number, a: any) => s + Number(a.damage_done || 0), 0)
+          : null
+      ),
+      securityStatus: km.securityStatus ?? systemRow?.security ?? null,
+      regionId,
+      position,
+      nearestCelestial,
+      market: valuation.market,
+      quotes: valuation.quotes,
+      marketOptions: this.markets.options(regionId),
+      valuationSource: valuation.source,
+      shipValue: valuation.shipValue,
+      droppedValue: valuation.droppedValue,
+      destroyedValue: valuation.destroyedValue,
+      totalValue: valuation.totalValue,
+      itemGroups,
+      fittedItems: pricedItems.filter((i) => i.fitted),
       participants,
       items: pricedItems,
       itemCurrentValue: pricedItems.reduce((sum: number, i: any) => sum + Number(i.currentValue || 0), 0),
       itemHistoricalValue: pricedItems.reduce((sum: number, i: any) => sum + Number(i.value || 0), 0),
-      rawAttackers: km.participantsJson ? JSON.parse(km.participantsJson) : [],
+      rawAttackers: enrichedAttackers,
+      related,
+      externalLinks: {
+        killboard: `https://kb.ceve-market.org/kill/${km.killmailId}/`,
+        fitting: `/#/fitting-lab?killmail=${km.killmailId}`,
+      },
     };
+  }
+
+  /** 相关击杀：同星系 ±24h 或同一被害/终结者的近期记录，遵循当前用户可见范围 */
+  private async relatedKillmails(km: Killmail, scope: VisibilityScope) {
+    const from = new Date(new Date(km.killTime).getTime() - 24 * 3600_000);
+    const to = new Date(new Date(km.killTime).getTime() + 24 * 3600_000);
+    const qb = this.killmails.createQueryBuilder('k')
+      .where('k."killmailId" <> :id', { id: km.killmailId })
+      .andWhere(
+        '(k."solarSystemId" = :sys AND k."killTime" BETWEEN :from AND :to) OR k."victimCharacterId" = :victim OR k."finalAttackerCharacterId" = :attacker',
+        { sys: km.solarSystemId, from, to, victim: km.victimCharacterId, attacker: km.finalAttackerCharacterId },
+      )
+      .orderBy('k."killTime"', 'DESC')
+      .take(20);
+    this.applyParticipantScope(qb, scope, {});
+    const rows = await qb.getMany();
+    return rows.map((r) => ({
+      killmailId: r.killmailId,
+      killTime: r.killTime,
+      solarSystemName: r.solarSystemName,
+      victimCharacterName: r.victimCharacterName,
+      victimShipName: r.victimShipName,
+      victimValue: r.victimValue,
+      finalAttackerCharacterName: r.finalAttackerCharacterName,
+    }));
   }
 }

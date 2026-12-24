@@ -1,7 +1,9 @@
 import 'reflect-metadata';
 import { DataSource } from 'typeorm';
-import { Killmail, KillmailParticipant } from '../src/common/entities/killmail.entity';
+import { Killmail, KillmailCelestial, KillmailParticipant } from '../src/common/entities/killmail.entity';
 import { KillmailService } from '../src/killmail/killmail.service';
+import { KillmailMarketService } from '../src/killmail/killmail-market.service';
+import { KillmailCelestialService } from '../src/killmail/killmail-celestial.service';
 import { MarketPrice } from '../src/market/market-price.entity';
 import { AuthUser } from '../src/common/decorators/current-user.decorator';
 
@@ -60,7 +62,7 @@ describe('KillmailService', () => {
     ds = new DataSource({
       type: 'better-sqlite3',
       database: ':memory:',
-      entities: [Killmail, KillmailParticipant, MarketPrice],
+      entities: [Killmail, KillmailParticipant, KillmailCelestial, MarketPrice],
       synchronize: true,
       dropSchema: true,
     });
@@ -115,6 +117,11 @@ describe('KillmailService', () => {
       marketPrices.create({ typeId: 2, averagePrice: 0, adjustedPrice: 900_000 }),
     ]);
 
+    const mockEsi = {
+      resolveNames: jest.fn().mockResolvedValue({}),
+      getMarketPrices: jest.fn().mockResolvedValue([]),
+      getMarketOrders: jest.fn().mockResolvedValue([]),
+    } as any;
     service = new KillmailService(
       killmails,
       participants,
@@ -123,15 +130,14 @@ describe('KillmailService', () => {
       { find: jest.fn().mockResolvedValue([]) } as any,
       { findOne: jest.fn().mockResolvedValue({ name: 'Jita' }) } as any,
       marketPrices,
-      {
-        resolveNames: jest.fn().mockResolvedValue({}),
-        getMarketPrices: jest.fn().mockResolvedValue([]),
-      } as any,
+      mockEsi,
       { visibleCharacterIds: jest.fn().mockResolvedValue([10]) } as any,
       {
         isPlatformPrivileged: jest.fn((role?: string) => ['super_admin', 'admin', 'officer'].includes(role || '')),
         visibleOrgIds: jest.fn().mockResolvedValue([]),
       } as any,
+      new KillmailMarketService(mockEsi, marketPrices),
+      new KillmailCelestialService(mockEsi, ds.getRepository(KillmailCelestial)),
     );
   });
 

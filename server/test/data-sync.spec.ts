@@ -225,6 +225,8 @@ describe('KillmailService 批量同步', () => {
       esi as any,
       {} as any,
       { isPlatformPrivileged: jest.fn(() => false) } as any,
+      {} as any,
+      {} as any,
     );
     // 让 saveKillmails 变成可控桩，避免依赖真实详情接口
     (service as any).saveKillmails = jest.fn(async (pairs: any[]) => ({

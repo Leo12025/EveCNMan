@@ -48,8 +48,12 @@ export class KillmailController {
   }
 
   @Get(':killmailId')
-  detail(@CurrentUser() user: AuthUser, @Param('killmailId') killmailId: string) {
-    return this.killmails.detail(this.id(killmailId) || 0, user);
+  detail(
+    @CurrentUser() user: AuthUser,
+    @Param('killmailId') killmailId: string,
+    @Query('market') market?: string,
+  ) {
+    return this.killmails.detail(this.id(killmailId) || 0, user, market);
   }
 
   @Post('sync/character/:accountId')
