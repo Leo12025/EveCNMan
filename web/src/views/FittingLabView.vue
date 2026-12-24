@@ -55,9 +55,14 @@
               <span>{{ s.name }}</span><span style="float:right;color:#5b6780">#{{ s.typeId }}</span>
             </el-option>
           </el-select>
-          <div v-if="ship" class="ship-card">
-            <div class="ship-name">{{ ship.name }}</div>
-            <div class="ship-sub">#{{ ship.typeId }} · {{ ship.groupName || '舰船' }}</div>
+          <div v-if="shipTypeId" class="ship-showcase">
+            <div class="ship-ring">
+              <div class="ship-ring-inner">
+                <EveImage category="types" :id="shipTypeId" variation="render" :size="360" :alt="ship?.name" />
+              </div>
+            </div>
+            <div class="ship-name">{{ ship?.name || `#${shipTypeId}` }}</div>
+            <div class="ship-sub">#{{ shipTypeId }} · {{ ship?.groupName || '舰船' }}</div>
           </div>
 
           <div class="panel-title" style="margin-top:16px">2. 添加装备</div>
@@ -110,20 +115,51 @@
           <div v-if="dirty && calc" class="stale-inline">结果已过期 · 数据为上次计算值</div>
           <div v-else-if="dirty && items.length" class="stale-inline">尚未计算资源与属性</div>
 
-          <div class="panel-title-row" style="margin-top:10px">
-            <span class="panel-title">配装清单</span>
-            <el-checkbox v-model="showAdvanced" size="small">显示槽位 flag（高级）</el-checkbox>
+          <div class="rack-overview">
+            <div class="rack-title">槽位总览</div>
+            <div class="rack-chips">
+              <button
+                v-for="s in rackSlots"
+                :key="s.group"
+                type="button"
+                :class="['rack-chip', { active: activeGroup === s.group, empty: !s.filled }]"
+                @click="activeGroup = activeGroup === s.group ? '' : s.group"
+              >
+                <span class="rack-name">{{ s.group }}</span>
+                <span class="rack-count">{{ s.filled }}<template v-if="s.total != null"> / {{ s.total }}</template></span>
+              </button>
+            </div>
           </div>
-          <div class="fitting-table-wrap">
-            <el-table :data="sortedItems" size="small" class="dark-table" style="width:100%" row-class-name="fitting-row" :span-method="spanMethod">
-              <el-table-column label="槽位" width="96">
-                <template #default="{ row }"><span class="item-slot">{{ row.slot || '其他' }}</span></template>
-              </el-table-column>
-              <el-table-column label="装备" min-width="170">
+
+          <div class="panel-title-row" style="margin-top:14px">
+            <span class="panel-title">配装清单</span>
+            <div class="panel-tools">
+              <el-checkbox v-model="showAdvanced" size="small">显示槽位 flag（高级）</el-checkbox>
+              <el-button v-if="activeGroup" size="small" link type="primary" @click="activeGroup = ''">显示全部槽位</el-button>
+            </div>
+          </div>
+          <div v-for="sec in sections" :key="sec.group" class="fitting-section">
+            <div class="section-head">
+              <span>{{ sec.group }}</span>
+              <span class="section-sub">
+                {{ sec.items.length }} 种<template v-if="sec.total != null"> · 槽位 {{ sec.filled }} / {{ sec.total }}</template>
+                · {{ fmtNumber(sec.value) }} ISK
+              </span>
+            </div>
+            <el-table :data="sec.items" size="small" class="dark-table fitting-table" style="width:100%">
+              <el-table-column label="装备" min-width="190">
                 <template #default="{ row }">
-                  <span>{{ row.name }}</span>
-                  <small class="item-cat">{{ row.categoryName || '未分类' }}</small>
+                  <div class="fit-item-cell">
+                    <EveImage category="types" :id="row.typeId" variation="icon" :size="28" />
+                    <div>
+                      <div>{{ row.name }}</div>
+                      <small class="item-cat">{{ row.categoryName || '未分类' }}</small>
+                    </div>
+                  </div>
                 </template>
+              </el-table-column>
+              <el-table-column label="槽位" width="96">
+                <template #default="{ row }"><span class="item-slot">{{ slotLabel(row) }}</span></template>
               </el-table-column>
               <el-table-column label="数量" width="82" align="right">
                 <template #default="{ row }"><el-input-number v-model="row.quantity" :min="1" :max="50" size="small" controls-position="right" @change="markDirty" /></template>
@@ -140,9 +176,9 @@
               <el-table-column label="" width="54" align="center">
                 <template #default="{ row }"><el-button class="row-remove" size="small" link type="danger" @click="removeItem(row)">移除</el-button></template>
               </el-table-column>
-              <template #empty><div class="empty">选择舰船并添加装备开始配装</div></template>
             </el-table>
           </div>
+          <div v-if="!sections.length" class="empty">选择舰船并添加装备开始配装</div>
 
           <div v-if="calc" class="calc-area">
             <el-collapse v-model="openAttrGroups">
@@ -165,11 +201,14 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { ArrowDown } from '@element-plus/icons-vue';
-import { universeApi, dogmaApi, fittingsApi, marketApi, authApi } from '../api';
+import { universeApi, dogmaApi, fittingsApi, marketApi, authApi, killmailApi } from '../api';
 import { fmtNumber } from '../utils/format';
+import EveImage from '../components/EveImage.vue';
 
+const route = useRoute();
 const shipTypeId = ref<number | undefined>(undefined);
 const ship = ref<any>(null);
 const shipOptions = ref<any[]>([]);
@@ -187,9 +226,23 @@ const accountOptions = ref<any[]>([]);
 const syncing = ref(false);
 const fittingFilter = ref('');
 const showAdvanced = ref(false);
+const activeGroup = ref('');
 const openAttrGroups = ref<string[]>(['资源', '防御']);
 // 槽位固定分组顺序（其余归入最后一组）
-const SLOT_ORDER = ['高槽', '中槽', '低槽', '改装件', '子系统', '无人机', '弹药', '货舱', '其他'];
+const SLOT_ORDER = ['高槽', '中槽', '低槽', '改装件', '子系统', '服务槽', '无人机', '舰载机', '弹药', '货舱', '其他'];
+const RACK_GROUPS = ['高槽', '中槽', '低槽', '改装件', '子系统'];
+const SLOT_FLAG_RACKS: Array<[number, number, string]> = [
+  [27, 34, '高槽'],
+  [19, 26, '中槽'],
+  [11, 18, '低槽'],
+  [92, 99, '改装件'],
+  [125, 132, '子系统'],
+  [164, 171, '服务槽'],
+];
+const SLOT_ATTRS: Record<string, string> = {
+  hiSlots: '高槽', medSlots: '中槽', loSlots: '低槽',
+  rigSlots: '改装件', subSystemSlots: '子系统', serviceSlots: '服务槽',
+};
 // typeId -> { categoryName, slot } 缓存，避免重复请求物品详情
 const metaCache = new Map<number, { categoryName: string; slot: string }>();
 
@@ -223,7 +276,7 @@ const groupedAttributes = computed(() => {
 });
 const totalValue = computed(() => items.value.reduce((s, i) => s + priceOf(i.typeId) * (i.quantity || 1), 0));
 const totalQuantity = computed(() => items.value.reduce((s, i) => s + (Number(i.quantity) || 1), 0));
-// 按槽位固定顺序排序，同类槽位相邻，配合 spanMethod 合并槽位单元格
+// 按槽位固定顺序排序
 const sortedItems = computed(() =>
   [...items.value].sort((a, b) => {
     const sa = SLOT_ORDER.indexOf(a.slot || '其他');
@@ -232,21 +285,43 @@ const sortedItems = computed(() =>
     return diff || String(a.categoryName || '').localeCompare(String(b.categoryName || ''), 'zh-CN');
   }),
 );
+/** 舰船 dogma 槽位上限（同步了属性时可显示 X/Y） */
+const slotTotals = computed<Record<string, number>>(() => {
+  const out: Record<string, number> = {};
+  for (const a of calc.value?.attributes || []) {
+    const group = SLOT_ATTRS[a.name];
+    if (group && Number(a.value) > 0) out[group] = Number(a.value);
+  }
+  return out;
+});
+const rackSlots = computed(() => SLOT_ORDER.map((group) => ({
+  group,
+  filled: items.value.filter((i) => (i.slot || '其他') === group).length,
+  total: slotTotals.value[group] ?? null,
+})).filter((s) => RACK_GROUPS.includes(s.group) || s.filled > 0));
+const sections = computed(() => SLOT_ORDER.map((group) => {
+  const list = sortedItems.value.filter((i) => (i.slot || '其他') === group);
+  return {
+    group,
+    items: list,
+    filled: list.length,
+    total: slotTotals.value[group] ?? null,
+    value: list.reduce((s: number, i: any) => s + priceOf(i.typeId) * (i.quantity || 1), 0),
+  };
+}).filter((s) => (activeGroup.value ? s.group === activeGroup.value : s.items.length > 0 || (s.total != null && RACK_GROUPS.includes(s.group)))));
 
 function priceOf(typeId: number) { return prices.value[typeId] || 0; }
 function pct(r: { used: number; total: number }) { return r.total > 0 ? Math.min(100, Math.round((r.used / r.total) * 100)) : 0; }
 function markDirty() { dirty.value = true; }
-// 槽位列按相邻同槽位项纵向合并，形成分组视觉效果
-function spanMethod({ rowIndex, columnIndex }: { rowIndex: number; columnIndex: number }) {
-  if (columnIndex !== 0) return { rowspan: 1, colspan: 1 };
-  const rows = sortedItems.value;
-  const slot = rows[rowIndex]?.slot || '其他';
-  let start = rowIndex;
-  while (start > 0 && (rows[start - 1]?.slot || '其他') === slot) start--;
-  if (rowIndex !== start) return { rowspan: 0, colspan: 0 };
-  let end = rowIndex;
-  while (end < rows.length - 1 && (rows[end + 1]?.slot || '其他') === slot) end++;
-  return { rowspan: end - start + 1, colspan: 1 };
+/** 根据 EVE invFlags 展示具体槽位序号（如 高槽3 / 改装件2） */
+function slotLabel(row: any): string {
+  const flag = Number(row.flag);
+  for (const [from, to, name] of SLOT_FLAG_RACKS) {
+    if (flag >= from && flag <= to) return `${name}${flag - from + 1}`;
+  }
+  if (flag === 87) return '无人机挂舱';
+  if (flag === 5) return '货舱';
+  return row.slot || '其他';
 }
 
 async function searchShips(q: string) {
@@ -349,6 +424,29 @@ async function loadPrices() {
   } catch { /* 价格未同步时忽略 */ }
 }
 
+/** 从击杀详情跳转：按 killmail 的装配槽位预填配装 */
+async function loadKillmailFitting(killmailId: number) {
+  const d: any = await killmailApi.detail(killmailId);
+  if (!d?.victimShipTypeId) {
+    ElMessage.warning('该击杀无有效舰船信息');
+    return;
+  }
+  shipTypeId.value = Number(d.victimShipTypeId);
+  await onShipChange(shipTypeId.value);
+  const raw = (d.items || []).filter((i: any) => i.fitted);
+  items.value = raw.map((i: any) => ({
+    typeId: Number(i.itemTypeId),
+    name: i.name || `#${i.itemTypeId}`,
+    categoryName: i.group || '未分类',
+    slot: i.group || '其他',
+    quantity: (Number(i.quantityDestroyed) || 0) + (Number(i.quantityDropped) || 0) || 1,
+    flag: String(i.flag ?? 0),
+  }));
+  dirty.value = true;
+  ElMessage.success(`已载入击杀 #${killmailId} 的装配`);
+  try { await runCalc(); } catch { /* 部分特殊模块可能不支持 dogma 计算 */ }
+}
+
 onMounted(async () => {
   loadPrices();
   loadMyFittings();
@@ -356,6 +454,10 @@ onMounted(async () => {
     const accounts: any = await authApi.accounts();
     accountOptions.value = Array.isArray(accounts) ? accounts : [];
   } catch { /* 未登录时忽略 */ }
+  const km = Number(route.query.killmail);
+  if (km > 0) {
+    try { await loadKillmailFitting(km); } catch { ElMessage.error('载入击杀装配失败'); }
+  }
 });
 </script>
 
@@ -384,8 +486,18 @@ onMounted(async () => {
 .overview-res { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; font-size:11px; color:#7d89a8; }
 .overview-res span { padding:2px 6px; background:#0f1730; border:1px solid #243352; border-radius:4px; }
 .overview-res span.bad { color:#e5484d; border-color:#e5484d; }
-.ship-card { margin-top:12px; padding:12px; background:#0f1730; border:1px solid #243352; border-radius:8px; }
-.ship-name { color:#e8ecf8; font-weight:600; }
+.ship-showcase { margin-top:14px; text-align:center; }
+.ship-ring {
+  width:min(100%, 300px); aspect-ratio:1; margin:0 auto 12px; border-radius:50%;
+  padding:8px; background:#0c1020; border:3px solid #f0f3ff;
+  box-shadow:0 0 0 5px #141a2e, 0 12px 36px rgba(0,0,0,.4);
+}
+.ship-ring-inner {
+  width:100%; height:100%; border-radius:50%; overflow:hidden;
+  display:flex; align-items:center; justify-content:center;
+  background:radial-gradient(circle at 50% 60%, #b06a76 0%, #6d3b49 45%, #241824 100%);
+}
+.ship-name { color:#e8ecf8; font-weight:600; font-size:13px; }
 .ship-sub { color:#5b6780; font-size:11px; margin-top:4px; }
 .add-row { display:flex; gap:8px; margin-top:10px; }
 .dark-table { --el-table-bg-color:transparent; --el-table-tr-bg-color:transparent; --el-table-header-bg-color:#151d3a; --el-table-border-color:#1e2942; --el-table-text-color:#c6cfe8; --el-table-header-text-color:#7d89a8; --el-table-row-hover-bg-color:#16203c; }
@@ -400,11 +512,32 @@ onMounted(async () => {
 .summary-value.isk, .isk { color:#ffb454; }
 .summary-item :deep(.el-progress-bar__outer) { height:3px !important; }
 .stale-inline { margin-top:8px; color:#ffb454; font-size:11px; }
-.fitting-table-wrap { max-height:520px; overflow:auto; border:1px solid #1e2942; border-radius:8px; }
+.rack-overview { margin-top:14px; padding:12px; background:#0f1730; border:1px solid #243352; border-radius:8px; }
+.rack-title { color:#7d89a8; font-size:11px; margin-bottom:8px; }
+.rack-chips { display:flex; flex-wrap:wrap; gap:8px; }
+.rack-chip {
+  display:flex; align-items:center; gap:8px; padding:6px 10px; cursor:pointer;
+  background:#141d38; border:1px solid #2a3a5e; border-radius:8px; color:#c6cfe8; font-size:12px;
+}
+.rack-chip:hover { border-color:#5eead4; }
+.rack-chip.active { background:#14324a; border-color:#5eead4; color:#e8f8ff; }
+.rack-chip.empty .rack-count { color:#5b6780; }
+.rack-name { font-weight:600; }
+.rack-count { color:#5eead4; font-size:11px; font-weight:600; }
+.panel-tools { display:flex; align-items:center; gap:8px; }
+.fitting-section { margin-top:12px; }
+.section-head {
+  display:flex; justify-content:space-between; align-items:center;
+  padding:8px 12px; background:#151d3a; border:1px solid #1e2942; border-bottom:none;
+  border-radius:8px 8px 0 0; color:#e8ecf8; font-size:13px; font-weight:600;
+}
+.section-sub { color:#7d89a8; font-size:11px; font-weight:400; }
+.fitting-table :deep(.el-table__header-wrapper) { border-radius:0; }
 .item-slot { display:inline-block; padding:2px 6px; color:#5eead4; font-size:11px; font-weight:600; background:#14324a; border:1px solid #2a5566; border-radius:4px; }
+.fit-item-cell { display:flex; align-items:center; gap:8px; }
 .item-cat { display:block; color:#5b6780; font-size:10px; margin-top:2px; }
 .row-remove { opacity:0; transition:opacity .15s; }
-.fitting-row:hover .row-remove { opacity:1; }
+.fitting-section:hover .row-remove { opacity:1; }
 .calc-area { margin-top:12px; }
 .calc-area :deep(.el-collapse-item__header) { background:transparent; border-bottom-color:#1e2942; height:30px; color:#c6cfe8; font-size:12px; }
 .calc-area :deep(.el-collapse-item__wrap) { background:transparent; border-bottom-color:#1e2942; }
