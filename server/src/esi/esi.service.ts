@@ -831,6 +831,12 @@ export class EsiService {
   getUniverseStation(stationId: number) {
     return this.get<any>(`/universe/stations/${stationId}/`);
   }
+  getUniversePlanet(planetId: number) {
+    return this.get<any>(`/universe/planets/${planetId}/`);
+  }
+  getUniverseMoon(moonId: number) {
+    return this.get<any>(`/universe/moons/${moonId}/`);
+  }
   getUniverseStructure(structureId: number, token: string) {
     return this.get<any>(`/universe/structures/${structureId}/`, token);
   }

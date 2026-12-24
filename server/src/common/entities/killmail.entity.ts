@@ -1,4 +1,4 @@
-import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, Entity, Index, PrimaryColumn, PrimaryGeneratedColumn } from 'typeorm';
 
 /**
  * EVE Killmail 击杀记录（结构化）。
@@ -51,6 +51,18 @@ export class Killmail {
   /** 损失估值（ISK，按被毁物品与船只市场价估算） */
   @Column({ type: 'real', default: 0 })
   victimValue: number;
+
+  /** victim.damage_taken（击杀邮件显示的伤害总量） */
+  @Column({ type: 'real', nullable: true })
+  victimDamageTaken: number | null;
+
+  /** 事故星系安全等级（来自 universe_systems.security） */
+  @Column({ type: 'real', nullable: true })
+  securityStatus: number | null;
+
+  /** victim.position { x, y, z }，用于反推最近天体与距离 */
+  @Column({ type: 'text', nullable: true })
+  victimPositionJson: string | null;
 
   // ---- 最终击杀者 ----
   @Column({ type: 'integer', nullable: true })
@@ -125,4 +137,37 @@ export class KillmailParticipant {
 
   @Column({ type: 'datetime', default: () => 'CURRENT_TIMESTAMP' })
   createdAt: Date;
+}
+
+/**
+ * 星系内天体坐标缓存（月球/空间站/行星/恒星）。
+ * ESI killmail 仅给出 victim.position，需结合天体坐标反推「距 XXX 多少 km」。
+ */
+@Entity('killmail_celestials')
+@Index(['systemId'])
+export class KillmailCelestial {
+  @PrimaryColumn({ type: 'integer' })
+  entityId: number;
+
+  @Column({ type: 'integer' })
+  systemId: number;
+
+  @Column({ nullable: true })
+  name: string | null;
+
+  /** moon | station | planet | star */
+  @Column({ type: 'varchar', length: 16 })
+  category: string;
+
+  @Column({ type: 'real' })
+  x: number;
+
+  @Column({ type: 'real' })
+  y: number;
+
+  @Column({ type: 'real' })
+  z: number;
+
+  @Column({ type: 'datetime', default: () => 'CURRENT_TIMESTAMP' })
+  syncedAt: Date;
 }

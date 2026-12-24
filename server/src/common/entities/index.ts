@@ -35,7 +35,7 @@ import { PushQueueItem } from '../../notify/push-queue.entity';
 import { Structure } from './structure.entity';
 import { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory, UniverseDogmaAttribute, UniverseTypeAttribute, UniverseDogmaEffect, UniverseEffectModifier, UniverseTypeEffect } from './universe.entity';
 import { CharacterSkill, CharacterSkillQueue } from './skill.entity';
-import { Killmail, KillmailParticipant } from './killmail.entity';
+import { Killmail, KillmailParticipant, KillmailCelestial } from './killmail.entity';
 import { Fitting } from './fitting.entity';
 import { StructureAlert } from '../../structures/structure-alert.entity';
 import { EsiRecord } from './esi-record.entity';
@@ -93,7 +93,7 @@ export { EveAccountToken, type EveTokenKind } from './eve-account-token.entity';
 export { AppSetting } from './app-setting.entity';
 export { UniverseName, UniverseSystem, UniverseStargate, UniverseType, UniverseGroup, UniverseCategory, UniverseDogmaAttribute, UniverseTypeAttribute, UniverseDogmaEffect, UniverseEffectModifier, UniverseTypeEffect } from './universe.entity';
 export { CharacterSkill, CharacterSkillQueue } from './skill.entity';
-export { Killmail, KillmailParticipant } from './killmail.entity';
+export { Killmail, KillmailParticipant, KillmailCelestial } from './killmail.entity';
 export { Fitting } from './fitting.entity';
 
 export default [
@@ -151,6 +151,7 @@ export default [
   CharacterSkillQueue,
   Killmail,
   KillmailParticipant,
+  KillmailCelestial,
   Fitting,
   VisitorAlert,
   CorpGrant,
