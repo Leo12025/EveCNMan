@@ -28,15 +28,18 @@ const props = withDefaults(defineProps<{
   round: false,
 });
 
-// 直走 EVE 国服 CDN：国服角色/军团/联盟与世服 ID 不同，必须用 images.ceve-market.org；
-// types 类图标/渲染国服与世服 ID 一致，CDN 缺图时回退官方 Image Server。CDN 接受任意 size。
+// 直走 EVE CDN：types 类国服/世服 ID 一致，优先官方 Image Server（图标/渲染覆盖最全），
+// 失败再回退国服图床；characters/corporations/alliances 国服与世服 ID 不同，只能走国服图床。
 const broken = ref(false);
 const useFallback = ref(false);
-const primaryUrl = computed(() => props.id
+const isType = computed(() => props.category === 'types');
+const primaryUrl = computed(() => {
+  if (!props.id) return '';
+  const host = isType.value ? 'images.evetech.net' : 'images.ceve-market.org';
+  return `https://${host}/${props.category}/${props.id}/${props.variation}?size=${props.size}`;
+});
+const fallbackUrl = computed(() => (props.id && isType.value)
   ? `https://images.ceve-market.org/${props.category}/${props.id}/${props.variation}?size=${props.size}`
-  : '');
-const fallbackUrl = computed(() => (props.id && props.category === 'types')
-  ? `https://images.evetech.net/${props.category}/${props.id}/${props.variation}?size=${props.size}`
   : '');
 const src = computed(() => (useFallback.value ? fallbackUrl.value : primaryUrl.value));
 
