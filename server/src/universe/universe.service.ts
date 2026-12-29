@@ -80,6 +80,45 @@ export class UniverseService {
     return result;
   }
 
+  /**
+   * 月球名称解析：/universe/names 不支持 moon 类别，逐个走 /universe/moons/{id}。
+   * 结果写入统一字典（category=moon）永久缓存；单次最多 80 个，并发 8。
+   */
+  async resolveMoons(ids: number[]): Promise<Record<number, string>> {
+    const unique = [...new Set(ids.filter((id) => Number.isFinite(id) && id > 0))].slice(0, 80);
+    const result: Record<number, string> = {};
+    if (!unique.length) return result;
+    const stored = await this.names.find({ where: unique.map((id) => ({ category: 'moon', entityId: id })) });
+    const known = new Set<number>();
+    for (const row of stored) {
+      if (!row?.name) continue;
+      result[row.entityId] = row.name;
+      known.add(row.entityId);
+    }
+    const missing = unique.filter((id) => !known.has(id));
+    for (let i = 0; i < missing.length; i += 8) {
+      const rows = await Promise.all(missing.slice(i, i + 8).map(async (id) => {
+        try {
+          const moon = await this.esi.getUniverseMoon(id);
+          return moon?.name ? { id, name: moon.name } : null;
+        } catch {
+          return null; // 失效 ID 跳过，不影响其余月球
+        }
+      }));
+      const batch = rows
+        .filter((r): r is { id: number; name: string } => r != null)
+        .map((r) => ({ category: 'moon', entityId: r.id, name: r.name, meta: null, syncedAt: new Date() }));
+      for (const r of rows) if (r) result[r.id] = r.name;
+      if (batch.length) {
+        await this.names.createQueryBuilder().insert().into(UniverseName)
+          .values(batch)
+          .orIgnore()
+          .execute();
+      }
+    }
+    return result;
+  }
+
   async search(keyword: string, category?: string, limit = 30) {
     if (!keyword) return [];
     const qb = this.names.createQueryBuilder('n')

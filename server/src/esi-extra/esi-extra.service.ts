@@ -1,12 +1,13 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, SelectQueryBuilder } from 'typeorm';
+import { In, Repository, SelectQueryBuilder } from 'typeorm';
 import { EsiRecord } from '../common/entities/esi-record.entity';
 import { EveAccount } from '../common/entities/eve-account.entity';
 import { EveAccountToken } from '../common/entities/eve-account-token.entity';
 import { Membership } from '../common/entities/membership.entity';
 import { WalletJournal } from '../common/entities/wallet-journal.entity';
 import { Asset } from '../common/entities/asset.entity';
+import { Structure } from '../common/entities/structure.entity';
 import { EsiService } from '../esi/esi.service';
 import { missingScopeException, refreshFailureException } from '../esi/esi-auth-error';
 import { UniverseService } from '../universe/universe.service';
@@ -100,6 +101,7 @@ export class EsiExtraService {
     private readonly esi: EsiService,
     private readonly universe: UniverseService,
     private readonly access: CorpAccessService,
+    @Optional() @InjectRepository(Structure) private readonly structuresRepo?: Repository<Structure>,
   ) {}
 
   domains() {
@@ -148,14 +150,27 @@ export class EsiExtraService {
       return { r, raw };
     });
     const refIds = [...new Set(parsed.flatMap(({ raw }) => [
-      raw?.solar_system_id, raw?.staging_solar_system_id, raw?.constellation_id, raw?.structure_id,
-      raw?.moon_id, raw?.planet_id, raw?.type_id, raw?.faction_id, raw?.sender_id, raw?.defender_id,
+      raw?.solar_system_id, raw?.staging_solar_system_id, raw?.constellation_id,
+      raw?.planet_id, raw?.type_id, raw?.faction_id, raw?.sender_id, raw?.defender_id,
       raw?.aggressor?.corporation_id, raw?.aggressor?.alliance_id,
       raw?.defender?.corporation_id, raw?.defender?.alliance_id,
       raw?.from_id, raw?.contact_id, raw?.agent_id, raw?.system_id, raw?.location_id,
       ...(Array.isArray(raw?.infested_solar_systems) ? raw.infested_solar_systems : []),
     ]).filter((id) => Number.isFinite(id) && Number(id) > 0).map(Number))] as number[];
-    const systemNames = refIds.length ? await this.universe.resolve(refIds) : {};
+    // moon 不在 /universe/names 支持范围内，单独走 resolveMoons（含本地缓存），合并进名称映射
+    const moonIds = [...new Set(parsed.flatMap(({ raw }) =>
+      raw?.moon_id != null && Number.isFinite(Number(raw.moon_id)) && Number(raw.moon_id) > 0 ? [Number(raw.moon_id)] : [],
+    ))] as number[];
+    // 建筑/观察站 ID（structure_id/observer_id/location_id）同样不在名称字典内，查本地建筑表补名
+    const structureIds = [...new Set(parsed.flatMap(({ raw }) => [
+      raw?.structure_id, raw?.observer_id, raw?.location_id,
+    ]).filter((id) => Number.isFinite(Number(id)) && Number(id) > 0).map(Number))] as number[];
+    const [baseNames, moonNames, structureNames] = await Promise.all([
+      refIds.length ? this.universe.resolve(refIds) : Promise.resolve({} as Record<number, string>),
+      moonIds.length ? this.universe.resolveMoons(moonIds) : Promise.resolve({} as Record<number, string>),
+      this.resolveStructureNames(structureIds),
+    ]);
+    const systemNames = { ...baseNames, ...moonNames, ...structureNames };
     return {
       items: parsed.map(({ r, raw }) => {
         let title = r.title;
@@ -164,6 +179,7 @@ export class EsiExtraService {
             (raw.id != null ? `${r.domain} #${raw.id}` : null) ??
             (raw.structure_id != null ? `建筑 ${raw.structure_id}` : null) ??
             (raw.moon_id != null ? `月球 ${raw.moon_id}` : null) ??
+            (raw.observer_id != null ? `观察站 ${raw.observer_id}` : null) ??
             (raw.faction_id != null ? `势力 ${raw.faction_id}` : null) ??
             (raw.solar_system_id != null ? `星系 ${raw.solar_system_id}` : null) ??
             (raw.type_id != null ? `类型 ${raw.type_id}` : null);
@@ -172,6 +188,7 @@ export class EsiExtraService {
         if (systemId && systemNames[systemId]) title = `${systemNames[systemId]}（${systemId}）`;
         else if (raw?.structure_id && systemNames[raw.structure_id]) title = systemNames[raw.structure_id];
         else if (raw?.moon_id && systemNames[raw.moon_id]) title = systemNames[raw.moon_id];
+        else if (raw?.observer_id && systemNames[raw.observer_id]) title = systemNames[raw.observer_id];
         else if (raw?.constellation_id && systemNames[raw.constellation_id]) title = `${systemNames[raw.constellation_id]} 星座`;
         const warDetail = raw?.aggressor || raw?.defender ? {
           aggressor: raw.aggressor?.corporation_id ?? raw.aggressor?.alliance_id,
@@ -217,6 +234,24 @@ export class EsiExtraService {
     const out: Record<string, number> = {};
     for (const r of rows) out[r.domain] = Number(r.count || 0);
     return out;
+  }
+
+  /** 建筑/观察站名称：此类大整数 ID 不在 universe 名称字典内，按 ID 直查本地 structures 表补名 */
+  private async resolveStructureNames(ids: number[]): Promise<Record<number, string>> {
+    const result: Record<number, string> = {};
+    if (!ids.length || !this.structuresRepo) return result;
+    try {
+      const rows = await this.structuresRepo.find({
+        where: { id: In([...new Set(ids.map(String))]) },
+      });
+      for (const row of rows) {
+        const label = row.name || row.typeName || null;
+        if (label) result[Number(row.id)] = label;
+      }
+    } catch {
+      // 补名失败不影响列表主流程，编号保持原样展示
+    }
+    return result;
   }
 
   // ==================== 邮件正文（实时读取，不落库） ====================

@@ -56,3 +56,16 @@ export function parseJson<T>(value: unknown, fallback: T): T {
     return fallback;
   }
 }
+
+/**
+ * 外部图片地址协议自适应：https 页面把 http 图源升级为 https（避免混合内容被拦截），
+ * 其余原样返回；配合 <meta name="referrer" content="no-referrer"> 不向图床发送来源页。
+ */
+export function extImg(url: string | null | undefined): string {
+  const u = String(url || '').trim();
+  if (!u) return '';
+  if (/^http:\/\//i.test(u) && typeof window !== 'undefined' && window.location.protocol === 'https:') {
+    return u.replace(/^http:/i, 'https:');
+  }
+  return u;
+}

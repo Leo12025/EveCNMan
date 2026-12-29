@@ -258,7 +258,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { esiApi, assetApi, memberApi } from '../api';
-import { fmtIsk, fmtNumber, fmtDate, fmtDateTime } from '../utils/format';
+import { fmtIsk, fmtNumber, fmtDate, fmtDateTime, extImg } from '../utils/format';
 
 const route = useRoute();
 const characterId = Number(route.params.id);
@@ -274,7 +274,7 @@ const memberships = computed(() => memberDetail.value?.memberships || []);
 const boundAccount = computed(() => memberDetail.value?.boundAccount || null);
 
 const displayName = computed(() => profile.value?.name || memberDetail.value?.characterName || full.value?.characterName || `角色 #${characterId}`);
-const displayAvatar = computed(() => profile.value?.portraitUrl || boundAccount.value?.avatarUrl || '');
+const displayAvatar = computed(() => extImg(profile.value?.portraitUrl || boundAccount.value?.avatarUrl || ''));
 const displayCorp = computed(
   () => profile.value?.corporationName || boundAccount.value?.corporationName || memberships.value.find((m: any) => m.orgType === 'corporation')?.orgName || '-',
 );

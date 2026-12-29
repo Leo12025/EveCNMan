@@ -6,10 +6,21 @@
           <el-table :data="items" size="small" style="width: 100%" :class="'dark-table'" v-loading="loading">
             <el-table-column prop="title" label="标题" min-width="180">
               <template #default="{ row }">
-                <span :class="{ unread: !row.read }">{{ row.title }}</span>
+                <el-link type="primary" :underline="false" class="title-link" @click="openDetail(row)">
+                  <span :class="{ unread: !row.read }">{{ row.title }}</span>
+                </el-link>
               </template>
             </el-table-column>
-            <el-table-column prop="body" label="内容" min-width="280" show-overflow-tooltip />
+            <el-table-column label="内容" min-width="280">
+              <template #default="{ row }">
+                <span class="cell-body">
+                  <template v-for="(seg, i) in parseSegments(row.body)" :key="i">
+                    <TypeTerm v-if="seg.id != null" :type-id="seg.id" :label="seg.text" />
+                    <span v-else>{{ seg.text }}</span>
+                  </template>
+                </span>
+              </template>
+            </el-table-column>
             <el-table-column label="渠道" width="100">
               <template #default="{ row }">
                 <el-tag size="small" :type="channelType(row.channel)">{{ channelLabel(row.channel) }}</el-tag>
@@ -93,6 +104,25 @@
         <el-button type="primary" @click="doConfig">保存</el-button>
       </template>
     </el-dialog>
+
+    <!-- 通知详情：完整内容 + 内联物品悬浮信息 -->
+    <el-dialog v-model="detailVisible" :title="detailRow?.title || '通知详情'" width="560px">
+      <div v-if="detailRow" class="detail-meta">
+        <el-tag size="small" :type="channelType(detailRow.channel)">{{ channelLabel(detailRow.channel) }}</el-tag>
+        <el-tag size="small" :type="detailRow.status === 'sent' ? 'success' : detailRow.status === 'failed' ? 'danger' : 'info'">{{ statusLabel(detailRow.status) }}</el-tag>
+        <span class="detail-time">{{ new Date(detailRow.createdAt).toLocaleString() }}</span>
+      </div>
+      <div v-if="detailRow" class="detail-body">
+        <template v-for="(seg, i) in parseSegments(detailRow.body)" :key="i">
+          <TypeTerm v-if="seg.id != null" :type-id="seg.id" :label="seg.text" />
+          <span v-else>{{ seg.text }}</span>
+        </template>
+      </div>
+      <template #footer>
+        <el-button v-if="detailRow && !detailRow.read" size="small" @click="markRead(detailRow)">标已读</el-button>
+        <el-button @click="detailVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -101,6 +131,7 @@ import { onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { notifyApi } from '../api';
 import { useUserStore } from '../stores/user';
+import TypeTerm from '../components/TypeTerm.vue';
 
 const store = useUserStore();
 const tab = ref('list');
@@ -112,6 +143,8 @@ const loading = ref(false);
 const configs = ref<any[]>([]);
 const configVisible = ref(false);
 const configForm = reactive({ name: '', type: 'discord', url: '', events: '*', enabled: true });
+const detailVisible = ref(false);
+const detailRow = ref<any>(null);
 
 onMounted(() => {
   load();
@@ -141,6 +174,33 @@ function onPage(p: number) {
 async function markRead(row: any) {
   await notifyApi.markRead(row.id);
   row.read = true;
+}
+
+/** 把「名称（ID 123）」拆为文本段与物品段，物品段悬浮弹出详情浮窗 */
+function parseSegments(body: string): Array<{ text: string; id?: number }> {
+  const text = String(body || '');
+  const segs: Array<{ text: string; id?: number }> = [];
+  let last = 0;
+  for (const m of text.matchAll(/[(（]ID\s*(\d+)[)）]/g)) {
+    const idx = m.index ?? 0;
+    if (idx > last) {
+      const prev = text.slice(last, idx);
+      const cut = Math.max(prev.lastIndexOf('\n'), prev.lastIndexOf('·')) + 1;
+      segs.push({ text: prev.slice(0, cut) });
+      const name = prev.slice(cut).trim();
+      segs.push({ text: name ? `${name}${m[0]}` : m[0], id: Number(m[1]) });
+    } else {
+      segs.push({ text: m[0], id: Number(m[1]) });
+    }
+    last = idx + m[0].length;
+  }
+  if (last < text.length) segs.push({ text: text.slice(last) });
+  return segs;
+}
+
+function openDetail(row: any) {
+  detailRow.value = row;
+  detailVisible.value = true;
 }
 
 async function doConfig() {
@@ -175,6 +235,11 @@ function statusLabel(s: string) {
 .panel { background: #111834; border: 1px solid #1e2942; border-radius: 12px; padding: 16px; }
 .dark-table { --el-table-bg-color: transparent; --el-table-tr-bg-color: transparent; --el-table-header-bg-color: #151d3a; --el-table-border-color: #1e2942; --el-table-text-color: #c6cfe8; --el-table-header-text-color: #7d89a8; --el-table-row-hover-bg-color: #16203c; }
 .unread { color: #eef2ff; font-weight: 600; }
+.title-link { color: inherit; }
+.cell-body { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.detail-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.detail-time { color: #7d89a8; font-size: 12px; margin-left: auto; }
+.detail-body { white-space: pre-wrap; word-break: break-word; color: #c6cfe8; line-height: 1.9; font-size: 13px; }
 .empty { color: #5b6780; text-align: center; padding: 24px 0; font-size: 13px; }
 .pager { margin-top: 12px; justify-content: flex-end; }
 </style>

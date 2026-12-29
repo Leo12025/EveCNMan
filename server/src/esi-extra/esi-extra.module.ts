@@ -8,13 +8,14 @@ import { EveAccountToken } from '../common/entities/eve-account-token.entity';
 import { Membership } from '../common/entities/membership.entity';
 import { WalletJournal } from '../common/entities/wallet-journal.entity';
 import { Asset } from '../common/entities/asset.entity';
+import { Structure } from '../common/entities/structure.entity';
 import { EsiModule } from '../esi/esi.module';
 import { UniverseModule } from '../universe/universe.module';
 import { CorpAccessModule } from '../access/corp-access.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([EsiRecord, EveAccount, EveAccountToken, Membership, WalletJournal, Asset]),
+    TypeOrmModule.forFeature([EsiRecord, EveAccount, EveAccountToken, Membership, WalletJournal, Asset, Structure]),
     EsiModule,
     UniverseModule,
     CorpAccessModule,

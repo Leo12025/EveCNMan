@@ -51,7 +51,7 @@
             <el-table-column label="角色" min-width="180">
               <template #default="{ row }">
                 <div class="char-cell">
-                  <img v-if="row.avatarUrl" :src="row.avatarUrl" class="avatar" alt="" />
+                  <img v-if="row.avatarUrl" :src="extImg(row.avatarUrl)" class="avatar" alt="" referrerpolicy="no-referrer" />
                   <div>
                     <div>{{ row.characterName }} <el-tag v-if="row.isMain" size="small" type="success" effect="plain">主</el-tag></div>
                     <div class="muted">{{ row.corporationName }}{{ row.allianceName ? ' / ' + row.allianceName : '' }}</div>
@@ -328,6 +328,7 @@ import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { authApi, esiApi, configApi, accessApi } from '../api';
 import { useUserStore } from '../stores/user';
+import { extImg } from '../utils/format';
 
 const store = useUserStore();
 const route = useRoute();
