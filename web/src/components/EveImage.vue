@@ -28,19 +28,30 @@ const props = withDefaults(defineProps<{
   round: false,
 });
 
-// 直走 EVE CDN：types 类国服/世服 ID 一致，优先官方 Image Server（图标/渲染覆盖最全），
-// 失败再回退国服图床；characters/corporations/alliances 国服与世服 ID 不同，只能走国服图床。
+// 直走 EVE CDN，优先 ESI 官方推荐图源 images.evetech.net：
+// - types（物品/舰船）：国服/世服 ID 一致，主源官方，失败回退国服图床；
+// - characters/corporations/alliances：国服与世服 ID 不同，官方 image server 无国服 tenant，
+//   用国服 ID 请求官方只会返回默认占位图（已验证），只能走第三方国服图床，无回退。
+//   （网易官方 images.evepc.163.com 域名已失效，不可用。）
+// CDN 仅支持标准尺寸 [32,64,128,256,512,1024]，非标准 size 会 400/404；请求时归一化到最近
+// 标准尺寸（向上取整保证清晰），显示尺寸仍由 CSS 用 props.size 控制（缩放渲染）。
+const STD_SIZES = [32, 64, 128, 256, 512, 1024];
+function cdnSize(size: number): number {
+  for (const s of STD_SIZES) if (size <= s) return s;
+  return STD_SIZES[STD_SIZES.length - 1];
+}
+const OFFICIAL = 'images.evetech.net';
+const CEVE = 'images.ceve-market.org';
 const broken = ref(false);
 const useFallback = ref(false);
 const isType = computed(() => props.category === 'types');
-const primaryUrl = computed(() => {
-  if (!props.id) return '';
-  const host = isType.value ? 'images.evetech.net' : 'images.ceve-market.org';
-  return `https://${host}/${props.category}/${props.id}/${props.variation}?size=${props.size}`;
-});
-const fallbackUrl = computed(() => (props.id && isType.value)
-  ? `https://images.ceve-market.org/${props.category}/${props.id}/${props.variation}?size=${props.size}`
-  : '');
+// types 主源官方（ESI 推荐），失败回退国服图床；其他类别只能走国服图床，无回退
+const primaryHost = computed(() => (isType.value ? OFFICIAL : CEVE));
+const fallbackHost = computed(() => (isType.value ? CEVE : ''));
+const reqSize = computed(() => cdnSize(props.size));
+const buildUrl = (host: string) => `https://${host}/${props.category}/${props.id}/${props.variation}?size=${reqSize.value}`;
+const primaryUrl = computed(() => (props.id ? buildUrl(primaryHost.value) : ''));
+const fallbackUrl = computed(() => (props.id && fallbackHost.value ? buildUrl(fallbackHost.value) : ''));
 const src = computed(() => (useFallback.value ? fallbackUrl.value : primaryUrl.value));
 
 function onError() {

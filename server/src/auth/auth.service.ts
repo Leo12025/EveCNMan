@@ -129,9 +129,10 @@ export class AuthService {
     return this.esi.verify(accessToken);
   }
 
-  /** 拉取角色头像（国服图床） */
+  /** 拉取角色头像：国服角色 ID 在世服不存在，官方 image server 仅返回默认占位图，
+   *  且网易官方 images.evepc.163.com 域名已失效，只能走第三方国服图床 ceve-market.org。 */
   async fetchAvatar(characterId: number): Promise<string> {
-    return `https://images.evepc.163.com/Character/${characterId}_128.jpg`;
+    return `https://images.ceve-market.org/characters/${characterId}/portrait?size=128`;
   }
 
   /** 解析 oauth2-redirect 回调 URL 中的 code，并校验 state；同时取回授权归属的 token 类型 */
