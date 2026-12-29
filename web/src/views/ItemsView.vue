@@ -73,6 +73,12 @@
     </div>
 
     <el-drawer v-model="detailVisible" :title="drawerTitle" size="560px">
+      <div v-if="detail" class="detail-hero">
+        <EveImage category="types" :id="detail.typeId" variation="icon" :size="64" :alt="detail.name" round />
+        <div class="hero-render">
+          <EveImage category="types" :id="detail.typeId" variation="render" :size="256" :alt="detail.name" />
+        </div>
+      </div>
       <div v-if="detail" class="detail-grid">
         <div class="detail-row"><span class="k">Type ID</span><span class="v">{{ detail.typeId }}</span></div>
         <div class="detail-row"><span class="k">物品名称</span><span class="v">{{ detail.name }}</span></div>
@@ -128,6 +134,7 @@ import { ElMessage } from 'element-plus';
 import { universeApi, assetApi } from '../api';
 import { fmtNumber } from '../utils/format';
 import { useUserStore } from '../stores/user';
+import EveImage from '../components/EveImage.vue';
 
 const store = useUserStore();
 const route = useRoute();
@@ -358,6 +365,23 @@ function goAssets(holder: any) {
 .detail-grid {
   display: grid;
   gap: 10px;
+}
+.detail-hero {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  background: linear-gradient(135deg, #131c38, #0c1428);
+  border: 1px solid #1e2942;
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.hero-render {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
 }
 .detail-row {
   display: flex;
