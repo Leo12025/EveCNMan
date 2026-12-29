@@ -17,6 +17,12 @@ export class ContractsController {
     return this.svc.stats({ sub: user.sub, role: user.role });
   }
 
+  /** 合同流分析：对手资金流向、月度趋势、高频物品与异常告警 */
+  @Get('flows')
+  flows(@CurrentUser() user: AuthUser) {
+    return this.svc.flows({ sub: user.sub, role: user.role });
+  }
+
   /** 手动同步角色合同（仅本人角色 / 平台管理员） */
   @Post('sync/character/:accountId')
   syncCharacter(@Param('accountId') accountId: string, @CurrentUser() user: AuthUser) {

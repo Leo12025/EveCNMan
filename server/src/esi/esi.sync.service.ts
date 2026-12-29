@@ -84,6 +84,15 @@ export const ESI_SCOPES = {
   CHAR_CALENDAR: 'esi-calendar.read_calendar_events.v1',
   CHAR_NOTIFICATIONS: 'esi-characters.read_notifications.v1',
   CHAR_FW_STATS: 'esi-characters.read_fw_stats.v1',
+  CHAR_STANDINGS: 'esi-characters.read_standings.v1',
+  CHAR_MEDALS: 'esi-characters.read_medals.v1',
+  CHAR_BOOKMARKS: 'esi-bookmarks.read_character_bookmarks.v1',
+  CHAR_AGENTS_RESEARCH: 'esi-characters.read_agents_research.v1',
+  CORP_STARBASES: 'esi-corporations.read_starbases.v1',
+  CORP_CUSTOMS_OFFICES: 'esi-planets.read_customs_offices.v1',
+  CORP_FACILITIES: 'esi-corporations.read_facilities.v1',
+  CORP_MEDALS: 'esi-corporations.read_medals.v1',
+  CORP_STANDINGS: 'esi-corporations.read_standings.v1',
   CORP_MINING: 'esi-industry.read_corporation_mining.v1',
   CORP_CONTRACTS: 'esi-contracts.read_corporation_contracts.v1',
 };
@@ -917,7 +926,8 @@ export class EsiSyncService {
     return String(
       raw?.mail_id ?? raw?.contract_id ?? raw?.observer_id ?? raw?.event_id ?? raw?.war_id ??
       raw?.campaign_id ?? raw?.faction_id ?? raw?.facility_id ?? raw?.planet_id ?? raw?.fleet_id ??
-      raw?.incursion_id ?? raw?.type_id ?? raw?.date ?? raw?.time ?? raw?.id ?? '',
+      raw?.incursion_id ?? raw?.bookmark_id ?? raw?.contact_id ?? raw?.from_id ?? raw?.medal_id ??
+      raw?.agent_id ?? raw?.starbase_id ?? raw?.office_id ?? raw?.type_id ?? raw?.date ?? raw?.time ?? raw?.id ?? '',
     );
   }
 
@@ -952,7 +962,7 @@ export class EsiSyncService {
         ? { war_id: Number(item) }
         : item;
       const externalId = this.externalIdOf(domain, raw);
-      const occurredRaw = raw.timestamp ?? raw.date ?? raw.issued ?? raw.start_date ?? raw.start_time ?? raw.started ?? raw.declared ?? raw.finished ?? raw.expires_date ?? raw.time ?? raw.last_seen ?? null;
+      const occurredRaw = raw.timestamp ?? raw.date ?? raw.created ?? raw.issued ?? raw.start_date ?? raw.start_time ?? raw.started ?? raw.declared ?? raw.finished ?? raw.expires_date ?? raw.time ?? raw.last_seen ?? null;
       const occurredAt = occurredRaw ? new Date(occurredRaw) : null;
       let title: string | null = null;
       let relatedId: number | null = null;
@@ -988,6 +998,32 @@ export class EsiSyncService {
         title = raw.staging_solar_system_id ? `入侵 · 星系 ${raw.staging_solar_system_id}` : (raw.constellation_id ? `入侵 · 星座 ${raw.constellation_id}` : null);
         relatedId = raw.faction_id ?? null;
         value = Number(raw.influence ?? 0);
+      } else if (domain === 'standing') {
+        title = raw.from_id != null ? `声望 ${raw.from_id}${raw.from_type ? `（${raw.from_type}）` : ''}` : null;
+        relatedId = raw.from_id ?? null;
+        value = Number(raw.standing ?? 0);
+      } else if (domain === 'contact') {
+        title = raw.contact_id != null ? `联系人 ${raw.contact_id}${raw.contact_type ? `（${raw.contact_type}）` : ''}` : null;
+        relatedId = raw.contact_id ?? null;
+        value = Number(raw.standing ?? 0);
+      } else if (domain === 'medal') {
+        title = raw.title ?? raw.description ?? (raw.medal_id != null ? `勋章 ${raw.medal_id}` : null);
+      } else if (domain === 'bookmark') {
+        title = raw.label ?? raw.note ?? (raw.bookmark_id != null ? `书签 ${raw.bookmark_id}` : null);
+        relatedId = raw.location?.location_id ?? raw.location_id ?? null;
+      } else if (domain === 'agents-research') {
+        title = raw.agent_id != null ? `代理人 ${raw.agent_id} 科研` : null;
+        relatedId = raw.agent_id ?? null;
+        value = Number(raw.current_level ?? 0);
+      } else if (domain === 'starbase') {
+        title = raw.starbase_id != null ? `星港 ${raw.starbase_id}` : null;
+        relatedId = raw.system_id ?? null;
+      } else if (domain === 'customs-office') {
+        title = raw.office_id != null ? `行星海关 ${raw.office_id}` : null;
+        relatedId = raw.planet_id ?? null;
+      } else if (domain === 'facility') {
+        title = raw.facility_id != null ? `设施 ${raw.facility_id}` : null;
+        relatedId = raw.system_id ?? null;
       }
 
       const patch: Partial<EsiRecord> = {
@@ -1102,6 +1138,10 @@ export class EsiSyncService {
     await tryFetch('corp-history', 'public', () => this.esi.getCharacterCorporationHistory(cid));
     await tryFetch('fw-stats', ESI_SCOPES.CHAR_FW_STATS, () => this.esi.getCharacterFwStats(cid, token), (r) => (r ? [r] : []));
     await tryFetch('wallet-transaction', ESI_SCOPES.CHAR_WALLET, () => this.esi.getCharacterWalletTransactions(cid, token));
+    await tryFetch('standing', ESI_SCOPES.CHAR_STANDINGS, () => this.esi.getCharacterStandings(cid, token));
+    await tryFetch('medal', ESI_SCOPES.CHAR_MEDALS, () => this.esi.getCharacterMedals(cid, token));
+    await tryFetch('bookmark', ESI_SCOPES.CHAR_BOOKMARKS, () => this.esi.getCharacterBookmarks(cid, token));
+    await tryFetch('agents-research', ESI_SCOPES.CHAR_AGENTS_RESEARCH, () => this.esi.getCharacterAgentsResearch(cid, token));
     return counts;
   }
 
@@ -1123,6 +1163,12 @@ export class EsiSyncService {
       await tryFetch('order', 'esi-markets.read_corporation_orders.v1', () => this.esi.getCorpOrders(orgId, token));
       await tryFetch('mining-extraction', ESI_SCOPES.CORP_MINING, () => this.esi.getCorpMiningExtractions(orgId, token));
       await tryFetch('mining-observation', ESI_SCOPES.CORP_MINING, () => this.esi.getCorpMiningObservers(orgId, token));
+      await tryFetch('starbase', ESI_SCOPES.CORP_STARBASES, () => this.esi.getCorporationStarbases(orgId, token));
+      await tryFetch('customs-office', ESI_SCOPES.CORP_CUSTOMS_OFFICES, () => this.esi.getCorporationCustomOffices(orgId, token));
+      await tryFetch('facility', ESI_SCOPES.CORP_FACILITIES, () => this.esi.getCorporationFacilities(orgId, token));
+      await tryFetch('contact', ESI_SCOPES.CORP_CONTACTS, () => this.esi.getCorporationContacts(orgId, token));
+      await tryFetch('standing', ESI_SCOPES.CORP_STANDINGS, () => this.esi.getCorporationStandings(orgId, token));
+      await tryFetch('medal', ESI_SCOPES.CORP_MEDALS, () => this.esi.getCorporationMedals(orgId, token));
     }
     return counts;
   }
@@ -1881,6 +1927,26 @@ export class EsiSyncService {
       const message = `建筑未同步：联盟下辖军团无具备 ${ESI_SCOPES.CORP_STRUCTURES} 授权的活跃角色`;
       this.logger.warn(`联盟 ${org.id} ${message}`);
       warnings.push(message);
+    }
+    // 3.5) 联盟联系人：任一下辖军团成员角色具备联盟联系人 scope 即可拉取
+    try {
+      let contactsFetched = false;
+      for (const corp of allianceCorps) {
+        const corpAccounts = await this.accounts.find({ where: { corporationId: corp.id } });
+        const holder = corpAccounts.find(
+          (a) => (a.accessToken || a.refreshToken) && (a.scopes || '').split(/\s+/).includes(ESI_SCOPES.ALLIANCE_CONTACTS),
+        );
+        if (!holder) continue;
+        const rows = await this.withToken(holder, (t) => this.esi.getAllianceContacts(org.id, t));
+        counts.contacts = await this.saveEsiRecords('contact', 'alliance', org.id, org.name, rows || []);
+        contactsFetched = true;
+        break;
+      }
+      if (!contactsFetched) {
+        this.logger.warn(`联盟 ${org.id} 联系人未同步：下辖军团无角色具备 ${ESI_SCOPES.ALLIANCE_CONTACTS} 授权`);
+      }
+    } catch (e: any) {
+      this.logger.warn(`联盟 ${org.id} 联系人同步失败: ${e?.message || e}`);
     }
     // 4) CEO/创建人/联盟创建者角色名（universe/names 一次批量解析后写回）
     await this.resolveLeaderNames(leaderRows);

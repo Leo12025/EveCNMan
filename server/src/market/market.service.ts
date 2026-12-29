@@ -137,6 +137,72 @@ export class MarketService {
     return stats;
   }
 
+  /** 挂单盈亏统计：开放挂单按市场参考价估算浮动盈亏 */
+  async orderPnl(actor?: AccessActor) {
+    const rows = await this.listOrders({}, actor);
+    const typeIds = [...new Set(rows.map((o) => Number(o.typeId)).filter((id) => id > 0))];
+    const priceMap = new Map<number, number>();
+    if (typeIds.length) {
+      const refs = await this.prices.find({ where: { typeId: In(typeIds) } });
+      for (const r of refs) priceMap.set(r.typeId, Number(r.averagePrice) || 0);
+    }
+    // 参考价缺失的开放挂单，回退用本地 price_history 最近均价（区域口径更贴近挂单）
+    const openRows = rows.filter((o) => o.state === 'open' && !(priceMap.get(Number(o.typeId)) > 0));
+    for (const o of openRows.slice(0, 200)) {
+      try {
+        const latest = await this.history.findOne({ where: { regionId: o.regionId, typeId: o.typeId }, order: { date: 'DESC' } });
+        if (latest && Number(latest.avgPrice) > 0) priceMap.set(o.typeId, Number(latest.avgPrice));
+      } catch { /* 缺历史则跳过该单估值 */ }
+    }
+
+    let openValue = 0;
+    let unrealizedNet = 0;
+    let unrealizedPositive = 0;
+    let favorable = 0;
+    const items = rows
+      .filter((o) => o.state === 'open')
+      .map((o) => {
+        const volume = Number(o.volumeRemain) || 0;
+        const ref = priceMap.get(Number(o.typeId)) || 0;
+        openValue += (Number(o.price) || 0) * volume;
+        // 卖单高于参考价为溢价空间，买单低于参考价为议价空间；反向即为浮亏
+        const unrealized = ref > 0 ? (o.side === 'sell' ? (Number(o.price) - ref) * volume : (ref - Number(o.price)) * volume) : 0;
+        unrealizedNet += unrealized;
+        if (unrealized > 0) {
+          unrealizedPositive += unrealized;
+          favorable += 1;
+        }
+        return {
+          id: o.id,
+          esiOrderId: o.esiOrderId,
+          typeId: o.typeId,
+          typeName: o.typeName || `#${o.typeId}`,
+          regionName: o.regionName || null,
+          side: o.side,
+          price: o.price,
+          volumeRemain: volume,
+          refPrice: ref,
+          unrealized: Math.round(unrealized),
+        };
+      })
+      .sort((a, b) => Math.abs(b.unrealized) - Math.abs(a.unrealized))
+      .slice(0, 50);
+
+    const closedRows = rows.filter((o) => o.state !== 'open');
+    return {
+      openCount: rows.filter((o) => o.state === 'open').length,
+      closedCount: closedRows.length,
+      cancelledCount: rows.filter((o) => o.state === 'cancelled').length,
+      openValue: Math.round(openValue),
+      unrealizedNet: Math.round(unrealizedNet),
+      unrealizedPositive: Math.round(unrealizedPositive),
+      favorableCount: favorable,
+      closedValue: Math.round(closedRows.reduce((s, o) => s + (Number(o.price) || 0) * (Number(o.volumeTotal) || 0), 0)),
+      items,
+      note: '浮动盈亏 = (挂单价 − 参考价) × 剩余量（卖单）/ (参考价 − 挂单价) × 剩余量（买单），参考价取市场均价缓存，缺参考价回退本地历史均价；未计入税费',
+    };
+  }
+
   // ------------------------------------------------------------ 价格监控 ----
 
   /** 设置价格监控目标（orgId 仅用于军团权限校验，监控表本身为全局参考数据） */

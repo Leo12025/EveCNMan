@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { Repository, SelectQueryBuilder } from 'typeorm';
+import { In, Repository, SelectQueryBuilder } from 'typeorm';
 import { Contract } from './contract.entity';
 import { ContractItem } from './contract-item.entity';
 import { ContractBid } from './contract-bid.entity';
@@ -389,6 +389,131 @@ export class ContractsService {
       if (status === 'outstanding' || status === 'in_progress') active++;
     }
     return { total: rows.length, active, totalValue, byStatus, byType };
+  }
+
+  /** 合同流分析：对手方资金流向、月度趋势、高频物品与异常告警 */
+  async flows(actor?: AccessActor) {
+    const qb = this.contracts.createQueryBuilder('c');
+    await this.applyScope(qb, actor);
+    const rows = await qb.orderBy('c.issuedAt', 'DESC').getMany();
+    if (!rows.length) {
+      return { total: 0, active: 0, income: 0, expense: 0, net: 0, counterparties: [], monthly: [], topItems: [], anomalies: [], note: '暂无合同数据' };
+    }
+    const itemRows = await this.findItemsChunked(rows.slice(0, 1000).map((r) => r.id));
+
+    const flowMap = new Map<number, { id: number; name: string; income: number; expense: number; net: number; count: number; lastAt: Date | null }>();
+    const monthly = new Map<string, { ym: string; income: number; expense: number; count: number }>();
+    const anomalies: Array<{ kind: string; level: 'info' | 'warn'; contractId: number; title: string; detail: string; issuedAt: Date | null }> = [];
+    let totalIncome = 0;
+    let totalExpense = 0;
+    let largeFlagged = 0;
+    let selfTransferFlagged = 0;
+    for (const c of rows) {
+      const issued = c.issuedAt ? new Date(c.issuedAt) : null;
+      const selfIssued = c.ownerId != null && c.issuerId === c.ownerId;
+      const selfBuyer = c.ownerId != null && (c.assigneeId === c.ownerId || c.acceptorId === c.ownerId);
+      let income = 0;
+      let expense = 0;
+      if (c.type === 'courier') {
+        if (selfIssued) expense = this.asNum(c.reward);
+        else if (selfBuyer) income = this.asNum(c.reward);
+      } else {
+        if (selfIssued) income = this.asNum(c.price);
+        else if (selfBuyer) expense = this.asNum(c.price);
+      }
+      const cpId = selfIssued
+        ? (c.assigneeId || c.acceptorId)
+        : selfBuyer ? c.issuerId : (c.issuerId || c.assigneeId || c.acceptorId);
+      if (cpId && cpId !== c.ownerId) {
+        const f = flowMap.get(cpId) || { id: cpId, name: '', income: 0, expense: 0, net: 0, count: 0, lastAt: null };
+        f.income += income;
+        f.expense += expense;
+        f.net += income - expense;
+        f.count += 1;
+        if (issued && (!f.lastAt || issued > f.lastAt)) f.lastAt = issued;
+        flowMap.set(cpId, f);
+      }
+      const ym = issued ? issued.toISOString().slice(0, 7) : 'unknown';
+      const m = monthly.get(ym) || { ym, income: 0, expense: 0, count: 0 };
+      m.income += income;
+      m.expense += expense;
+      m.count += 1;
+      monthly.set(ym, m);
+      totalIncome += income;
+      totalExpense += expense;
+
+      // 异常：大额合同（≥ 10 亿 ISK）
+      const amount = Math.max(this.asNum(c.price), this.asNum(c.reward));
+      if (amount >= 1_000_000_000 && largeFlagged < 20) {
+        largeFlagged += 1;
+        anomalies.push({
+          kind: 'large-amount', level: 'warn', contractId: c.id,
+          title: `大额${c.type === 'courier' ? '运送' : '交易'}合同 #${c.externalContractId}`,
+          detail: `${c.title || ''} 金额 ${amount.toLocaleString()} ISK · ${c.issuerName || c.issuerId || '?'} → ${c.assigneeName || c.acceptorName || c.assigneeId || c.acceptorId || '?'}`,
+          issuedAt: issued,
+        });
+      }
+      // 异常：疑似资产转移（发行人与接受人为同一角色且即本号）
+      if (c.ownerType === 'character' && selfTransferFlagged < 10 && c.issuerId != null && c.issuerId === c.acceptorId && c.issuerId === c.ownerId) {
+        selfTransferFlagged += 1;
+        anomalies.push({
+          kind: 'self-transfer', level: 'info', contractId: c.id,
+          title: `疑似资产转移合同 #${c.externalContractId}`,
+          detail: `${c.title || ''} 发行人与接受人为同一角色，金额 ${this.asNum(c.price).toLocaleString()} ISK`,
+          issuedAt: issued,
+        });
+      }
+    }
+    // 异常：对手方高频往来（≥ 30 次）
+    for (const f of [...flowMap.values()].sort((a, b) => b.count - a.count)) {
+      if (f.count < 30 || anomalies.length >= 40) break;
+      anomalies.push({
+        kind: 'high-frequency', level: 'info', contractId: 0,
+        title: `对手方高频往来：${f.count} 次`,
+        detail: `净流量 ${Math.round(f.net).toLocaleString()} ISK（收入 ${Math.round(f.income).toLocaleString()} / 支出 ${Math.round(f.expense).toLocaleString()}）`,
+        issuedAt: f.lastAt,
+      });
+    }
+
+    const cpNames = flowMap.size ? await this.resolveDisplayNames([...flowMap.keys()]) : {};
+    const counterparties = [...flowMap.values()]
+      .sort((a, b) => Math.abs(b.net) - Math.abs(a.net))
+      .slice(0, 30)
+      .map((f) => ({ ...f, name: cpNames[f.id] || `#${f.id}`, income: Math.round(f.income), expense: Math.round(f.expense), net: Math.round(f.net) }));
+
+    const itemStats = new Map<number, { typeId: number; count: number; quantity: number }>();
+    for (const it of itemRows) {
+      if (it.typeId == null || it.isIncluded === false) continue;
+      const s = itemStats.get(it.typeId) || { typeId: it.typeId, count: 0, quantity: 0 };
+      s.count += 1;
+      s.quantity += Number(it.quantity) || 0;
+      itemStats.set(it.typeId, s);
+    }
+    const topItems = [...itemStats.values()].sort((a, b) => b.quantity - a.quantity).slice(0, 30);
+    const itemNames = topItems.length ? await this.resolveDisplayNames(topItems.map((t) => t.typeId)) : {};
+
+    return {
+      total: rows.length,
+      active: rows.filter((r) => r.status === 'outstanding' || r.status === 'in_progress').length,
+      income: Math.round(totalIncome),
+      expense: Math.round(totalExpense),
+      net: Math.round(totalIncome - totalExpense),
+      counterparties,
+      monthly: [...monthly.values()].sort((a, b) => a.ym.localeCompare(b.ym)),
+      topItems: topItems.map((t) => ({ ...t, name: itemNames[t.typeId] || `#${t.typeId}` })),
+      anomalies: anomalies.slice(0, 40),
+      note: '资金流以合同所有者视角区分收/支：交易/拍卖/借贷按 price，运送按 reward；军团视角下成员签发的合同不计入收支、仅统计往来；异常检测含大额合同（≥10亿 ISK）、高频对手方（≥30 次）与疑似资产转移',
+    };
+  }
+
+  /** 分批查询合同物品（SQLite 参数上限保护） */
+  private async findItemsChunked(contractIds: number[]): Promise<ContractItem[]> {
+    const out: ContractItem[] = [];
+    for (let i = 0; i < contractIds.length; i += 500) {
+      const chunk = await this.items.find({ where: { contractId: In(contractIds.slice(i, i + 500)) } });
+      out.push(...chunk);
+    }
+    return out;
   }
 
   // ------------------------------------------------------------ 手动同步入口 ======

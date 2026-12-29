@@ -44,6 +44,12 @@ export class MarketController {
     return this.svc.orderStats(query, user);
   }
 
+  /** 挂单盈亏：开放挂单按参考价估算浮动盈亏 */
+  @Get('orders/pnl')
+  orderPnl(@CurrentUser() user: AuthUser) {
+    return this.svc.orderPnl(user);
+  }
+
   /** 从 ESI 角色/军团订单导入本地台账（仅已授权范围，按 esiOrderId 去重） */
   @Post('orders/import')
   importOrders(@Body() body: ImportOrdersDto, @CurrentUser() user: AuthUser) {

@@ -688,6 +688,9 @@ export class EsiService {
   getCharacterStandings(characterId: number, token: string) {
     return this.getAll<any>(`/characters/${characterId}/standings/`, token);
   }
+  getCharacterAgentsResearch(characterId: number, token: string) {
+    return this.getAll<any>(`/characters/${characterId}/agents_research/`, token);
+  }
   getCharacterContacts(characterId: number, token: string) {
     return this.getAll<any>(`/characters/${characterId}/contacts/`, token);
   }

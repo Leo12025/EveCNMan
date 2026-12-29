@@ -42,6 +42,14 @@ export const EXTRA_DOMAINS = [
   { id: 'corp-history', name: '军团履历', desc: '角色历史所属军团（背调用）', icon: '↺' },
   { id: 'loyalty-offer', name: '忠诚点商店', desc: '军团忠诚点兑换商品', icon: '₪' },
   { id: 'wallet-transaction', name: '钱包交易', desc: '角色/军团钱包交易明细', icon: '⇄' },
+  { id: 'standing', name: '声望', desc: '角色/军团对 NPC、势力与其他组织的声望', icon: '☆' },
+  { id: 'contact', name: '联系人', desc: '军团/联盟联系人列表与声望', icon: '☏' },
+  { id: 'medal', name: '勋章', desc: '角色/军团勋章与颁发记录', icon: '◈' },
+  { id: 'bookmark', name: '书签', desc: '角色空间书签与文件夹', icon: '➤' },
+  { id: 'agents-research', name: '代理人研究', desc: '角色代理人科研进度', icon: '⚙' },
+  { id: 'starbase', name: '星港', desc: '军团 POS 星港与增强状态', icon: '✦' },
+  { id: 'customs-office', name: '行星海关', desc: '军团行星海关与税收配置', icon: '⬢' },
+  { id: 'facility', name: '军团设施', desc: '军团所属设施数据', icon: '⌂' },
 ] as const;
 
 const MAIL_READ_SCOPE = 'esi-mail.read_mail.v1';
@@ -144,6 +152,7 @@ export class EsiExtraService {
       raw?.moon_id, raw?.planet_id, raw?.type_id, raw?.faction_id, raw?.sender_id, raw?.defender_id,
       raw?.aggressor?.corporation_id, raw?.aggressor?.alliance_id,
       raw?.defender?.corporation_id, raw?.defender?.alliance_id,
+      raw?.from_id, raw?.contact_id, raw?.agent_id, raw?.system_id, raw?.location_id,
       ...(Array.isArray(raw?.infested_solar_systems) ? raw.infested_solar_systems : []),
     ]).filter((id) => Number.isFinite(id) && Number(id) > 0).map(Number))] as number[];
     const systemNames = refIds.length ? await this.universe.resolve(refIds) : {};

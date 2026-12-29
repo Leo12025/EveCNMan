@@ -37,6 +37,16 @@ export class SrpController {
     return this.svc.importKillmail(body, user);
   }
 
+  /** 估值预览：从 killmail 自动计算损失与建议报销金额（不创建申请） */
+  @Get('estimate')
+  estimate(
+    @Query('killmailId') killmailId: string,
+    @Query('hash') hash: string,
+    @Query('orgId') orgId: string,
+  ) {
+    return this.svc.estimate(+killmailId, hash || '', orgId ? +orgId : undefined);
+  }
+
   @Get('claims')
   list(@CurrentUser() user: AuthUser, @Query('orgId') orgId?: string, @Query('status') status?: string, @Query('page') page = '1', @Query('pageSize') pageSize = '50') {
     return this.svc.listClaims({ orgId: orgId ? +orgId : undefined, status, page: +page, pageSize: +pageSize }, user);

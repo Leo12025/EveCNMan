@@ -95,16 +95,43 @@ export class SrpService {
     );
   }
 
-  /** killmail 损失估值：合计击杀条目价值 */
+  /** killmail 损失估值：船体 + 合计击杀条目价值 */
   private async estimateLossValue(km: any): Promise<number> {
-    const items = km.victim?.items || [];
-    let total = 0;
+    const victim = km.victim || {};
+    const items = victim.items || [];
+    let total = victim.ship_type_id ? await this.marketPrice(victim.ship_type_id) : 0;
     for (const it of items) {
       if (it.flag === 5) continue; // 货柜/无人机舱略
       const unit = await this.marketPrice(it.item_type_id);
       total += (unit || 0) * (it.quantity_destroyed || 0);
     }
     return total;
+  }
+
+  /** 估值预览：不落库，返回损失估值与按规则匹配的建议报销金额（供提交页带出） */
+  async estimate(killmailId: number, hash: string, orgId?: number) {
+    if (!Number.isFinite(killmailId) || killmailId <= 0) throw new BadRequestException('killmailId 无效');
+    if (!hash || !/^[0-9a-fA-F]{40}$/.test(hash)) {
+      throw new BadRequestException('killmail hash 无效，请从 zKillboard 链接复制完整 HASH');
+    }
+    const km = await this.esi.getKillmail(killmailId, hash).catch(() => null);
+    if (!km) throw new NotFoundException('killmail 不存在或无法获取');
+    const victim = km.victim || {};
+    const lossValue = await this.estimateLossValue(km).catch(() => 0);
+    const rule = orgId ? await this.matchRule(Number(orgId), victim.ship_type_id) : null;
+    const ratio = rule?.ratio ?? 0;
+    const cap = rule?.cap ?? 0;
+    const rawPayout = lossValue * ratio;
+    const payout = cap > 0 ? Math.min(rawPayout, cap) : rawPayout;
+    return {
+      killmailId,
+      shipTypeId: victim.ship_type_id ?? null,
+      shipName: victim.ship_type_id ? await this.esi.resolveName(victim.ship_type_id).catch(() => null) : null,
+      lossValue: Math.round(lossValue),
+      ratio,
+      cap: cap > 0 ? cap : null,
+      suggestedPayout: Math.round(payout),
+    };
   }
 
   private async matchRule(orgId: number, shipTypeId: number) {

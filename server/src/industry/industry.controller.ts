@@ -35,6 +35,12 @@ export class IndustryController {
     return this.svc.costSummary(+orgId, user);
   }
 
+  /** 制造成本核算：材料参考价成本与产值/利润估算 */
+  @Get('cost-calc')
+  costCalc(@Query('orgId') orgId: string, @CurrentUser() user: AuthUser) {
+    return this.svc.costCalc(+orgId, user);
+  }
+
   @Post('ledgers')
   @UseGuards(JwtAuthGuard, CorpPermissionGuard)
   @RequireCorpPermission('industry:manage', { orgParam: 'orgId', orgSource: 'body' })
